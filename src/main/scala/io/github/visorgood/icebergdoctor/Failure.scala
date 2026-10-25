@@ -3,6 +3,7 @@ package io.github.visorgood.icebergdoctor
 import org.apache.iceberg.exceptions.{NoSuchNamespaceException, NoSuchTableException, NotFoundException}
 
 import java.io.{IOException, UncheckedIOException}
+import java.net.{ConnectException, SocketTimeoutException, UnknownHostException}
 import scala.util.control.NoStackTrace
 
 /** Raised before Iceberg is asked anything, so the real problem can be named.
@@ -20,9 +21,10 @@ final class WarehouseMissing(val path: String) extends RuntimeException(path) wi
   * `diagnose` will have — is a different thing and belongs in the answer, not here.
   */
 enum Failure:
-  case TableNotFound(table: String, warehouse: String)
-  case NamespaceNotFound(namespace: String, warehouse: String)
+  case TableNotFound(table: String, catalog: CatalogRef)
+  case NamespaceNotFound(namespace: String, catalog: CatalogRef)
   case WarehouseNotFound(path: String)
+  case CatalogUnreachable(catalog: String, detail: String)
   case StorageUnreadable(detail: String)
   case Unexpected(kind: String, detail: String)
 
@@ -40,8 +42,13 @@ object Failure:
 
   private def recognised(invocation: Invocation): PartialFunction[Throwable, Failure] =
     case missing: WarehouseMissing => WarehouseNotFound(missing.path)
-    case _: NoSuchTableException => TableNotFound(invocation.subject, invocation.warehouse)
-    case _: NoSuchNamespaceException => NamespaceNotFound(invocation.subject, invocation.warehouse)
+    case _: NoSuchTableException => TableNotFound(invocation.subject, invocation.catalog)
+    case _: NoSuchNamespaceException => NamespaceNotFound(invocation.subject, invocation.catalog)
+    // Before the IOException cases below, which these extend. A catalog that never answered
+    // is not unreadable storage: with REST, no storage was touched at all.
+    case failed: ConnectException => CatalogUnreachable(invocation.catalog.location, describe(failed))
+    case failed: UnknownHostException => CatalogUnreachable(invocation.catalog.location, describe(failed))
+    case failed: SocketTimeoutException => CatalogUnreachable(invocation.catalog.location, describe(failed))
     case failed: NotFoundException => StorageUnreadable(describe(failed))
     case failed: UncheckedIOException => StorageUnreadable(describe(failed))
     case failed: IOException => StorageUnreadable(describe(failed))

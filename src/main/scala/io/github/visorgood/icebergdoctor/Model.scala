@@ -2,6 +2,24 @@ package io.github.visorgood.icebergdoctor
 
 import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}
 
+/** Which catalog to open, as named on the command line.
+  *
+  * One location covers both kinds: a directory holds a Hadoop warehouse, an `http(s)` URI is a
+  * REST endpoint. A REST catalog holds several warehouses and so needs one named; a Hadoop
+  * warehouse *is* the location, so there is nothing further to name.
+  */
+final case class CatalogRef(location: String, warehouse: Option[String]):
+
+  def kind: CatalogKind =
+    if location.startsWith("http://") || location.startsWith("https://") then CatalogKind.Rest
+    else CatalogKind.Hadoop
+
+  /** This reference as it would be typed again, so an error can suggest a command that works. */
+  def asArguments: String = warehouse.fold(location)(name => s"$location --warehouse $name")
+
+enum CatalogKind:
+  case Hadoop, Rest
+
 /** One row of `ls`: something that lives in a catalog, named in full.
   *
   * Iceberg has no noun for "a namespace or a table" — it lists them through separate calls — so

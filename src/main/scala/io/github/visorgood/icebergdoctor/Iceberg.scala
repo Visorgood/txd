@@ -3,6 +3,7 @@ package io.github.visorgood.icebergdoctor
 import org.apache.hadoop.conf.Configuration
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 import org.apache.iceberg.hadoop.HadoopCatalog
+import org.apache.iceberg.rest.RESTCatalog
 import org.apache.iceberg.{HasTableOperations, SnapshotRef, Table}
 
 import java.nio.file.{Files, Path}
@@ -16,7 +17,24 @@ import scala.jdk.CollectionConverters.*
   */
 object Iceberg:
 
-  def hadoopCatalog(warehouse: String): HadoopCatalog =
+  /** Opens whichever catalog the reference names.
+    *
+    * The result is typed as the intersection both kinds satisfy, so every read below stays
+    * written against Iceberg's interfaces rather than against one implementation.
+    */
+  def open(ref: CatalogRef): Catalog & SupportsNamespaces & AutoCloseable = ref.kind match
+    case CatalogKind.Hadoop => hadoopCatalog(ref.location)
+    case CatalogKind.Rest => restCatalog(ref)
+
+  /** No Hadoop `Configuration` here: listing a REST catalog is pure HTTP. Loading a table is
+    * not — that reaches storage, and needs a FileIO this build does not yet carry.
+    */
+  private def restCatalog(ref: CatalogRef): RESTCatalog =
+    val catalog = new RESTCatalog()
+    catalog.initialize("rest", (Map("uri" -> ref.location) ++ ref.warehouse.map("warehouse" -> _)).asJava)
+    catalog
+
+  private def hadoopCatalog(warehouse: String): HadoopCatalog =
     // Checked here rather than left to surface from a listing: Iceberg reports a missing
     // directory as "Namespace does not exist: " with an empty name, which names nothing.
     if !warehouse.contains("://") && !Files.isDirectory(Path.of(warehouse)) then throw WarehouseMissing(warehouse)

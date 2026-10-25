@@ -24,23 +24,23 @@ object Main:
     Render.limitNote(rows.size, limit).foreach(println)
 
   private def run(invocation: Invocation): Unit = invocation match
-    case Invocation.Ls(warehouse, namespace, limit) =>
-      Using.resource(Iceberg.hadoopCatalog(warehouse)) { catalog =>
+    case Invocation.Ls(target, namespace, limit) =>
+      Using.resource(Iceberg.open(target)) { catalog =>
         printLimited(Iceberg.list(catalog, namespace.fold(Namespace.empty)(parseNamespace)), limit)
       }
 
-    case Invocation.Describe(warehouse, table) =>
-      Using.resource(Iceberg.hadoopCatalog(warehouse)) { catalog =>
+    case Invocation.Describe(target, table) =>
+      Using.resource(Iceberg.open(target)) { catalog =>
         Iceberg.describe(catalog, TableIdentifier.parse(table)).lines.foreach(println)
       }
 
-    case Invocation.Snapshots(warehouse, table, limit) =>
-      Using.resource(Iceberg.hadoopCatalog(warehouse)) { catalog =>
+    case Invocation.Snapshots(target, table, limit) =>
+      Using.resource(Iceberg.open(target)) { catalog =>
         printLimited(Iceberg.snapshots(catalog, TableIdentifier.parse(table)), limit)
       }
 
-    case Invocation.Refs(warehouse, table, limit) =>
-      Using.resource(Iceberg.hadoopCatalog(warehouse)) { catalog =>
+    case Invocation.Refs(target, table, limit) =>
+      Using.resource(Iceberg.open(target)) { catalog =>
         printLimited(Iceberg.refs(catalog, TableIdentifier.parse(table)), limit)
       }
 

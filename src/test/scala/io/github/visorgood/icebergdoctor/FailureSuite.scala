@@ -8,25 +8,28 @@ import java.io.IOException
 /** Classification and wording of user-facing errors. */
 class FailureSuite extends munit.FunSuite:
 
-  private val describing = Invocation.Describe("/wh", "prod.events.clicks")
-  private val listing = Invocation.Ls("/wh", Some("prod.events"), 10)
+  /** A filesystem warehouse, which is what most of these cases are about. */
+  private def at(location: String) = CatalogRef(location, None)
+
+  private val describing = Invocation.Describe(at("/wh"), "prod.events.clicks")
+  private val listing = Invocation.Ls(at("/wh"), Some("prod.events"), 10)
 
   // -- what the invocation knows about itself --------------------------------
 
-  test("every invocation exposes the warehouse it was pointed at") {
+  test("every invocation exposes the catalog it was pointed at") {
     val all = List(
-      Invocation.Ls("/wh", None, 10),
-      Invocation.Describe("/wh", "a.b"),
-      Invocation.Snapshots("/wh", "a.b", 10),
-      Invocation.Refs("/wh", "a.b", 10)
+      Invocation.Ls(at("/wh"), None, 10),
+      Invocation.Describe(at("/wh"), "a.b"),
+      Invocation.Snapshots(at("/wh"), "a.b", 10),
+      Invocation.Refs(at("/wh"), "a.b", 10)
     )
-    assertEquals(all.map(_.warehouse).distinct, List("/wh"))
+    assertEquals(all.map(_.catalog.location).distinct, List("/wh"))
   }
 
   test("the subject is the namespace for ls and the table for the rest") {
     assertEquals(listing.subject, "prod.events")
     assertEquals(describing.subject, "prod.events.clicks")
-    assertEquals(Invocation.Ls("/wh", None, 10).subject, "")
+    assertEquals(Invocation.Ls(at("/wh"), None, 10).subject, "")
   }
 
   // -- classification --------------------------------------------------------
@@ -34,14 +37,14 @@ class FailureSuite extends munit.FunSuite:
   test("a missing table is reported against the name that was asked for") {
     assertEquals(
       Failure.from(new NoSuchTableException("Table does not exist: whatever"), describing),
-      Failure.TableNotFound("prod.events.clicks", "/wh")
+      Failure.TableNotFound("prod.events.clicks", at("/wh"))
     )
   }
 
   test("a missing namespace is distinguished from a missing table") {
     assertEquals(
       Failure.from(new NoSuchNamespaceException("Namespace does not exist: "), listing),
-      Failure.NamespaceNotFound("prod.events", "/wh")
+      Failure.NamespaceNotFound("prod.events", at("/wh"))
     )
   }
 
@@ -62,7 +65,7 @@ class FailureSuite extends munit.FunSuite:
   test("a wrapped exception is classified by what it wraps") {
     // Hadoop, HTTP clients and thread pools all wrap; the outermost type says nothing.
     val wrapped = new RuntimeException("boom", new NoSuchTableException("Table does not exist"))
-    assertEquals(Failure.from(wrapped, describing), Failure.TableNotFound("prod.events.clicks", "/wh"))
+    assertEquals(Failure.from(wrapped, describing), Failure.TableNotFound("prod.events.clicks", at("/wh")))
   }
 
   test("a cyclic cause chain does not hang the classifier") {
@@ -90,7 +93,7 @@ class FailureSuite extends munit.FunSuite:
 
   test("a missing table suggests listing the namespace it should have been in") {
     assertEquals(
-      Failure.TableNotFound("prod.events.clicks", "/wh").lines,
+      Failure.TableNotFound("prod.events.clicks", at("/wh")).lines,
       List(
         "error: table not found: prod.events.clicks",
         "       list what is there: iceberg-doctor ls /wh prod.events"
@@ -100,7 +103,7 @@ class FailureSuite extends munit.FunSuite:
 
   test("a top-level namespace suggests listing the warehouse root, with no trailing argument") {
     assertEquals(
-      Failure.NamespaceNotFound("prod", "/wh").lines.last,
+      Failure.NamespaceNotFound("prod", at("/wh")).lines.last,
       "       list what is there: iceberg-doctor ls /wh"
     )
   }
@@ -116,11 +119,11 @@ class FailureSuite extends munit.FunSuite:
     val warehouse = Warehouse.createTemporary()
     try
       assertEquals(
-        Main.attempt(Invocation.Describe(warehouse.toString, "prod.events.nosuch")),
-        Left(Failure.TableNotFound("prod.events.nosuch", warehouse.toString))
+        Main.attempt(Invocation.Describe(at(warehouse.toString), "prod.events.nosuch")),
+        Left(Failure.TableNotFound("prod.events.nosuch", at(warehouse.toString)))
       )
       assertEquals(
-        Main.attempt(Invocation.Ls("/tmp/no-such-warehouse-here", None, 10)),
+        Main.attempt(Invocation.Ls(at("/tmp/no-such-warehouse-here"), None, 10)),
         Left(Failure.WarehouseNotFound("/tmp/no-such-warehouse-here"))
       )
     finally Warehouse.deleteRecursively(warehouse)
@@ -128,6 +131,22 @@ class FailureSuite extends munit.FunSuite:
 
   test("a command that works reports no failure") {
     val warehouse = Warehouse.createTemporary()
-    try assertEquals(Main.attempt(Invocation.Refs(warehouse.toString, "prod.events.clicks", 10)), Right(()))
+    try assertEquals(Main.attempt(Invocation.Refs(at(warehouse.toString), "prod.events.clicks", 10)), Right(()))
     finally Warehouse.deleteRecursively(warehouse)
+  }
+
+  test("advice for a REST catalog repeats --warehouse, so the command it suggests parses") {
+    val rest = CatalogRef("http://localhost:8181/catalog", Some("demo"))
+    assertEquals(
+      Failure.NamespaceNotFound("prod", rest).lines.last,
+      "       list what is there: iceberg-doctor ls http://localhost:8181/catalog --warehouse demo"
+    )
+  }
+
+  test("a refused connection blames the catalog, not storage") {
+    val rest = CatalogRef("http://localhost:9/catalog", Some("demo"))
+    assertEquals(
+      Failure.from(new java.net.ConnectException("Connection refused"), Invocation.Ls(rest, None, 10)),
+      Failure.CatalogUnreachable("http://localhost:9/catalog", "Connection refused")
+    )
   }

@@ -93,18 +93,20 @@ object Render:
   /** Two lines at most: what went wrong, then what to do about it. */
   given failure: Render[Failure] = new Render[Failure]:
     def lines(value: Failure): List[String] = value match
-      case Failure.TableNotFound(table, warehouse) =>
+      case Failure.TableNotFound(table, catalog) =>
         List(
           problem(s"table not found: $table"),
-          advice(s"list what is there: ${lsCommand(warehouse, Failure.parentOf(table))}")
+          advice(s"list what is there: ${lsCommand(catalog, Failure.parentOf(table))}")
         )
-      case Failure.NamespaceNotFound(namespace, warehouse) =>
+      case Failure.NamespaceNotFound(namespace, catalog) =>
         List(
           problem(s"namespace not found: $namespace"),
-          advice(s"list what is there: ${lsCommand(warehouse, Failure.parentOf(namespace))}")
+          advice(s"list what is there: ${lsCommand(catalog, Failure.parentOf(namespace))}")
         )
       case Failure.WarehouseNotFound(path) =>
         List(problem(s"not a warehouse: $path"), advice("no such directory"))
+      case Failure.CatalogUnreachable(catalog, detail) =>
+        List(problem(s"cannot reach the catalog: $catalog"), advice(detail))
       case Failure.StorageUnreadable(detail) =>
         List(problem("cannot read from storage"), advice(detail))
       case Failure.Unexpected(kind, detail) =>
@@ -114,9 +116,11 @@ object Render:
   private def problem(text: String): String = s"error: $text"
   private def advice(text: String): String = s"       $text"
 
-  private def lsCommand(warehouse: String, namespace: String): String =
-    if namespace.isEmpty then s"${Cli.ProgramName} ls $warehouse"
-    else s"${Cli.ProgramName} ls $warehouse $namespace"
+  // `asArguments` and not just the location: a REST catalog needs its --warehouse back, or
+  // the command we suggest would be rejected by the parser.
+  private def lsCommand(catalog: CatalogRef, namespace: String): String =
+    if namespace.isEmpty then s"${Cli.ProgramName} ls ${catalog.asArguments}"
+    else s"${Cli.ProgramName} ls ${catalog.asArguments} $namespace"
 
   given refListing: Render[List[RefRow]] = new Render[List[RefRow]]:
     def lines(rows: List[RefRow]): List[String] =

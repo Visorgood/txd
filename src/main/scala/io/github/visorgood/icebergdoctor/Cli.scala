@@ -1,17 +1,18 @@
 package io.github.visorgood.icebergdoctor
 
+import cats.data.Validated
 import cats.syntax.all.*
 import com.monovore.decline.{Command as DeclineCommand, Help, Opts}
 
 /** A parsed command line. Kept separate from running it so parsing can be tested on its own. */
 enum Invocation:
-  case Ls(warehouse: String, namespace: Option[String], limit: Int)
-  case Describe(warehouse: String, table: String)
-  case Snapshots(warehouse: String, table: String, limit: Int)
-  case Refs(warehouse: String, table: String, limit: Int)
+  case Ls(catalog: CatalogRef, namespace: Option[String], limit: Int)
+  case Describe(catalog: CatalogRef, table: String)
+  case Snapshots(catalog: CatalogRef, table: String, limit: Int)
+  case Refs(catalog: CatalogRef, table: String, limit: Int)
 
-  /** Abstract here, implemented by every case's `warehouse` parameter. */
-  def warehouse: String
+  /** Abstract here, implemented by every case's `catalog` parameter. */
+  def catalog: CatalogRef
 
   /** What the command was pointed at: a namespace for `ls`, a table for the rest.
     *
@@ -31,13 +32,25 @@ object Cli:
   /** Entries `ls` shows before stopping. A catalog can hold thousands of tables. */
   val DefaultLimit = 10
 
-  private val warehouse =
-    Opts.argument[String]("warehouse")
+  /** Where the catalog is, as one positional argument for both kinds.
+    *
+    * Taking a separate argument per kind would give each command a different shape depending
+    * on what it is pointed at; the scheme already says which kind it is.
+    */
+  private val catalog: Opts[CatalogRef] =
+    (
+      Opts.argument[String]("catalog"),
+      Opts.option[String]("warehouse", "Which warehouse inside a REST catalog. Ignored for a path.").orNone
+    ).mapN(CatalogRef.apply).mapValidated {
+      case ref if ref.kind == CatalogKind.Rest && ref.warehouse.isEmpty =>
+        Validated.invalidNel("a REST catalog needs --warehouse <name>")
+      case ref => Validated.validNel(ref)
+    }
 
   private val ls =
     Opts.subcommand("ls", "List what sits directly inside a namespace, one level only.") {
       (
-        warehouse,
+        catalog,
         Opts.argument[String]("namespace").orNone,
         Opts
           .option[Int](
@@ -51,13 +64,13 @@ object Cli:
 
   private val describe =
     Opts.subcommand("describe", "Show a table's schema, partition spec, sort order and properties.") {
-      (warehouse, Opts.argument[String]("table")).mapN(Invocation.Describe.apply)
+      (catalog, Opts.argument[String]("table")).mapN(Invocation.Describe.apply)
     }
 
   private val snapshots =
     Opts.subcommand("snapshots", "Show a table's snapshot history, newest first.") {
       (
-        warehouse,
+        catalog,
         Opts.argument[String]("table"),
         Opts
           .option[Int]("limit", s"How many snapshots to show (default $DefaultLimit; 0 means all).", short = "n")
@@ -68,7 +81,7 @@ object Cli:
   private val refs =
     Opts.subcommand("refs", "Show a table's branches and tags with their retention.") {
       (
-        warehouse,
+        catalog,
         Opts.argument[String]("table"),
         Opts
           .option[Int]("limit", s"How many refs to show (default $DefaultLimit; 0 means all).", short = "n")
