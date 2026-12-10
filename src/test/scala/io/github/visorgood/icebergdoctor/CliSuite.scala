@@ -60,6 +60,15 @@ class CliSuite extends munit.FunSuite:
     )
   }
 
+  test("options and positional arguments mix, so a namespace can follow --warehouse") {
+    assertEquals(
+      Cli.parse(List("ls", "http://localhost:8181/catalog", "--warehouse", "demo", "prod.events")),
+      Right(
+        Invocation.Ls(CatalogRef("http://localhost:8181/catalog", Some("demo")), Some("prod.events"), Cli.DefaultLimit)
+      )
+    )
+  }
+
   test("a REST catalog with no --warehouse fails parsing, not the first request") {
     val help = Cli.parse(List("ls", "http://localhost:8181/catalog")).left.getOrElse(fail("expected a failure"))
     assert(help.errors.exists(_.contains("--warehouse")), help.errors.toString)

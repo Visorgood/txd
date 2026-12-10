@@ -36,6 +36,7 @@ class DescribeSuite extends munit.FunSuite:
     lastUpdatedMs = 1788782400000L, // 2026-09-07 12:00:00Z
     snapshotCount = 0,
     refs = Nil,
+    nextRowId = None,
     current = None
   )
 
@@ -85,8 +86,10 @@ class DescribeSuite extends munit.FunSuite:
           timestampMs = 1788782400000L,
           operation = "append",
           dataFiles = Some(5),
-          deleteFiles = Some(0),
+          deleteFiles = Some(2),
           records = Some(150000),
+          positionDeletes = Some(1200),
+          equalityDeletes = Some(0),
           sizeInBytes = Some(62914560) // 60 MiB
         )
       )
@@ -100,17 +103,25 @@ class DescribeSuite extends munit.FunSuite:
         "  committed            2026-09-07 12:00:00Z",
         "  operation            append",
         "  data files           5",
-        "  delete files         0",
+        "  delete files         2",
         "  records              150 000",
+        "  position deletes     1 200",
+        "  equality deletes     0",
         "  total size           60.0 MiB"
       )
     )
   }
 
+  test("next-row-id is shown for a table with row lineage, and only for one") {
+    val v3 = neverWritten.copy(formatVersion = 3, nextRowId = Some(30001))
+    assert(v3.lines.contains("  next-row-id     30 001"), v3.lines.mkString("\n"))
+    assert(!neverWritten.lines.exists(_.contains("next-row-id")), neverWritten.lines.mkString("\n"))
+  }
+
   test("a total missing from the summary is left out rather than guessed") {
     val partial = neverWritten.copy(current =
       Some(
-        CurrentSnapshot(1L, 1788782400000L, "append", dataFiles = Some(3), None, None, None)
+        CurrentSnapshot(1L, 1788782400000L, "append", dataFiles = Some(3), None, None, None, None, None)
       )
     )
     val rendered = partial.lines
@@ -173,7 +184,26 @@ class DescribeSuite extends munit.FunSuite:
     assertEquals(current.dataFiles, Some(5L)) // 2 + 3 across the two commits
     assertEquals(current.deleteFiles, Some(0L))
     assertEquals(current.records, Some(90000L)) // (10k+20k) + (10k+20k+30k)
+    assertEquals(current.positionDeletes, Some(0L))
+    assertEquals(current.equalityDeletes, Some(0L))
     assertEquals(current.sizeInBytes, Some((4L + 8 + 4 + 8 + 12) * 1024 * 1024))
+    assertEquals(layout.nextRowId, None, "a v2 table has no row lineage")
+  }
+
+  warehouse.test("a v3 table shows its row lineage, and its deletes beside the records") { fixture =>
+    val layout = Iceberg.describe(fixture.catalog, Warehouse.lineage).layout
+    assertEquals(layout.formatVersion, 3)
+    // Rows are numbered as data files are committed: 10 000 + 20 000, then 1. Deletes add none.
+    assertEquals(layout.nextRowId, Some(30001L))
+
+    val current = layout.current.getOrElse(fail("expected a current snapshot"))
+    assertEquals(current.operation, "overwrite")
+    assertEquals(current.dataFiles, Some(3L))
+    assertEquals(current.deleteFiles, Some(3L)) // two deletion vectors and one equality-delete file
+    // Every row ever written is still counted here; the deleted ones are in the next two lines.
+    assertEquals(current.records, Some(30001L))
+    assertEquals(current.positionDeletes, Some(6L)) // 5 + 1, both through deletion vectors
+    assertEquals(current.equalityDeletes, Some(3L))
   }
 
   warehouse.test("a table that was never written to has no current snapshot") { fixture =>

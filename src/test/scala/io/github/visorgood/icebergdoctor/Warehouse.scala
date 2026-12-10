@@ -1,7 +1,18 @@
 package io.github.visorgood.icebergdoctor
 
 import org.apache.hadoop.conf.Configuration
-import org.apache.iceberg.{DataFiles, FileFormat, PartitionSpec, Schema, SortOrder, Table}
+import org.apache.iceberg.{
+  DataFile,
+  DataFiles,
+  DeleteFile,
+  FileFormat,
+  FileMetadata,
+  PartitionSpec,
+  Schema,
+  SortOrder,
+  Table,
+  TableProperties
+}
 import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
 import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.types.Types
@@ -28,7 +39,7 @@ object Warehouse:
   val layout: List[(List[String], List[String])] = List(
     List("prod") -> Nil,
     List("prod", "events") -> List("clicks", "impressions"),
-    List("staging") -> List("raw")
+    List("staging") -> List("raw", "events_v3")
   )
 
   /** The one table that carries a partition spec, a sort order and properties.
@@ -38,6 +49,10 @@ object Warehouse:
     */
   val configured: TableIdentifier =
     TableIdentifier.of(Namespace.of("prod", "events"), "clicks")
+
+  /** A format v3 table that has been deleted from under merge-on-read: see [[writeWithDeletes]]. */
+  val lineage: TableIdentifier =
+    TableIdentifier.of(Namespace.of("staging"), "events_v3")
 
   /** A table left with no spec, no sort order and no properties of its own. */
   val plain: TableIdentifier =
@@ -86,6 +101,8 @@ object Warehouse:
             val firstSnapshot = table.currentSnapshot.snapshotId
             appendFiles(table, day = "2026-09-07", count = 3)
             addRefs(table, firstSnapshot)
+          else if id == lineage then
+            writeWithDeletes(catalog.buildTable(id, schema).withProperty(TableProperties.FORMAT_VERSION, "3").create())
           else
             // Discarded so this branch is Unit like the other; otherwise the loop element
             // type is inferred as `Unit | Table`.
@@ -112,6 +129,62 @@ object Warehouse:
           .build()
       )
     append.commit()
+
+  /** Three commits that leave a v3 table with deletes of every kind it can carry.
+    *
+    *   1. append two data files, 10 000 and 20 000 rows;
+    *   1. delete 5 rows of the first through a deletion vector — what `DELETE` does under
+    *      merge-on-read in v3;
+    *   1. add a one-row data file, a deletion vector for 1 row of the second file and an
+    *      equality-delete file with 3 predicates — what an `UPDATE` plus a streaming upsert leave.
+    *
+    * As in [[appendFiles]], nothing here is read: a deletion vector's offset and length point
+    * into a Puffin file that does not exist, and the summary counts come from the record counts
+    * given below.
+    */
+  private def writeWithDeletes(table: Table): Unit =
+    val first = unpartitionedFile(table, "first", 10_000)
+    val second = unpartitionedFile(table, "second", 20_000)
+    table.newAppend().appendFile(first).appendFile(second).commit()
+    table.newRowDelta().addDeletes(deletionVector(table, first, deleted = 5)).commit()
+    table
+      .newRowDelta()
+      .addRows(unpartitionedFile(table, "third", 1))
+      .addDeletes(deletionVector(table, second, deleted = 1))
+      .addDeletes(
+        FileMetadata
+          .deleteFileBuilder(table.spec)
+          .ofEqualityDeletes(schema.findField("id").fieldId)
+          .withPath(s"${table.location}/data/eq-deletes.parquet")
+          .withFormat(FileFormat.PARQUET)
+          .withFileSizeInBytes(1024)
+          .withRecordCount(3)
+          .build()
+      )
+      .commit()
+
+  private def unpartitionedFile(table: Table, name: String, rows: Long): DataFile =
+    DataFiles
+      .builder(table.spec)
+      .withPath(s"${table.location}/data/$name.parquet")
+      .withFileSizeInBytes(rows * 100)
+      .withRecordCount(rows)
+      .withFormat(FileFormat.PARQUET)
+      .build()
+
+  /** A DV is a position-delete file in Puffin format that names the one data file it applies to. */
+  private def deletionVector(table: Table, target: DataFile, deleted: Long): DeleteFile =
+    FileMetadata
+      .deleteFileBuilder(table.spec)
+      .ofPositionDeletes()
+      .withPath(s"${table.location}/data/dv-${target.recordCount}.puffin")
+      .withFormat(FileFormat.PUFFIN)
+      .withFileSizeInBytes(256)
+      .withRecordCount(deleted)
+      .withReferencedDataFile(target.location)
+      .withContentOffset(4)
+      .withContentSizeInBytes(64)
+      .build()
 
   /** A branch and a tag with retention of their own, so `refs` has something to show.
     *

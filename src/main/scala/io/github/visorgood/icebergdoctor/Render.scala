@@ -66,11 +66,22 @@ object Render:
 
   /** A commit's change to a counter: `+3`, `+8 -8`, or nothing at all. */
   private def delta(added: Option[Long], removed: Option[Long]): String =
+    signed(Change(added, removed)).getOrElse(dash)
+
+  private def signed(change: Change): Option[String] =
     val parts = List(
-      added.filter(_ > 0).map(value => s"+${count(value)}"),
-      removed.filter(_ > 0).map(value => s"-${count(value)}")
+      change.added.filter(_ > 0).map(value => s"+${count(value)}"),
+      change.removed.filter(_ > 0).map(value => s"-${count(value)}")
     ).flatten
-    if parts.isEmpty then dash else parts.mkString(" ")
+    Option.when(parts.nonEmpty)(parts.mkString(" "))
+
+  /** Several counters in one cell, each tagged with its kind: `+1 dv`, `+2 pos, -2 eq`.
+    *
+    * The tags are the abbreviations Iceberg's own summary keys and docs use, not new words.
+    */
+  private def byKind(changes: List[(String, Change)]): Option[String] =
+    val parts = changes.flatMap((kind, change) => signed(change).map(value => s"$value $kind"))
+    Option.when(parts.nonEmpty)(parts.mkString(", "))
 
   /** Binary units, because that is what Iceberg's own size properties are counted in. */
   private def bytes(value: Long): String =
@@ -103,8 +114,15 @@ object Render:
           problem(s"namespace not found: $namespace"),
           advice(s"list what is there: ${lsCommand(catalog, Failure.parentOf(namespace))}")
         )
-      case Failure.WarehouseNotFound(path) =>
-        List(problem(s"not a warehouse: $path"), advice("no such directory"))
+      case Failure.WarehouseNotFound(catalog) =>
+        catalog.kind match
+          case CatalogKind.Hadoop =>
+            List(problem(s"not a warehouse: ${catalog.location}"), advice("no such directory"))
+          case CatalogKind.Rest =>
+            List(
+              problem(s"no such warehouse: ${catalog.warehouseName}"),
+              advice(s"the catalog at ${catalog.location} has none by that name")
+            )
       case Failure.CatalogUnreachable(catalog, detail) =>
         List(problem(s"cannot reach the catalog: $catalog"), advice(detail))
       case Failure.StorageUnreadable(detail) =>
@@ -147,8 +165,19 @@ object Render:
     def lines(rows: List[SnapshotRow]): List[String] =
       if rows.isEmpty then List("no snapshots — the table has never been written to")
       else
-        val header =
-          List("SNAPSHOT ID", "PARENT", "COMMITTED", "OPERATION", "SEQ", "FILES", "RECORDS", "ENGINE", "REFS")
+        val header = List(
+          "SNAPSHOT ID",
+          "PARENT",
+          "COMMITTED",
+          "OPERATION",
+          "SEQ",
+          "DATA FILES",
+          "RECORDS",
+          "DELETE FILES",
+          "DELETES",
+          "ENGINE",
+          "REFS"
+        )
         val body = rows.map { row =>
           List(
             row.id.toString,
@@ -158,11 +187,29 @@ object Render:
             row.sequenceNumber.toString,
             delta(row.addedFiles, row.removedFiles),
             delta(row.addedRecords, row.removedRecords),
+            deleteFilesCell(row.deletes),
+            deletesCell(row.deletes),
             row.engine.getOrElse(dash),
             if row.refs.isEmpty then "" else row.refs.mkString(", ")
           )
         }
         columns(header :: body)
+
+  /** Delete files by kind. A writer that sets only the all-kinds key still gets its count shown,
+    * untagged, rather than a dash that would claim the commit added none.
+    */
+  private def deleteFilesCell(deletes: DeleteChanges): String =
+    byKind(
+      List(
+        "dv" -> deletes.deletionVectors,
+        "pos" -> deletes.positionDeleteFiles,
+        "eq" -> deletes.equalityDeleteFiles
+      )
+    ).orElse(signed(deletes.deleteFiles)).getOrElse(dash)
+
+  /** Deleted rows for `pos`, delete predicates for `eq` — which is why they are never summed. */
+  private def deletesCell(deletes: DeleteChanges): String =
+    byKind(List("pos" -> deletes.positionDeletes, "eq" -> deletes.equalityDeletes)).getOrElse(dash)
 
   // Anonymous givens are named after the type constructor, so two Render[List[?]]
 // instances would both be called given_Render_List. Name them.
@@ -180,7 +227,7 @@ object Render:
             List("last updated", at(layout.lastUpdatedMs)),
             List("snapshots", layout.snapshotCount.toString),
             List("refs", if layout.refs.isEmpty then "none" else layout.refs.mkString(", "))
-          )
+          ) ::: layout.nextRowId.map(id => List("next-row-id", count(id))).toList
         )
       )
       val snapshot = layout.current match
@@ -198,6 +245,9 @@ object Render:
               ) ::: row("data files", current.dataFiles.map(count))
                 ::: row("delete files", current.deleteFiles.map(count))
                 ::: row("records", current.records.map(count))
+                // Right under records, because under merge-on-read they are part of that count.
+                ::: row("position deletes", current.positionDeletes.map(count))
+                ::: row("equality deletes", current.equalityDeletes.map(count))
                 ::: row("total size", current.sizeInBytes.map(bytes))
             )
           )

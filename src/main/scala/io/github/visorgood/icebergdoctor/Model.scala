@@ -14,6 +14,12 @@ final case class CatalogRef(location: String, warehouse: Option[String]):
     if location.startsWith("http://") || location.startsWith("https://") then CatalogKind.Rest
     else CatalogKind.Hadoop
 
+  /** What names the warehouse: the location itself for a path, the flag for a REST catalog.
+    *
+    * A REST catalog holds many warehouses and names one; a Hadoop warehouse is the location.
+    */
+  def warehouseName: String = warehouse.getOrElse(location)
+
   /** This reference as it would be typed again, so an error can suggest a command that works. */
   def asArguments: String = warehouse.fold(location)(name => s"$location --warehouse $name")
 
@@ -47,9 +53,45 @@ final case class SnapshotRow(
     removedFiles: Option[Long],
     addedRecords: Option[Long],
     removedRecords: Option[Long],
+    deletes: DeleteChanges,
     engine: Option[String],
     refs: List[String]
 )
+
+/** How much a commit changed one summary counter.
+  *
+  * Both sides are optional because a summary carries only the keys its writer set, and Iceberg's
+  * own writer leaves a key out rather than writing a zero.
+  */
+final case class Change(added: Option[Long], removed: Option[Long])
+
+object Change:
+  val none: Change = Change(None, None)
+
+/** What a commit did to delete files and to deleted rows (R4), kind by kind.
+  *
+  * The kinds are never added together. A position delete removes one row; an equality delete is
+  * one predicate that may match any number of rows, so a sum of the two counts nothing.
+  *
+  * A deletion vector is Iceberg's v3 encoding of position deletes. The summary counts DVs apart
+  * from position-delete *files* — `added-dvs` against `added-position-delete-files` — but the
+  * rows a DV deletes are in `added-position-deletes` like any others. The fields follow that
+  * split rather than redrawing it.
+  */
+final case class DeleteChanges(
+    /** Every kind of delete file at once: what a writer that sets no per-kind keys still sets. */
+    deleteFiles: Change,
+    deletionVectors: Change,
+    positionDeleteFiles: Change,
+    equalityDeleteFiles: Change,
+    /** Rows, including the rows deleted through deletion vectors. */
+    positionDeletes: Change,
+    /** Predicates, not rows. */
+    equalityDeletes: Change
+)
+
+object DeleteChanges:
+  val none: DeleteChanges = DeleteChanges(Change.none, Change.none, Change.none, Change.none, Change.none, Change.none)
 
 /** A branch or a tag (R5), with the retention it declares for itself.
   *
@@ -72,6 +114,11 @@ object RefRow:
 
 /** The snapshot a table currently points at, with the running totals Iceberg keeps in its
   * summary. The totals are optional because a summary is only as complete as its writer made it.
+  *
+  * `records` counts the rows in data files, deleted or not. Under merge-on-read the rows a delete
+  * removed are counted again in `positionDeletes`, which is why the two are shown side by side
+  * and never subtracted: in a v2 table two position-delete files may delete the same row, so the
+  * difference would undercount.
   */
 final case class CurrentSnapshot(
     id: Long,
@@ -80,6 +127,8 @@ final case class CurrentSnapshot(
     dataFiles: Option[Long],
     deleteFiles: Option[Long],
     records: Option[Long],
+    positionDeletes: Option[Long],
+    equalityDeletes: Option[Long],
     sizeInBytes: Option[Long]
 )
 
@@ -95,6 +144,8 @@ final case class TableLayout(
     lastUpdatedMs: Long,
     snapshotCount: Int,
     refs: List[String],
+    /** The row id the next commit will start from. Row lineage exists from format v3 on. */
+    nextRowId: Option[Long],
     current: Option[CurrentSnapshot]
 )
 

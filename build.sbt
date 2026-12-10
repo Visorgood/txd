@@ -1,4 +1,4 @@
-ThisBuild / scalaVersion := "3.10.0"
+ThisBuild / scalaVersion := "3.10.1"
 ThisBuild / organization := "io.github.visorgood"
 
 val icebergVersion = "1.12.0"

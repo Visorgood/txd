@@ -11,16 +11,19 @@ not invented ahead of time.
 `iceberg-doctor` is a CLI for inspecting, diagnosing and maintaining Apache Iceberg tables.
 
 **Current status: a working read path.** Four commands are implemented — `ls` (`R1`/`R2`),
-`describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) — over `HadoopCatalog`, with 60 tests.
+`describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) — over `HadoopCatalog` and REST
+catalogs, with 84 tests.
 Source lives in six files under `src/main/scala/io/github/visorgood/icebergdoctor/`:
 `Iceberg.scala` is the only place that calls the Iceberg Java API, `Model.scala` holds the
 domain types, `Cli.scala` parses, `Render.scala` prints, `Failure.scala` translates exceptions,
 `Main.scala` glues them. Everything else in `README.md` is still unbuilt — check before
 referring to a module.
 
-**The tool cannot yet open a real production table.** `HadoopCatalog` needs `version-hint.text`,
-which tables managed by REST or Glue do not have. `R13` (reading a `metadata.json` by path) is
-what unblocks that.
+**A production catalog is one step away: credentials.** A REST catalog that asks for none —
+Lakekeeper in its default setup — works end to end. Hosted catalogs ask for an OAuth2 or bearer
+token (Polaris, Unity) or an AWS SigV4 signature (Glue, S3 Tables), and the tool cannot send
+either yet. Without a catalog, `HadoopCatalog` still needs `version-hint.text`, which tables
+managed by REST or Glue do not have; `R13` (reading a `metadata.json` by path) is that way in.
 
 ## Toolchain
 
@@ -198,6 +201,11 @@ Things that have already cost time, or will.
   `metadata.json`, manifest lists, manifests and Puffin files. The `metadata → manifest-lists →
   manifests → data` depth axis is a **cost model** — how much I/O the API is asked to do — not a
   parsing plan.
+- **`total-records` is not the number of live rows.** It sums the record counts of data
+  files, so under merge-on-read every deleted row is still in it, and counted again in
+  `total-position-deletes`. Position and equality deletes are never summed either: an equality
+  delete is a predicate, not a row. The fixture table `staging.events_v3` exists to keep both
+  facts under test.
 - **`ManifestEntry` is package-private.** `ManifestFiles.read(manifest, io)` yields the files but
   not the entry `status` (`ADDED` / `EXISTING` / `DELETED`), which is what decides whether a file
   is live at a snapshot. Use the metadata tables instead:
@@ -206,6 +214,14 @@ Things that have already cost time, or will.
   `HISTORY`, `SNAPSHOTS` and `REFS` are available the same way — which is also why the read
   commands are named after those tables. Scanning them with `IcebergGenerics` needs the
   `iceberg-data` module; `DataTask.rows()` works with `iceberg-core` alone.
+- **A REST catalog sends table metadata inline.** `loadTable` returns the whole
+  `TableMetadata` in its response, so every command that reads only `metadata.json` — `describe`,
+  `snapshots`, `refs` — needs no storage access over REST. The test server `RestCatalog` proves
+  it: it hands the client `NoStorage`, a FileIO that throws on any file, and `RestSuite` checks
+  that reading a manifest list does throw. `R6` is the first command that will need a real
+  FileIO, and with it object-store support and credential vending. `RestCatalog` serves only
+  the routes the CLI calls and answers 501 to the rest, so a new command that needs a new route
+  fails there until the route is added.
 - **`iceberg-arrow` constrains the JDK.** It pulls in Arrow's Netty and unsafe allocators, which
   [break on Java 25](https://github.com/apache/iceberg/issues/15930). Another reason not to reach
   for Arrow internally.

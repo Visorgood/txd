@@ -13,7 +13,7 @@ import scala.jdk.CollectionConverters.*
   *
   * Everything that reaches into Iceberg lives here; the rest of the application works with the
   * values in `Model.scala`. Functions take the narrowest Iceberg interface they actually use, so
-  * a REST catalog will drop in without touching them — only [[hadoopCatalog]] is Hadoop-specific.
+  * the Hadoop and REST catalogs share every read below — only the two constructors differ.
   */
 object Iceberg:
 
@@ -26,8 +26,13 @@ object Iceberg:
     case CatalogKind.Hadoop => hadoopCatalog(ref.location)
     case CatalogKind.Rest => restCatalog(ref)
 
-  /** No Hadoop `Configuration` here: listing a REST catalog is pure HTTP. Loading a table is
-    * not — that reaches storage, and needs a FileIO this build does not yet carry.
+  /** No Hadoop `Configuration` here: everything the read commands need from a REST catalog
+    * comes over HTTP. `loadTable` carries the table's metadata inline in the response, so
+    * `describe`, `snapshots` and `refs` never open `metadata.json`, let alone a manifest.
+    *
+    * The client still builds a FileIO — `ResolvingFileIO`, unless the catalog names another —
+    * but that picks an implementation only when the first file is read. The first command to
+    * read below `metadata.json` (R6, manifests) is where object-store support has to arrive.
     */
   private def restCatalog(ref: CatalogRef): RESTCatalog =
     val catalog = new RESTCatalog()
@@ -57,8 +62,9 @@ object Iceberg:
       .toList
       .map(child => CatalogEntry(child.toString, CatalogEntry.Kind.Namespace))
 
-    // HadoopCatalog rejects listTables on the root namespace — in its layout a table always
-    // lives inside a namespace directory, never at the warehouse root.
+    // Neither catalog has tables at the root. HadoopCatalog rejects listTables there — in its
+    // layout a table lives inside a namespace directory — and the REST client refuses an empty
+    // namespace before sending anything, since the spec has no route for one.
     val tables =
       if ns.isEmpty then Nil
       else
@@ -86,6 +92,9 @@ object Iceberg:
       lastUpdatedMs = metadata.lastUpdatedMillis,
       snapshotCount = table.snapshots.asScala.size,
       refs = table.refs.asScala.keys.toList.sorted,
+      // Below v3 the field is absent from metadata.json and the getter returns 0, which would read
+      // as "no rows written yet" rather than "this table has no row lineage".
+      nextRowId = Option.when(metadata.formatVersion >= 3)(metadata.nextRowId),
       current = Option(table.currentSnapshot).map { snapshot =>
         val summary = snapshot.summary.asScala
         def total(key: String) = summary.get(key).flatMap(_.toLongOption)
@@ -96,6 +105,8 @@ object Iceberg:
           dataFiles = total("total-data-files"),
           deleteFiles = total("total-delete-files"),
           records = total("total-records"),
+          positionDeletes = total("total-position-deletes"),
+          equalityDeletes = total("total-equality-deletes"),
           sizeInBytes = total("total-files-size")
         )
       }
@@ -152,6 +163,7 @@ object Iceberg:
       .map { snapshot =>
         val summary = snapshot.summary.asScala
         def delta(key: String) = summary.get(key).flatMap(_.toLongOption)
+        def change(what: String) = Change(delta(s"added-$what"), delta(s"removed-$what"))
         SnapshotRow(
           id = snapshot.snapshotId,
           parentId = Option(snapshot.parentId).map(_.longValue),
@@ -162,6 +174,16 @@ object Iceberg:
           removedFiles = delta("deleted-data-files"),
           addedRecords = delta("added-records"),
           removedRecords = delta("deleted-records"),
+          // The key names are Iceberg's (SnapshotSummary); only data files and records break
+          // the added-/removed- pattern, with deleted-data-files and deleted-records above.
+          deletes = DeleteChanges(
+            deleteFiles = change("delete-files"),
+            deletionVectors = change("dvs"),
+            positionDeleteFiles = change("position-delete-files"),
+            equalityDeleteFiles = change("equality-delete-files"),
+            positionDeletes = change("position-deletes"),
+            equalityDeletes = change("equality-deletes")
+          ),
           // Only engines stamp this; a commit made through the Java API leaves it unset.
           engine = summary.get("engine-name").map { name =>
             summary.get("engine-version").fold(name)(version => s"$name $version")

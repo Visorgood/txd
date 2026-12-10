@@ -1,7 +1,12 @@
 package io.github.visorgood.icebergdoctor
 
 import io.github.visorgood.icebergdoctor.Render.lines
-import org.apache.iceberg.exceptions.{NoSuchNamespaceException, NoSuchTableException, NotFoundException}
+import org.apache.iceberg.exceptions.{
+  NoSuchNamespaceException,
+  NoSuchTableException,
+  NoSuchWarehouseException,
+  NotFoundException
+}
 
 import java.io.IOException
 
@@ -49,9 +54,17 @@ class FailureSuite extends munit.FunSuite:
   }
 
   test("a missing warehouse is caught before Iceberg is asked anything") {
+    // The catalog comes from the invocation, not from the exception: `NoSuchWarehouseException`
+    // carries no path, and `WarehouseMissing` is only ever thrown for the location just asked
+    // for. So the two always agree, and the invocation is the one that knows both kinds.
+    val pointed = Invocation.Ls(at("/nope"), None, 10)
     assertEquals(
-      Failure.from(WarehouseMissing("/nope"), listing),
-      Failure.WarehouseNotFound("/nope")
+      Failure.from(WarehouseMissing("/nope"), pointed),
+      Failure.WarehouseNotFound(at("/nope"))
+    )
+    assertEquals(
+      Failure.from(WarehouseMissing("/nope"), pointed).lines,
+      List("error: not a warehouse: /nope", "       no such directory")
     )
   }
 
@@ -124,7 +137,7 @@ class FailureSuite extends munit.FunSuite:
       )
       assertEquals(
         Main.attempt(Invocation.Ls(at("/tmp/no-such-warehouse-here"), None, 10)),
-        Left(Failure.WarehouseNotFound("/tmp/no-such-warehouse-here"))
+        Left(Failure.WarehouseNotFound(at("/tmp/no-such-warehouse-here")))
       )
     finally Warehouse.deleteRecursively(warehouse)
   }
@@ -148,5 +161,21 @@ class FailureSuite extends munit.FunSuite:
     assertEquals(
       Failure.from(new java.net.ConnectException("Connection refused"), Invocation.Ls(rest, None, 10)),
       Failure.CatalogUnreachable("http://localhost:9/catalog", "Connection refused")
+    )
+  }
+
+  test("a warehouse the REST catalog rejects is the same failure, worded for a catalog") {
+    val rest = CatalogRef("http://localhost:8181/catalog", Some("nosuchwh"))
+    val failure = Failure.from(
+      new NoSuchWarehouseException("A warehouse 'nosuchwh' does not exist"),
+      Invocation.Ls(rest, None, 10)
+    )
+    assertEquals(failure, Failure.WarehouseNotFound(rest))
+    assertEquals(
+      failure.lines,
+      List(
+        "error: no such warehouse: nosuchwh",
+        "       the catalog at http://localhost:8181/catalog has none by that name"
+      )
     )
   }

@@ -1,6 +1,11 @@
 package io.github.visorgood.icebergdoctor
 
-import org.apache.iceberg.exceptions.{NoSuchNamespaceException, NoSuchTableException, NotFoundException}
+import org.apache.iceberg.exceptions.{
+  NoSuchNamespaceException,
+  NoSuchTableException,
+  NoSuchWarehouseException,
+  NotFoundException
+}
 
 import java.io.{IOException, UncheckedIOException}
 import java.net.{ConnectException, SocketTimeoutException, UnknownHostException}
@@ -23,7 +28,12 @@ final class WarehouseMissing(val path: String) extends RuntimeException(path) wi
 enum Failure:
   case TableNotFound(table: String, catalog: CatalogRef)
   case NamespaceNotFound(namespace: String, catalog: CatalogRef)
-  case WarehouseNotFound(path: String)
+
+  /** One case for both kinds: a directory that is not there, and a name the catalog rejects.
+    * They are the same mistake — the warehouse named does not exist — and only the wording of
+    * the advice differs, which is `Render`'s job, not this enum's.
+    */
+  case WarehouseNotFound(catalog: CatalogRef)
   case CatalogUnreachable(catalog: String, detail: String)
   case StorageUnreadable(detail: String)
   case Unexpected(kind: String, detail: String)
@@ -41,7 +51,8 @@ object Failure:
       .getOrElse(Unexpected(error.getClass.getSimpleName, describe(error)))
 
   private def recognised(invocation: Invocation): PartialFunction[Throwable, Failure] =
-    case missing: WarehouseMissing => WarehouseNotFound(missing.path)
+    case _: WarehouseMissing => WarehouseNotFound(invocation.catalog)
+    case _: NoSuchWarehouseException => WarehouseNotFound(invocation.catalog)
     case _: NoSuchTableException => TableNotFound(invocation.subject, invocation.catalog)
     case _: NoSuchNamespaceException => NamespaceNotFound(invocation.subject, invocation.catalog)
     // Before the IOException cases below, which these extend. A catalog that never answered

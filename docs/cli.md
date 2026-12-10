@@ -48,11 +48,23 @@ iceberg-doctor snapshots s3://lake/events/metadata/v42.json    # direct, no cata
 
 An argument containing `/` is a metadata file path; otherwise it is a table identifier.
 
+Until catalog profiles exist, the catalog is named on the command line instead, as the first
+argument. Its scheme says which kind it is:
+
+```bash
+iceberg-doctor ls /tmp/wh prod.events                                         # Hadoop: a directory
+iceberg-doctor ls http://localhost:8181/catalog --warehouse demo prod.events  # REST: a URI
+```
+
+A REST catalog serves several warehouses and needs `--warehouse` to pick one; a directory *is*
+its warehouse, and the flag is ignored there.
+
 ## Options
 
 | Option | |
 |---|---|
 | `--catalog <name>` | which configured catalog; otherwise the default |
+| `--warehouse <name>` | which warehouse of a REST catalog; required there |
 | `--snapshot <id>` · `--ref <name>` · `--as-of <ts>` | what to read at; `main` by default |
 | `--depth metadata\|manifest-lists\|manifests\|data` | how deep to read |
 | `--format human\|json\|ndjson` | `human` by default |
@@ -61,8 +73,10 @@ An argument containing `/` is a metadata file path; otherwise it is a table iden
 Every command prints the snapshot id it read, so a result can be reproduced.
 
 `--limit` trims the output, not the work: the rows are fetched and then cut, and a note says how
-many were left out. Bounding the work itself needs the catalog to paginate — the REST spec
-supports it, `HadoopCatalog` does not.
+many were left out. Bounding the work itself needs the catalog to paginate. `HadoopCatalog`
+cannot; the REST spec can, but Iceberg's Java client follows every page to the end before
+`listTables` returns, so bounding it would mean calling the REST API below the `Catalog`
+interface.
 
 ## Output
 
@@ -133,18 +147,30 @@ SIZE  depth manifest-lists
 
 `--section schema` narrows it to one block.
 
+Under merge-on-read, `records` still counts the rows a delete removed: Iceberg's `total-records`
+sums the data files, and the removed rows are counted again in `total-position-deletes`. The
+snapshot block therefore shows `position deletes` and `equality deletes` right under `records`,
+and never subtracts them — in a v2 table two position-delete files may delete the same row. For a
+v3 table the storage block adds `next-row-id`, the counter row lineage numbers new rows from.
+
 ### `snapshots`
 
 ```
 $ iceberg-doctor snapshots prod.events.clicks --limit 3
 
-SNAPSHOT ID    PARENT         COMMITTED AT         OP         SEQ  +FILES  -FILES  +ROWS      ENGINE
-8231847263847  8231847263801  2026-09-06 08:14:22  append     412      12       0  1,204,882  spark-3.5
-8231847263801  8231847263755  2026-09-06 07:14:19  append     411      11       0  1,198,043  spark-3.5
-8231847263755  8231847263702  2026-09-06 06:14:20  overwrite  410       8       8    904,112  spark-3.5
+SNAPSHOT ID    PARENT         COMMITTED             OPERATION  SEQ  DATA FILES  RECORDS     DELETE FILES  DELETES             ENGINE       REFS
+8231847263847  8231847263801  2026-09-06 08:14:22Z  overwrite  412  +12         +1 204 882  +3 dv, +1 eq  +4 120 pos, +17 eq  spark 4.1.3  main
+8231847263801  8231847263755  2026-09-06 07:14:19Z  delete     411  —           —           +5 dv         +9 310 pos          spark 4.1.3
+8231847263755  8231847263702  2026-09-06 06:14:20Z  append     410  +11         +1 198 043  —             —                   spark 4.1.3
 
-1,204 snapshots · oldest 2025-07-21 · depth metadata
+showing 3 of 1 204 — raise --limit to see the rest
 ```
+
+Every count is the commit's own delta from its summary, not a running total. Deletes are split
+by kind and never summed: `pos` counts deleted rows, `eq` counts delete predicates, each of which
+may match any number of rows. In `DELETE FILES`, `dv` is a v3 deletion vector and `pos` a
+position-delete file; the rows a deletion vector removes are counted under `pos` in `DELETES`,
+as Iceberg's own summary counts them.
 
 ### `refs`
 
