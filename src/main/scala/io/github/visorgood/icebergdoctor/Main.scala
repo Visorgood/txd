@@ -11,7 +11,7 @@ import scala.util.{Try, Using}
   */
 object Main:
 
-  private def parseNamespace(text: String): Namespace =
+  private[icebergdoctor] def parseNamespace(text: String): Namespace =
     Namespace.of(text.split('.').filter(_.nonEmpty)*)
 
   /** Prints at most `limit` rows, then says what was left out.
@@ -43,6 +43,11 @@ object Main:
       Using.resource(Iceberg.open(target)) { catalog =>
         printLimited(Iceberg.refs(catalog, TableIdentifier.parse(table)), limit)
       }
+
+    case Invocation.Explore(target) =>
+      // The one command that runs on Cats Effect. The rest stay plain Scala until they need
+      // concurrency of their own, so the runtime is entered here rather than in `main`.
+      val _ = Explore.run(target).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 
   /** Runs a command and hands back what went wrong instead of printing it.
     *

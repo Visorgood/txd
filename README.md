@@ -96,7 +96,8 @@ first release, because retrofitting them is expensive.
   The domain here is metadata, health and maintenance — not `SELECT`. Integration runs the other
   way: structured output that those tools consume.
 - **Not a catalog server.** It connects to catalogs; it does not become one.
-- **Not a web UI.** Terminal first. A TUI may follow; a browser will not.
+- **Not a web UI.** Terminal first, and interactive there: `explore` is a TUI (see
+  [docs/tui.md](docs/tui.md)). A browser will not follow.
 - **Not a replacement for Spark or Flink for data rewriting.** Operations that need an execution
   engine are the last tier deliberately, and may delegate rather than reimplement.
 

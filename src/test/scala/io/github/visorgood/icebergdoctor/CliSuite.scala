@@ -74,6 +74,12 @@ class CliSuite extends munit.FunSuite:
     assert(help.errors.exists(_.contains("--warehouse")), help.errors.toString)
   }
 
+  test("explore takes only a catalog, and a REST one still needs its warehouse") {
+    assertEquals(Cli.parse(List("explore", "/tmp/wh")), Right(Invocation.Explore(at("/tmp/wh"))))
+    val help = Cli.parse(List("explore", "http://localhost:8181/catalog")).left.getOrElse(fail("expected a failure"))
+    assert(help.errors.exists(_.contains("--warehouse")), help.errors.toString)
+  }
+
   test("the location's scheme is what decides the kind") {
     assertEquals(at("/tmp/wh").kind, CatalogKind.Hadoop)
     assertEquals(CatalogRef("https://example.test/catalog", Some("w")).kind, CatalogKind.Rest)

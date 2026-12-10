@@ -10,14 +10,16 @@ not invented ahead of time.
 
 `iceberg-doctor` is a CLI for inspecting, diagnosing and maintaining Apache Iceberg tables.
 
-**Current status: a working read path.** Four commands are implemented — `ls` (`R1`/`R2`),
-`describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) — over `HadoopCatalog` and REST
-catalogs, with 84 tests.
-Source lives in six files under `src/main/scala/io/github/visorgood/icebergdoctor/`:
+**Current status: a working read path, and a TUI over it.** Four commands are implemented —
+`ls` (`R1`/`R2`), `describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) — over `HadoopCatalog`
+and REST catalogs, and `explore` walks the same reads interactively. 115 tests.
+Source lives in nine files under `src/main/scala/io/github/visorgood/icebergdoctor/`:
 `Iceberg.scala` is the only place that calls the Iceberg Java API, `Model.scala` holds the
 domain types, `Cli.scala` parses, `Render.scala` prints, `Failure.scala` translates exceptions,
-`Main.scala` glues them. Everything else in `README.md` is still unbuilt — check before
-referring to a module.
+`Main.scala` glues them. `explore` adds three: `Explorer.scala` (its state and `update`, pure),
+`Explore.scala` (the loop and the loads, on Cats Effect and fs2) and `Tui.scala`, the only place
+that imports TamboUI. Everything else in `README.md` is still unbuilt — check before referring
+to a module.
 
 **A production catalog is one step away: credentials.** A REST catalog that asks for none —
 Lakekeeper in its default setup — works end to end. Hosted catalogs ask for an OAuth2 or bearer
@@ -66,6 +68,8 @@ sbt scalafmtCheckAll   # fail instead of rewriting — for CI
 - `docs/diagnostics.md` — design of `diagnose` (`R9`).
 - `docs/cli.md` — the `v0.1` command surface and output shapes. Read commands are named after
   Iceberg's metadata tables; write commands after Iceberg's operations.
+- `docs/tui.md` — `explore`: why a TUI, why TamboUI and only its immediate mode, the libraries
+  that were weighed, and the rules the event loop keeps.
 
 ## Intended architecture
 
@@ -85,6 +89,9 @@ Decided in principle, not yet implemented. Treat as direction, not as fact on di
   `R6`/`R7` read hundreds of manifests against object storage; `Resource` when catalog, FileIO
   and an HTTP client have to nest; cancellation when a scan needs a timeout; `fs2` when a
   listing stops fitting in memory. Plain Scala and the standard library until then.
+  **Cats Effect and fs2 returned on 2026-12-10, for `explore` only**, on the cancellation
+  trigger: a load the user has walked away from has to stop, and a `Future` cannot be stopped.
+  The one-shot commands stay plain Scala; `Main` enters the runtime for `explore` alone.
 - **Catalogs**: Hadoop (filesystem) and REST first. Polaris, Lakekeeper, Unity, Nessie and
   Gravitino all speak the REST spec, so REST support covers all of them.
 - The imperative Iceberg Java API is expected to be wrapped in a typed, `IO`-based facade written
@@ -145,8 +152,8 @@ speed is not.** This changes what good help looks like here:
 
 Not yet established. To be filled in as decisions are made:
 
-- Test framework – **`munit` 1.3.6**, plain `FunSuite` and `FunFixture`. Move to
-  `munit-cats-effect` if and when Cats Effect returns.
+- Test framework – **`munit` 1.3.6**, plain `FunSuite` and `FunFixture`; `munit-cats-effect`
+  2.2.1 (`CatsEffectSuite`, `ResourceFunFixture`) for tests that run the `explore` loop.
 - Code style / formatting – **`scalafmt`**, configured in `.scalafmt.conf`: `maxColumn = 120`,
   `align.preset = none`, scaladoc never re-wrapped, and `.sbt` files excluded so `build.sbt`
   keeps its hand-aligned dependency columns. Run `sbt scalafmtAll` before committing.
@@ -155,7 +162,8 @@ Not yet established. To be filled in as decisions are made:
   what the plugin bought. No `-Werror` yet: add it to CI only, when there is a CI.
 - Error modelling – exceptions surface for now; typed errors when there is something to
   distinguish
-- Effect abstraction – not applicable while the code is plain Scala; revisit with Cats Effect
+- Effect abstraction – concrete `IO`, in `explore` only. No tagless final: there is one
+  interpreter and nothing to abstract over yet
 - Output rendering – must support both human-readable and `--json` from the first command
 
 When referring to functionality, use the use-case IDs from `README.md` (`R1`–`R16` for read path,
@@ -222,6 +230,12 @@ Things that have already cost time, or will.
   FileIO, and with it object-store support and credential vending. `RestCatalog` serves only
   the routes the CLI calls and answers 501 to the rest, so a new command that needs a new route
   fails there until the route is added.
+- **sbt 2's thin client joins quoted commands into one.** `sbt "run ls …" "run describe …"`
+  passes everything after the first `run` as arguments to it. Run one command per `sbt` call,
+  or build the launcher once with `sbt stage` and call
+  `target/out/jvm/scala-<version>/iceberg-doctor/universal/stage/bin/iceberg-doctor` directly.
+- **TamboUI's Panama backend is compiled for Java 22** (class version 66) and fails to load on
+  JDK 21. Everything else in TamboUI targets Java 8. Use `tamboui-jline3-backend`.
 - **`iceberg-arrow` constrains the JDK.** It pulls in Arrow's Netty and unsafe allocators, which
   [break on Java 25](https://github.com/apache/iceberg/issues/15930). Another reason not to reach
   for Arrow internally.

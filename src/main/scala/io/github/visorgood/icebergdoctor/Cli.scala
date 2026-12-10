@@ -10,6 +10,7 @@ enum Invocation:
   case Describe(catalog: CatalogRef, table: String)
   case Snapshots(catalog: CatalogRef, table: String, limit: Int)
   case Refs(catalog: CatalogRef, table: String, limit: Int)
+  case Explore(catalog: CatalogRef)
 
   /** Abstract here, implemented by every case's `catalog` parameter. */
   def catalog: CatalogRef
@@ -23,6 +24,7 @@ enum Invocation:
     case Describe(_, table) => table
     case Snapshots(_, table, _) => table
     case Refs(_, table, _) => table
+    case Explore(_) => ""
 
 object Cli:
 
@@ -89,11 +91,16 @@ object Cli:
       ).mapN(Invocation.Refs.apply)
     }
 
+  private val explore =
+    Opts.subcommand("explore", "Browse a catalog interactively: namespaces, tables, history, refs.") {
+      catalog.map(Invocation.Explore.apply)
+    }
+
   private val command =
     DeclineCommand(
       name = ProgramName,
       header = "Inspect, diagnose and maintain Apache Iceberg tables."
-    )(ls orElse describe orElse snapshots orElse refs)
+    )(ls orElse describe orElse snapshots orElse refs orElse explore)
 
   def parse(args: List[String]): Either[Help, Invocation] =
     command.parse(args, sys.env)
