@@ -34,5 +34,6 @@ object IcebergFailures extends FailureTranslation:
     // do not reach this warehouse or table.
     case failed: NotAuthorizedException => Failure.AccessDenied(context.catalog.location, Failure.describe(failed))
     case failed: ForbiddenException => Failure.AccessDenied(context.catalog.location, Failure.describe(failed))
-    // A file the metadata names but storage does not have.
-    case failed: NotFoundException => Failure.StorageUnreadable(Failure.describe(failed))
+    // A file the metadata names but storage does not have: HadoopFileIO's FileNotFoundException
+    // and S3FileIO's NoSuchKey, both wrapped in this.
+    case failed: NotFoundException => Failure.FileMissing(Failure.describe(failed))

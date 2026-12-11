@@ -4,7 +4,7 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.Panels.{gridOr, left, num, opt, right, single, text}
+import io.github.visorgood.txd.Panels.{bars, gridOr, left, num, opt, right, single, text}
 import io.github.visorgood.txd.Section.{Facts, Grid}
 import org.apache.iceberg.types.Types
 
@@ -20,7 +20,7 @@ import scala.jdk.CollectionConverters.*
 object IcebergPanels:
 
   /** Coloured by what the commit did: appends add, deletes remove, overwrites do both. */
-  private def operation(name: String): Cell = Cell(
+  private[iceberg] def operation(name: String): Cell = Cell(
     name,
     name match
       case "append" => Tone.Good
@@ -29,7 +29,13 @@ object IcebergPanels:
       case _ => Tone.Accent
   )
 
-  private def content(value: Content): Cell = Cell(value.label, if value.isDelete then Tone.Bad else Tone.Plain)
+  /** A file by its name alone: the table's location is its root, the content and the partition
+    * say where under it, and a full path in every row would push the rest off the pane.
+    */
+  private[iceberg] def name(path: String): String = path.substring(path.lastIndexOf('/') + 1)
+
+  private[iceberg] def content(value: Content): Cell =
+    Cell(value.label, if value.isDelete then Tone.Bad else Tone.Plain)
 
   // ---------------------------------------------------------------- table
 
@@ -169,17 +175,19 @@ object IcebergPanels:
   def history(rows: List[SnapshotRow]): List[Tab] =
     val columns = List(
       left("SNAPSHOT ID"),
-      // Ids differ at the end, so a narrowed parent keeps its last digits.
-      Column("PARENT", shrink = Shrink.KeepEnd),
+      // An id is never cut: a parent that is not the row below is how a rollback or a branch shows.
+      left("PARENT"),
       left("COMMITTED"),
       left("OPERATION"),
+      // Before the counts: a pane too narrow for the whole row clips at the right, and which
+      // snapshot a branch or tag points at matters more than its engine.
+      Column("REFS", shrink = Shrink.KeepStart),
       right("SEQ"),
       right("DATA FILES"),
       right("RECORDS"),
-      left("DELETE FILES"),
-      left("DELETES"),
-      Column("ENGINE", shrink = Shrink.KeepStart),
-      Column("REFS", shrink = Shrink.KeepStart)
+      Column("DELETE FILES", shrink = Shrink.KeepStart),
+      Column("DELETES", shrink = Shrink.KeepStart),
+      Column("ENGINE", shrink = Shrink.KeepStart)
     )
     val cells = rows.map { row =>
       List(
@@ -187,13 +195,13 @@ object IcebergPanels:
         row.parentId.fold(Cell.Dash)(id => Cell.dim(id.toString)),
         Cell(Render.at(row.timestampMs)),
         operation(row.operation),
+        Cell(row.refs.mkString(", "), Tone.Accent),
         Cell(row.sequenceNumber.toString, Tone.Number),
         text(signed(Change(row.addedFiles, row.removedFiles)), Tone.Number),
         text(signed(Change(row.addedRecords, row.removedRecords)), Tone.Number),
         text(deleteFilesChange(row.deletes), Tone.Bad),
         text(deletesChange(row.deletes), Tone.Bad),
-        text(row.engine, Tone.Dim),
-        Cell(row.refs.mkString(", "), Tone.Accent)
+        text(row.engine, Tone.Dim)
       )
     }
     single(
@@ -284,7 +292,7 @@ object IcebergPanels:
         val evolved = files.isEvolved
         val columns = List(Column("PARTITION", shrink = Shrink.KeepStart)) :::
           (if evolved then List(right("SPEC")) else Nil) :::
-          List(right("DATA FILES"), right("RECORDS"), right("SIZE"), left(""), left("DELETE FILES"), left("DELETED"))
+          List(right("DATA FILES"), right("RECORDS"), right("SIZE"), bars, left("DELETE FILES"), left("DELETED"))
         val rows = all.map { partition =>
           val values =
             if partition.key.isUnpartitioned then Cell.dim("unpartitioned")
@@ -353,7 +361,7 @@ object IcebergPanels:
       left("FORMAT"),
       right("RECORDS"),
       right("SIZE"),
-      left(""),
+      bars,
       right("DELETES"),
       right("APPLIES TO")
     )
@@ -387,7 +395,7 @@ object IcebergPanels:
       if row.partition.isUnpartitioned then Cell.dim("unpartitioned")
       else Cell(row.partitionValues.map(v => s"${v.field}=${v.value}").mkString("/"), Tone.Accent)
     val identity = List(
-      Fact("path", Cell(row.path, Tone.Path)),
+      Fact("name", Cell(row.name, Tone.Path)),
       Fact("content", content(row.content)),
       Fact("format", Cell(row.format)),
       Fact("partition", partitionText, Cell.dim(s"  spec ${row.partition.specId}")),
@@ -421,7 +429,7 @@ object IcebergPanels:
            )
          )
       ) :::
-        row.referencedDataFile.map(path => Fact("referenced file", Cell(path, Tone.Path))).toList :::
+        row.referencedDataFile.map(path => Fact("referenced file", Cell(name(path), Tone.Path))).toList :::
         row.contentOffset.map(offset => Fact("content offset", num(offset))).toList :::
         row.contentSizeInBytes.map(size => Fact("content size", Cell.bytes(size))).toList
     List(

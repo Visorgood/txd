@@ -80,3 +80,14 @@ class CatalogSuite extends munit.FunSuite:
     assertEquals(hints.column(Some(9), "col-5f3a").map(_.name), Some("event_ts"))
     assertEquals(hints.column(Some(9), "other"), None)
   }
+
+  test("a missing file is missing, whether thrown as it is or wrapped unchecked") {
+    val context = FailureContext("db.t", Toy.ref)
+    val classify = (error: Throwable) => Failure.from(error, context, List(JvmFailures))
+    assert(classify(java.nio.file.NoSuchFileException("/wh/a.parquet")).isInstanceOf[Failure.FileMissing])
+    assert(
+      classify(java.io.UncheckedIOException("stat", java.io.FileNotFoundException("/wh/a.parquet")))
+        .isInstanceOf[Failure.FileMissing]
+    )
+    assertEquals(classify(java.io.IOException("disk on fire")), Failure.StorageUnreadable("disk on fire"))
+  }

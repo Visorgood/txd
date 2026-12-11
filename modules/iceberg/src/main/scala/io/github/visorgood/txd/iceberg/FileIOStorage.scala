@@ -4,7 +4,7 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.{FileInfo, SeekableInputStream, Storage}
-import org.apache.iceberg.io.{FileIO, SupportsPrefixOperations}
+import org.apache.iceberg.io.{FileIO, InputFile, SupportsPrefixOperations}
 
 import java.time.Instant
 import scala.jdk.CollectionConverters.*
@@ -42,3 +42,20 @@ final case class FileIOStorage(io: FileIO) extends Storage:
         )
       }
     case other => throw UnsupportedOperationException(s"${other.getClass.getSimpleName} cannot list $prefix")
+
+/** The other way round: a file in the tool's [[Storage]] as Iceberg's `InputFile`, for the
+  * readers in iceberg-core that take one — Puffin's. The length is known already.
+  */
+final class StorageInputFile(storage: Storage, path: String, length: Long) extends InputFile:
+  def getLength: Long = length
+  def location: String = path
+  def exists: Boolean = true
+
+  def newStream(): org.apache.iceberg.io.SeekableInputStream =
+    val stream = storage.open(path)
+    new org.apache.iceberg.io.SeekableInputStream:
+      def getPos: Long = stream.position
+      def seek(position: Long): Unit = stream.seek(position)
+      def read(): Int = stream.read()
+      override def read(bytes: Array[Byte], offset: Int, length: Int): Int = stream.read(bytes, offset, length)
+      override def close(): Unit = stream.close()

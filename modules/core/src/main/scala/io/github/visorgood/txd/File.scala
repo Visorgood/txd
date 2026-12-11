@@ -32,11 +32,16 @@ trait File:
   *   - `size`: the file's length, which the table's metadata records — so the store need not be
   *     asked for it.
   *   - `properties`: anything else a format may need to read the file — encryption keys, say.
+  *   - `records`: how many rows the table says the file holds. With each column's counts and
+  *     bounds, it is what a file format checks its own footer against: every table format keeps
+  *     such statistics per file — Iceberg in manifests, Delta in `add` actions, Hudi in its
+  *     metadata table — because planning prunes files by them.
   */
 final case class FileHints(
     columns: List[ColumnHint] = Nil,
     size: Option[Long] = None,
-    properties: Map[String, String] = Map.empty
+    properties: Map[String, String] = Map.empty,
+    records: Option[Long] = None
 ):
 
   /** The column as the table knows it: by field id where the file has one, else by its name in
@@ -51,5 +56,17 @@ final case class FileHints(
 object FileHints:
   val none: FileHints = FileHints()
 
-/** One column as the table knows it, with what a file may know it by: an id, a physical name. */
-final case class ColumnHint(fieldId: Option[Int], physicalName: Option[String], name: String, typeName: String)
+/** One column as the table knows it, with what a file may know it by — an id, a physical name —
+  * and the statistics the table keeps for it in this file, each absent when the table keeps none.
+  * Bounds are rendered by the table format, so they are shown beside the file's, not compared.
+  */
+final case class ColumnHint(
+    fieldId: Option[Int],
+    physicalName: Option[String],
+    name: String,
+    typeName: String,
+    valueCount: Option[Long] = None,
+    nullCount: Option[Long] = None,
+    lower: Option[String] = None,
+    upper: Option[String] = None
+)

@@ -104,6 +104,12 @@ object Render:
         List(problem(s"access denied by $by"), advice(detail))
       case Failure.StorageUnreadable(detail) =>
         List(problem("cannot read from storage"), advice(detail))
+      case Failure.FileMissing(detail) =>
+        List(
+          problem("the table names a file storage does not have"),
+          advice(detail),
+          advice("it was deleted outside the table format, or the table was copied without its data")
+        )
       case Failure.Unsupported(what, name, supported) =>
         val known = if supported.isEmpty then "none" else supported.mkString(", ")
         List(problem(s"no $what $name in this build"), advice(s"this build has: $known"))

@@ -4,10 +4,15 @@
 package io.github.visorgood.txd.parquet
 
 import io.github.visorgood.txd.{Failure, FailureException, Storage}
+import org.apache.parquet.column.statistics.Statistics
+import org.apache.parquet.format.Util
+import org.apache.parquet.format.converter.ParquetMetadataConverter
 import org.apache.parquet.hadoop.ParquetFileReader
 import org.apache.parquet.hadoop.metadata.{BlockMetaData, ColumnChunkMetaData}
 import org.apache.parquet.io.{DelegatingSeekableInputStream, InputFile, SeekableInputStream}
+import org.apache.parquet.schema.PrimitiveType
 
+import java.io.{BufferedInputStream, ByteArrayInputStream, InputStream}
 import java.nio.charset.StandardCharsets
 import java.nio.{ByteBuffer, ByteOrder}
 import scala.jdk.CollectionConverters.*
@@ -41,19 +46,108 @@ object Parquet:
         keyValueMetadata = file.getKeyValueMetaData.asScala.toList.sortBy(_._1),
         columns = file.getSchema.getColumns.asScala.toList.map { descriptor =>
           val primitive = descriptor.getPrimitiveType
+          val path = descriptor.getPath.mkString(".")
+          val chunks =
+            metadata.getBlocks.asScala.toList.flatMap(_.getColumns.asScala.find(_.getPath.toDotString == path))
+          // The file's own statistics for the column: its chunks' merged, as a reader with no
+          // table would see them. Merged by Parquet, by type: the strings would not compare.
+          val merged = Statistics.createStats(primitive)
+          chunks.flatMap(chunk => Option(chunk.getStatistics).filterNot(_.isEmpty)).foreach(merged.mergeStatistics)
           ParquetColumn(
-            path = descriptor.getPath.mkString("."),
+            path = path,
             fieldId = Option(primitive.getId).map(_.intValue),
             physicalType = physical(primitive.getPrimitiveTypeName.toString, primitive.getTypeLength),
             logicalType = Option(primitive.getLogicalTypeAnnotation).map(_.toString),
             repetition = primitive.getRepetition.toString.toLowerCase,
             maxDefinitionLevel = descriptor.getMaxDefinitionLevel,
-            maxRepetitionLevel = descriptor.getMaxRepetitionLevel
+            maxRepetitionLevel = descriptor.getMaxRepetitionLevel,
+            valueCount = chunks.map(_.getValueCount).sum,
+            nullCount = Option.when(chunks.forall(chunk => Option(chunk.getStatistics).exists(_.isNumNullsSet)))(
+              chunks.map(_.getStatistics.getNumNulls).sum
+            ),
+            min = Option.when(merged.hasNonNullValue)(merged.minAsString),
+            max = Option.when(merged.hasNonNullValue)(merged.maxAsString)
           )
         },
         rowGroups = metadata.getBlocks.asScala.toVector.zipWithIndex.map(rowGroup)
       )
     }
+
+  /** One column chunk's page index (R15): where each page is and which rows it holds, and — when
+    * the writer wrote a column index too — each page's null count and bounds.
+    *
+    * Two small reads at the locations the footer gives, and no page: the index sits between the
+    * last row group and the footer, written there so a reader can skip pages without opening
+    * them. Parsed with Parquet's own converter, and the bounds rendered with the column type's
+    * stringifier, as the footer's are.
+    */
+  def pageIndex(storage: Storage, path: String, chunk: ColumnChunkMeta, rowCount: Long): PageIndex =
+    val offsets = chunk.offsetIndex.map(at =>
+      ParquetMetadataConverter.fromParquetOffsetIndex(readIndex(storage, path, at)(Util.readOffsetIndex))
+    )
+    // Null for a type Parquet keeps no column index for.
+    val values = chunk.columnIndex.flatMap(at =>
+      Option(
+        ParquetMetadataConverter.fromParquetColumnIndex(
+          chunk.primitive,
+          readIndex(storage, path, at)(Util.readColumnIndex)
+        )
+      )
+    )
+    val pages = offsets.fold(Vector.empty[PageMeta]) { index =>
+      val nullPages = values.map(_.getNullPages.asScala.toVector)
+      val nullCounts = values.flatMap(v => Option(v.getNullCounts).map(_.asScala.toVector))
+      val mins = values.map(_.getMinValues.asScala.toVector)
+      val maxes = values.map(_.getMaxValues.asScala.toVector)
+      (0 until index.getPageCount).toVector.map { page =>
+        val first = index.getFirstRowIndex(page)
+        val isNull = nullPages.flatMap(_.lift(page)).exists(_.booleanValue)
+        val bounds =
+          if isNull then None
+          else
+            for
+              min <- mins.flatMap(_.lift(page))
+              max <- maxes.flatMap(_.lift(page))
+            yield
+              val stats =
+                Statistics.getBuilderForReading(chunk.primitive).withMin(bytes(min)).withMax(bytes(max)).build()
+              (stats.minAsString, stats.maxAsString)
+        PageMeta(
+          ordinal = page,
+          offset = index.getOffset(page),
+          compressedSize = index.getCompressedPageSize(page),
+          firstRow = first,
+          rows = index.getLastRowIndex(page, rowCount) - first + 1,
+          nullPage = isNull,
+          nullCount = nullCounts.flatMap(_.lift(page)).map(_.longValue),
+          min = bounds.map(_._1),
+          max = bounds.map(_._2),
+          unencodedBytes = index.getUnencodedByteArrayDataBytes(page).toScala.map(_.longValue)
+        )
+      }
+    }
+    PageIndex(
+      hasOffsets = offsets.isDefined,
+      hasValues = values.isDefined,
+      boundaryOrder = values.map(_.getBoundaryOrder.toString.toLowerCase),
+      pages = pages
+    )
+
+  /** An index structure at its place in the file: read whole when its length is known, and
+    * streamed otherwise, the Thrift reader stopping where the structure ends.
+    */
+  private def readIndex[A](storage: Storage, path: String, at: IndexLocation)(parse: InputStream => A): A =
+    Using.resource(storage.open(path)) { stream =>
+      stream.seek(at.offset)
+      at.length.fold(parse(BufferedInputStream(stream)))(length =>
+        parse(ByteArrayInputStream(stream.readNBytes(length)))
+      )
+    }
+
+  private def bytes(buffer: ByteBuffer): Array[Byte] =
+    val copy = new Array[Byte](buffer.remaining)
+    buffer.duplicate.get(copy)
+    copy
 
   /** The footer's own size, which parquet-hadoop parses but does not report.
     *
@@ -119,7 +213,8 @@ object Parquet:
       ),
       unencodedByteArrayBytes = Option(chunk.getSizeStatistics)
         .filter(_.isValid)
-        .flatMap(_.getUnencodedByteArrayDataBytes.toScala.map(_.longValue))
+        .flatMap(_.getUnencodedByteArrayDataBytes.toScala.map(_.longValue)),
+      primitive = primitive
     )
 
   /** `FIXED_LEN_BYTE_ARRAY` carries its length: `FIXED_LEN_BYTE_ARRAY(16)` for a UUID. */
@@ -161,7 +256,12 @@ final case class ParquetColumn(
     logicalType: Option[String],
     repetition: String,
     maxDefinitionLevel: Int,
-    maxRepetitionLevel: Int
+    maxRepetitionLevel: Int,
+    /** Across every row group: values, nulls included, and the bounds of the non-null ones. */
+    valueCount: Long = 0,
+    nullCount: Option[Long] = None,
+    min: Option[String] = None,
+    max: Option[String] = None
 )
 
 /** A row group: Parquet's unit of parallelism and of skipping by statistics. */
@@ -203,5 +303,50 @@ final case class ColumnChunkMeta(
     offsetIndex: Option[IndexLocation],
     bloomFilter: Option[IndexLocation],
     /** Bytes of BYTE_ARRAY values before encoding and compression: what a reader materialises. */
-    unencodedByteArrayBytes: Option[Long]
+    unencodedByteArrayBytes: Option[Long],
+    /** Parquet's own type, kept to read the page index with: its bounds are rendered by type. */
+    primitive: PrimitiveType
+):
+
+  /** Data pages written both with the dictionary and without it: the dictionary filled up — it
+    * has a size limit — and the writer went on in plain encoding for the rest of the chunk.
+    * Unknown when the writer kept no encoding stats.
+    */
+  def dictionaryFallback: Option[Boolean] =
+    dataPages.map(pages =>
+      pages.exists((encoding, _) => ColumnChunkMeta.isDictionary(encoding)) &&
+        pages.exists((encoding, _) => !ColumnChunkMeta.isDictionary(encoding))
+    )
+
+object ColumnChunkMeta:
+  /** `PLAIN_DICTIONARY` is the v1 name, `RLE_DICTIONARY` the v2 one, for the same thing. */
+  def isDictionary(encoding: String): Boolean = encoding == "PLAIN_DICTIONARY" || encoding == "RLE_DICTIONARY"
+
+/** One column chunk's page index. Either half may be missing: a writer can leave out the column
+  * index — the bounds — and keep the offset index, and older writers leave out both.
+  */
+final case class PageIndex(
+    hasOffsets: Boolean,
+    hasValues: Boolean,
+    /** Whether the pages' bounds rise or fall in page order: `ascending`, `descending`, `unordered`. */
+    boundaryOrder: Option[String],
+    pages: Vector[PageMeta]
+)
+
+object PageIndex:
+  /** What a chunk without a page index has. */
+  val none: PageIndex = PageIndex(hasOffsets = false, hasValues = false, boundaryOrder = None, pages = Vector.empty)
+
+/** One page, as the page index describes it. Bounds are absent for a page of nulls only. */
+final case class PageMeta(
+    ordinal: Int,
+    offset: Long,
+    compressedSize: Int,
+    firstRow: Long,
+    rows: Long,
+    nullPage: Boolean,
+    nullCount: Option[Long],
+    min: Option[String],
+    max: Option[String],
+    unencodedBytes: Option[Long]
 )

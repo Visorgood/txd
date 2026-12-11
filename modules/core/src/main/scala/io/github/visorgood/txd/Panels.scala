@@ -42,6 +42,11 @@ object Panels:
   def num(value: Long): Cell = Cell.number(value)
 
   def right(header: String): Column = Column(header, Align.Right)
+
+  /** The column of bars beside a size: each row's size against the largest in the same grid, so
+    * the full bar is that row and the rest are fractions of it. Never a share of a total.
+    */
+  val bars: Column = Column("VS LARGEST")
   def left(header: String): Column = Column(header)
 
   /** `1.6x`: how much a codec saved. */

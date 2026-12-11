@@ -5,6 +5,8 @@ package io.github.visorgood.txd.parquet
 
 import io.github.visorgood.txd.*
 import io.github.visorgood.txd.explore.*
+import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT64
+import org.apache.parquet.schema.Types
 
 /** A Parquet file in the tree: its row groups and column chunks, over a made-up footer. */
 class ParquetTreeSuite extends munit.FunSuite:
@@ -35,7 +37,8 @@ class ParquetTreeSuite extends munit.FunSuite:
     columnIndex = None,
     offsetIndex = None,
     bloomFilter = None,
-    unencodedByteArrayBytes = None
+    unencodedByteArrayBytes = None,
+    primitive = Types.required(INT64).named(path)
   )
 
   private val footer = ParquetFooter(
@@ -99,5 +102,67 @@ class ParquetTreeSuite extends munit.FunSuite:
     val ts = schema.find(_.trim.startsWith("ts")).get
     assert(ts.contains("event_ts"), ts)
     val chunk = ParquetNode.ColumnChunk(parquet, 0, "ts").tabs(read)
-    assert(text(chunk, "").exists(_.matches("  field id +2  event_ts, timestamptz")), text(chunk, "").mkString("\n"))
+    assert(
+      text(chunk, "Chunk").exists(_.matches("  field id +2  event_ts, timestamptz")),
+      text(chunk, "Chunk").mkString("\n")
+    )
+  }
+
+  test("the Check tab sets the table's record beside the footer's, and says where they differ") {
+    val counted = footer.copy(columns = footer.columns.map(_.copy(valueCount = 100, nullCount = Some(0))))
+    val withTable = read.updated(parquet.footer, Loadable.Loaded(counted))
+    val agreeing = ParquetFile(
+      Toy.NoStorage,
+      parquet.path,
+      hints.copy(records = Some(100), columns = hints.columns.map(_.copy(valueCount = Some(100), nullCount = Some(0)))),
+      session
+    )
+    val shown = text(ParquetPanels.file(counted, agreeing.hints), "Check")
+    assert(shown.exists(_.matches("  records +100  in the table, 100  in the footer  same")), shown.mkString("\n"))
+    val off = ParquetPanels.file(counted, agreeing.hints.copy(records = Some(90)))
+    assert(text(off, "Check").exists(_.contains("differs by 10")), text(off, "Check").mkString("\n"))
+    assert(withTable.contains(parquet.footer))
+  }
+
+  test("with no table behind the file, the Check tab says there is nothing to check against") {
+    assertEquals(
+      text(ParquetPanels.file(footer, FileHints.none), "Check"),
+      List("CHECK  no table to check the footer against")
+    )
+  }
+
+  test("a chunk without a page index asks for none, and its Pages tab says the writer wrote none") {
+    val chunk = ParquetNode.ColumnChunk(parquet, 0, "id")
+    assertEquals(chunk.tabs(read).map(_.name), ParquetPanels.ChunkTabs)
+    assertEquals(text(chunk.tabs(read), "Pages"), List("PAGES  no page index: the writer did not write one"))
+  }
+
+  test("a chunk with a page index reads it, and lists its pages with their rows and bounds") {
+    val indexed = chunk("id").copy(
+      columnIndex = Some(IndexLocation(900, Some(40))),
+      offsetIndex = Some(IndexLocation(940, Some(20)))
+    )
+    val withIndex = read.updated(
+      parquet.footer,
+      Loadable.Loaded(
+        footer.copy(rowGroups = footer.rowGroups.updated(0, footer.rowGroups(0).copy(columns = Vector(indexed))))
+      )
+    )
+    val node = ParquetNode.ColumnChunk(parquet, 0, "id")
+    val source = PageIndexSource(parquet, indexed, 50)
+    assertEquals(node.needs(withIndex), List(parquet.footer, source))
+    assertEquals(text(node.tabs(withIndex), "Pages"), List("loading…"))
+    val pages = PageIndex(
+      hasOffsets = true,
+      hasValues = true,
+      boundaryOrder = Some("ascending"),
+      pages = Vector(
+        PageMeta(0, 4, 60, 0, 30, nullPage = false, Some(0), Some("1"), Some("30"), None),
+        PageMeta(1, 64, 40, 30, 20, nullPage = true, Some(20), None, None, None)
+      )
+    )
+    val shown = text(node.tabs(withIndex.updated(source, Loadable.Loaded(pages))), "Pages")
+    assertEquals(shown.head, "PAGES  2 pages, bounds ascending")
+    assert(shown(2).matches("  0 +0 +30 +4 +60 B .* 0 +1 +30"), shown.mkString("\n"))
+    assert(shown(3).contains("all null"), shown.mkString("\n"))
   }

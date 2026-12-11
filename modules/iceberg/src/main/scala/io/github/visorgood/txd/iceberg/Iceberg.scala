@@ -3,28 +3,40 @@
 
 package io.github.visorgood.txd.iceberg
 
-import io.github.visorgood.txd.{CatalogEntry, CatalogRef, TableName}
+import io.github.visorgood.txd.{CatalogEntry, CatalogRef, ColumnHint, Failure, FailureException, Storage, TableName}
 import org.apache.hadoop.conf.Configuration
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 import org.apache.iceberg.hadoop.HadoopCatalog
+import org.apache.iceberg.puffin.Puffin
 import org.apache.iceberg.rest.RESTCatalog
 import org.apache.iceberg.transforms.{Transform, Transforms}
 import org.apache.iceberg.types.{Conversions, Type, TypeUtil}
-import org.apache.iceberg.util.ContentFileUtil
+import org.apache.iceberg.util.{ContentFileUtil, SnapshotUtil}
 import org.apache.iceberg.{
   ContentFile,
   DeleteFile,
   FileContent,
   HasTableOperations,
+  ManifestContent,
+  ManifestFile,
   ManifestFiles,
   PartitionSpec,
+  ReachableFileUtil,
+  Schema,
+  Snapshot,
+  SnapshotChanges,
   SnapshotRef,
+  SortOrder,
   StructLike,
-  Table
+  Table,
+  TableMetadata
 }
 
-import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
+import java.nio.{ByteBuffer, ByteOrder}
+import java.time.{Duration, Instant}
+import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
 import scala.util.{Try, Using}
 
@@ -108,13 +120,15 @@ object Iceberg:
 
   // ------------------------------------------------------- R2 + R3: describe
 
+  /** What `metadata.json` holds, much of which `Table` itself does not expose: every
+    * catalog-loaded table implements HasTableOperations to reach it.
+    */
+  private def metadataOf(table: Table): TableMetadata = table match
+    case withOperations: HasTableOperations => withOperations.operations.current
+    case other => throw IllegalStateException(s"${other.getClass.getName} does not expose TableMetadata")
+
   private def layoutOf(table: Table): TableLayout =
-    // formatVersion, uuid and lastUpdatedMillis live on TableMetadata, which `Table` itself does
-    // not expose; every catalog-loaded table implements HasTableOperations to reach it.
-    val metadata = table match
-      case withOperations: HasTableOperations => withOperations.operations.current
-      case other =>
-        throw IllegalStateException(s"${other.getClass.getName} does not expose TableMetadata")
+    val metadata = metadataOf(table)
     TableLayout(
       formatVersion = metadata.formatVersion,
       location = table.location,
@@ -183,47 +197,401 @@ object Iceberg:
   def snapshots(catalog: Catalog, id: TableIdentifier): List[SnapshotRow] = snapshots(catalog.loadTable(id))
 
   def snapshots(table: Table): List[SnapshotRow] =
-    // A snapshot does not know which refs point at it, so invert the table's ref map once.
-    val refsBySnapshot = table.refs.asScala.toList
+    val refs = refsBySnapshot(table)
+    table.snapshots.asScala.toList
+      .map(snapshotRow(_, refs))
+      .sortBy(row => (row.timestampMs, row.sequenceNumber))
+      .reverse
+
+  /** A snapshot does not know which refs point at it, so the table's ref map is inverted once. */
+  private def refsBySnapshot(table: Table): Map[Long, List[String]] =
+    table.refs.asScala.toList
       .groupMap((_, ref) => ref.snapshotId)((name, _) => name)
       .view
       .mapValues(_.sorted)
       .toMap
 
-    table.snapshots.asScala.toList
-      .map { snapshot =>
-        val summary = snapshot.summary.asScala
-        def delta(key: String) = summary.get(key).flatMap(_.toLongOption)
-        def change(what: String) = Change(delta(s"added-$what"), delta(s"removed-$what"))
-        SnapshotRow(
-          id = snapshot.snapshotId,
-          parentId = Option(snapshot.parentId).map(_.longValue),
-          sequenceNumber = snapshot.sequenceNumber,
-          timestampMs = snapshot.timestampMillis,
-          operation = snapshot.operation,
-          addedFiles = delta("added-data-files"),
-          removedFiles = delta("deleted-data-files"),
-          addedRecords = delta("added-records"),
-          removedRecords = delta("deleted-records"),
-          // The key names are Iceberg's (SnapshotSummary); only data files and records break
-          // the added-/removed- pattern, with deleted-data-files and deleted-records above.
-          deletes = DeleteChanges(
-            deleteFiles = change("delete-files"),
-            deletionVectors = change("dvs"),
-            positionDeleteFiles = change("position-delete-files"),
-            equalityDeleteFiles = change("equality-delete-files"),
-            positionDeletes = change("position-deletes"),
-            equalityDeletes = change("equality-deletes")
-          ),
-          // Only engines stamp this; a commit made through the Java API leaves it unset.
-          engine = summary.get("engine-name").map { name =>
-            summary.get("engine-version").fold(name)(version => s"$name $version")
-          },
-          refs = refsBySnapshot.getOrElse(snapshot.snapshotId, Nil)
+  private def snapshotRow(snapshot: Snapshot, refs: Map[Long, List[String]]): SnapshotRow =
+    val summary = snapshot.summary.asScala
+    def delta(key: String) = summary.get(key).flatMap(_.toLongOption)
+    def change(what: String) = Change(delta(s"added-$what"), delta(s"removed-$what"))
+    SnapshotRow(
+      id = snapshot.snapshotId,
+      parentId = Option(snapshot.parentId).map(_.longValue),
+      sequenceNumber = snapshot.sequenceNumber,
+      timestampMs = snapshot.timestampMillis,
+      operation = snapshot.operation,
+      addedFiles = delta("added-data-files"),
+      removedFiles = delta("deleted-data-files"),
+      addedRecords = delta("added-records"),
+      removedRecords = delta("deleted-records"),
+      // The key names are Iceberg's (SnapshotSummary); only data files and records break
+      // the added-/removed- pattern, with deleted-data-files and deleted-records above.
+      deletes = DeleteChanges(
+        deleteFiles = change("delete-files"),
+        deletionVectors = change("dvs"),
+        positionDeleteFiles = change("position-delete-files"),
+        equalityDeleteFiles = change("equality-delete-files"),
+        positionDeletes = change("position-deletes"),
+        equalityDeletes = change("equality-deletes")
+      ),
+      // Only engines stamp this; a commit made through the Java API leaves it unset.
+      engine = summary.get("engine-name").map { name =>
+        summary.get("engine-version").fold(name)(version => s"$name $version")
+      },
+      refs = refs.getOrElse(snapshot.snapshotId, Nil)
+    )
+
+  /** One snapshot in full: every summary key, what it added and removed, and its manifests.
+    *
+    * The changed files come from the manifests the snapshot itself wrote — Iceberg reads only
+    * those — and the manifest list from the snapshot's own file, one read each.
+    */
+  def snapshot(table: Table, snapshotId: Long): SnapshotDetail =
+    val snapshot = Option(table.snapshot(snapshotId))
+      .getOrElse(throw IllegalArgumentException(s"no snapshot $snapshotId: it has been expired"))
+    val columns = ColumnIndex(table)
+    val changes = SnapshotChanges.builderFor(table).snapshot(snapshot).build()
+    def rows(files: java.lang.Iterable[? <: ContentFile[?]]) = files.asScala.toVector.map(fileRow(table, columns, _))
+    SnapshotDetail(
+      row = snapshotRow(snapshot, refsBySnapshot(table)),
+      schemaId = Option(snapshot.schemaId).map(_.intValue),
+      manifestList = Option(snapshot.manifestListLocation),
+      summary = snapshot.summary.asScala.toList.sorted,
+      firstRowId = Option(snapshot.firstRowId).map(_.longValue),
+      addedRows = Option(snapshot.addedRows).map(_.longValue),
+      addedData = rows(changes.addedDataFiles),
+      removedData = rows(changes.removedDataFiles),
+      addedDeletes = rows(changes.addedDeleteFiles),
+      removedDeletes = rows(changes.removedDeleteFiles),
+      manifests = snapshot.allManifests(table.io).asScala.toVector.map(manifestRow(table, columns, _))
+    )
+
+  // ------------------------------------------------------------ manifests
+
+  /** The current snapshot's manifest list, or nothing for a table never written to. */
+  def manifests(table: Table): Option[ManifestList] =
+    Option(table.currentSnapshot).map { snapshot =>
+      val columns = ColumnIndex(table)
+      ManifestList(
+        snapshotId = snapshot.snapshotId,
+        location = Option(snapshot.manifestListLocation),
+        manifests = snapshot.allManifests(table.io).asScala.toVector.map(manifestRow(table, columns, _))
+      )
+    }
+
+  private def manifestRow(table: Table, columns: ColumnIndex, manifest: ManifestFile): ManifestRow =
+    val spec = Option(table.specs.get(manifest.partitionSpecId))
+    val fields = spec.fold(Nil)(_.fields.asScala.toList)
+    val types = spec.fold(Nil)(_.partitionType.fields.asScala.toList)
+    val summaries = Option(manifest.partitions).fold(Nil)(_.asScala.toList)
+    ManifestRow(
+      path = manifest.path,
+      length = manifest.length,
+      specId = manifest.partitionSpecId,
+      content = if manifest.content == ManifestContent.DELETES then "deletes" else "data",
+      sequenceNumber = manifest.sequenceNumber,
+      minSequenceNumber = manifest.minSequenceNumber,
+      addedSnapshotId = Option(manifest.snapshotId).map(_.longValue),
+      addedFiles = Option(manifest.addedFilesCount).map(_.intValue),
+      existingFiles = Option(manifest.existingFilesCount).map(_.intValue),
+      deletedFiles = Option(manifest.deletedFilesCount).map(_.intValue),
+      addedRows = Option(manifest.addedRowsCount).map(_.longValue),
+      existingRows = Option(manifest.existingRowsCount).map(_.longValue),
+      deletedRows = Option(manifest.deletedRowsCount).map(_.longValue),
+      // A summary's bounds are values of the partition field's own type: a day is a date.
+      partitions = fields.zip(types).zip(summaries).map { case ((field, partitionField), summary) =>
+        FieldSummary(
+          field = field.name,
+          transform = field.transform.toString,
+          source = columns.name(field.sourceId),
+          containsNull = summary.containsNull,
+          containsNaN = Option(summary.containsNaN).map(_.booleanValue),
+          lower = Option(summary.lowerBound).map(human(partitionField.`type`, _)),
+          upper = Option(summary.upperBound).map(human(partitionField.`type`, _))
         )
-      }
-      .sortBy(row => (row.timestampMs, row.sequenceNumber))
-      .reverse
+      },
+      firstRowId = Option(manifest.firstRowId).map(_.longValue),
+      encrypted = manifest.keyMetadata != null
+    )
+
+  /** The live entries of one manifest of the current snapshot: its added and existing files.
+    *
+    * Deleted entries — the tombstones of files the snapshot removed — are counted in the manifest
+    * list but not listed: Iceberg's reader keeps them to itself.
+    */
+  def manifestEntries(table: Table, path: String): Vector[FileRow] =
+    val columns = ColumnIndex(table)
+    val manifest = Option(table.currentSnapshot).toList
+      .flatMap(_.allManifests(table.io).asScala)
+      .find(_.path == path)
+      .getOrElse(throw IllegalArgumentException(s"no manifest $path in the current snapshot"))
+    if manifest.content == ManifestContent.DELETES then
+      Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs))(
+        _.asScala.toVector.map(fileRow(table, columns, _))
+      )
+    else
+      Using.resource(ManifestFiles.read(manifest, table.io, table.specs))(
+        _.asScala.toVector.map(fileRow(table, columns, _))
+      )
+
+  // ------------------------------------------------------------ metadata.json
+
+  /** Everything `metadata.json` keeps of the table's past. No read beyond the one already made. */
+  def history(table: Table): MetadataHistory =
+    val metadata = metadataOf(table)
+    val columns = ColumnIndex(table)
+    val log = metadata.snapshotLog.asScala.toList
+    def exists(id: Long) = table.snapshot(id) != null
+    val moves = log.zipWithIndex.map { (entry, i) =>
+      val move =
+        if i == 0 then "first"
+        else
+          val before = log(i - 1).snapshotId
+          val after = entry.snapshotId
+          if !exists(before) || !exists(after) then "unknown"
+          // `isAncestorOf(table, a, b)`: whether b is an ancestor of a.
+          else if SnapshotUtil.isAncestorOf(table, after, before) then "commit"
+          else if SnapshotUtil.isAncestorOf(table, before, after) then "rollback"
+          else "jump"
+      SnapshotLogRow(entry.timestampMillis, entry.snapshotId, move)
+    }
+    val schemas = metadata.schemas.asScala.toList.sortBy(_.schemaId)
+    MetadataHistory(
+      metadataFile = metadata.metadataFileLocation,
+      lastUpdatedMs = metadata.lastUpdatedMillis,
+      previousFiles =
+        metadata.previousFiles.asScala.toList.map(entry => MetadataLogRow(entry.timestampMillis, entry.file)),
+      snapshotLog = moves,
+      schemas = schemas.zipWithIndex.map { (schema, i) =>
+        SchemaVersion(
+          schemaId = schema.schemaId,
+          isCurrent = schema.schemaId == metadata.currentSchemaId,
+          fieldCount = TypeUtil.indexById(schema.asStruct).size,
+          changes = if i == 0 then Nil else schemaChanges(schemas(i - 1), schema)
+        )
+      },
+      specs = metadata.specs.asScala.toList
+        .sortBy(_.specId)
+        .map(spec => VersionRow(spec.specId, specText(spec, columns), spec.specId == metadata.defaultSpecId)),
+      sortOrders = metadata.sortOrders.asScala.toList
+        .sortBy(_.orderId)
+        .map(order =>
+          VersionRow(order.orderId, orderText(order, columns), order.orderId == metadata.defaultSortOrderId)
+        ),
+      statistics = metadata.statisticsFiles.asScala.toList.map { file =>
+        StatisticsRow(
+          snapshotId = file.snapshotId,
+          path = file.path,
+          size = file.fileSizeInBytes,
+          footerSize = file.fileFooterSizeInBytes,
+          blobs = file.blobMetadata.asScala.toList.map(blob =>
+            BlobRow(blob.`type`, blob.fields.asScala.toList.map(id => columns.name(id)), blob.properties.asScala.toMap)
+          )
+        )
+      },
+      partitionStatistics = metadata.partitionStatisticsFiles.asScala.toList.map(file =>
+        PartitionStatisticsRow(file.snapshotId, file.path, file.fileSizeInBytes)
+      ),
+      currentSnapshotId = Option(metadata.currentSnapshot).map(_.snapshotId)
+    )
+
+  /** What changed from one schema to the next, field by field id, in the user's words.
+    *
+    * A rename is looked for in a field's own name, so renaming a struct does not report every
+    * field inside it; a type is compared only between primitives, since a struct's type changes
+    * whenever a field inside it does.
+    */
+  private def schemaChanges(before: Schema, after: Schema): List[String] =
+    val old = TypeUtil.indexById(before.asStruct).asScala
+    val now = TypeUtil.indexById(after.asStruct).asScala
+    val oldNames = TypeUtil.indexNameById(before.asStruct).asScala
+    val newNames = TypeUtil.indexNameById(after.asStruct).asScala
+    def nullability(field: org.apache.iceberg.types.Types.NestedField) =
+      if field.isOptional then "optional" else "required"
+    val fields = (old.keySet ++ now.keySet).toList.sortBy(_.intValue).flatMap { id =>
+      (old.get(id), now.get(id)) match
+        case (None, Some(added)) => List(s"added ${newNames(id)} ${added.`type`.toString}")
+        case (Some(_), None) => List(s"dropped ${oldNames(id)}")
+        case (Some(o), Some(n)) =>
+          List(
+            Option.when(o.name != n.name)(s"renamed ${oldNames(id)} → ${newNames(id)}"),
+            Option.when(o.`type`.isPrimitiveType && n.`type`.isPrimitiveType && o.`type` != n.`type`)(
+              s"${newNames(id)}: ${o.`type`.toString} → ${n.`type`.toString}"
+            ),
+            Option.when(o.isOptional != n.isOptional)(s"${newNames(id)}: ${nullability(o)} → ${nullability(n)}"),
+            Option.when(Option(o.doc) != Option(n.doc))(s"${newNames(id)}: doc changed")
+          ).flatten
+        case (None, None) => Nil
+    }
+    val identifiers =
+      def names(schema: Schema) = schema.identifierFieldNames.asScala.toList.sorted
+      Option.when(names(before) != names(after))(
+        s"identifier fields: ${names(before).mkString(", ")} → ${names(after).mkString(", ")}"
+          .replace(":  →", ": none →")
+      )
+    fields ::: identifiers.toList
+
+  private def orderText(order: SortOrder, columns: ColumnIndex): String =
+    if order.isUnsorted then "unsorted"
+    else
+      order.fields.asScala
+        .map { field =>
+          val source = columns.name(field.sourceId)
+          val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
+          s"$term ${field.direction.toString.toLowerCase} ${field.nullOrder.toString.toLowerCase.replace('_', ' ')}"
+        }
+        .mkString(", ")
+
+  /** The current schema's columns by field id: what a statistics blob names its columns by. */
+  def columns(table: Table): List[ColumnHint] =
+    val schema = table.schema
+    val names = TypeUtil.indexNameById(schema.asStruct).asScala
+    TypeUtil.indexById(schema.asStruct).asScala.toList.sortBy(_._1.intValue).map { (id, field) =>
+      ColumnHint(Some(id.intValue), None, names(id), field.`type`.toString)
+    }
+
+  // ------------------------------------------------------------ Puffin
+
+  /** A Puffin file's footer, read through the tool's [[Storage]] with iceberg-core's own reader.
+    *
+    * The last twelve bytes are read first and checked, as Parquet's are: a file that is not
+    * Puffin is reported as such, not as whatever the JSON parser would make of its tail.
+    */
+  def puffin(storage: Storage, path: String, size: Option[Long]): PuffinFooter =
+    val length = size.getOrElse(storage.length(path))
+    val (footerSize, compressed) = puffinTail(storage, path, length)
+    Using.resource(
+      Puffin.read(StorageInputFile(storage, path, length)).withFileSize(length).withFooterSize(footerSize).build()
+    ) { reader =>
+      val metadata = reader.fileMetadata
+      PuffinFooter(
+        fileSize = length,
+        footerSize = footerSize,
+        footerCompressed = compressed,
+        properties = metadata.properties.asScala.toMap,
+        blobs = metadata.blobs.asScala.toVector.zipWithIndex.map { (blob, i) =>
+          PuffinBlob(
+            ordinal = i,
+            kind = blob.`type`,
+            fields = blob.inputFields.asScala.toList.map(_.intValue),
+            snapshotId = blob.snapshotId,
+            sequenceNumber = blob.sequenceNumber,
+            offset = blob.offset,
+            length = blob.length,
+            compression = Option(blob.compressionCodec),
+            properties = blob.properties.asScala.toMap
+          )
+        }
+      )
+    }
+
+  /** The footer's size and whether its payload is compressed, from the file's last twelve bytes:
+    * the payload's size (four bytes, little-endian), the flags (four bytes, the first bit of the
+    * first being "compressed"), the magic `PFA1`. The footer is the payload with a magic before
+    * it and those twelve bytes after.
+    */
+  private def puffinTail(storage: Storage, path: String, length: Long): (Long, Boolean) =
+    def corrupt(detail: String) = FailureException(Failure.Corrupt(path, detail))
+    if length < 20 then throw corrupt(s"${length.toString} bytes: too short for a Puffin file")
+    Using.resource(storage.open(path)) { stream =>
+      stream.seek(length - 12)
+      val tail = stream.readNBytes(12)
+      val magic = new String(tail, 8, 4, StandardCharsets.US_ASCII)
+      if magic != "PFA1" then
+        throw corrupt(s"not a Puffin file: it ends in ${magic.map(c => if c.isControl then '.' else c)}, not PFA1")
+      val payload = ByteBuffer.wrap(tail, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt & 0xffffffffL
+      (payload + 16, (tail(4) & 1) != 0)
+    }
+
+  // ------------------------------------------------------------ storage (R16)
+
+  /** The table's location as storage lists it, against every file the metadata names.
+    *
+    * Named: the current `metadata.json` and the earlier ones its log keeps, every snapshot's
+    * manifest list and manifests, every file those manifests list, statistics files — what
+    * Iceberg's own orphan-file action counts as reachable. A path is matched by its path alone,
+    * and its scheme and authority compared after: `s3a://` and `s3://` name one file, and taking
+    * them for two would make every live file an orphan.
+    */
+  def storageReport(table: Table, storage: Storage, now: Instant, olderThan: Duration): StorageReport =
+    val io = table.io
+    val metadata = metadataOf(table)
+    val named = mutable.LinkedHashMap.empty[String, String]
+    def name(kind: String)(path: String): Unit = if path != null then named.getOrElseUpdate(path, kind): Unit
+    name("metadata")(metadata.metadataFileLocation)
+    ReachableFileUtil.metadataFileLocations(table, false).asScala.foreach(name("metadata"))
+    ReachableFileUtil.manifestListLocations(table).asScala.foreach(name("manifest list"))
+    metadata.partitionStatisticsFiles.asScala.map(_.path).foreach(name("partition statistics"))
+    ReachableFileUtil.statisticsFilesLocations(table).asScala.foreach(name("statistics"))
+    val manifests = table.snapshots.asScala.toVector.flatMap(_.allManifests(io).asScala).distinctBy(_.path)
+    manifests.foreach(manifest => name("manifest")(manifest.path))
+    manifests.foreach { manifest =>
+      if manifest.content == ManifestContent.DELETES then
+        Using.resource(ManifestFiles.readDeleteManifest(manifest, io, table.specs))(
+          _.asScala.foreach(file => name("deletes")(file.location))
+        )
+      else Using.resource(ManifestFiles.readPaths(manifest, io, table.specs))(_.asScala.foreach(name("data")))
+    }
+    val root = StorageLocation(table.location)
+    val prefix = root.path.stripSuffix("/") + "/"
+    val listed = storage
+      .list(table.location.stripSuffix("/") + "/")
+      .map(info => StoredFile(info.path, info.size, info.modified.map(_.toEpochMilli)))
+      .toVector
+    val listedPaths = listed.map(file => StorageLocation(file.path).path).toSet
+    // Only a Hadoop table has one, so it is named when present and not missing when absent.
+    val hint = ReachableFileUtil.versionHintLocation(table)
+    val byPath = named.toVector.map((path, kind) => StorageLocation(path).path -> NamedFile(kind, path)).toMap ++
+      Option(StorageLocation(hint).path).filter(listedPaths).map(_ -> NamedFile("version hint", hint))
+    val cutoff = now.minus(olderThan).toEpochMilli
+
+    val matched = listed.map { file =>
+      val at = StorageLocation(file.path)
+      file -> byPath.get(at.path).map(found => found -> StorageLocation(found.path).sameStore(at))
+    }
+    val referenced = matched.collect { case (file, Some((_, true))) => file }
+    val unnamed = matched.collect { case (file, None) => file }
+    StorageReport(
+      location = table.location,
+      olderThanMs = olderThan.toMillis,
+      checkedAtMs = now.toEpochMilli,
+      listed = listed,
+      referenced = referenced.size,
+      referencedBytes = referenced.map(_.size).sum,
+      orphans = unnamed.filter(_.modifiedMs.forall(_ < cutoff)).sortBy(_.path),
+      recent = unnamed.filter(_.modifiedMs.exists(_ >= cutoff)).sortBy(_.path),
+      missing = byPath.toVector
+        .collect { case (path, file) if path.startsWith(prefix) && !listedPaths(path) => file }
+        .sortBy(file => (file.kind, file.path)),
+      outside = byPath.toVector.collect { case (path, file) if !path.startsWith(prefix) => file }.sortBy(_.path),
+      mismatched = matched.collect { case (file, Some((found, false))) => file -> found }
+    )
+
+  /** A file's location taken apart, so two spellings of one file compare equal.
+    *
+    * `/tmp/wh/t`, `file:/tmp/wh/t` and `file:///tmp/wh/t` are one local file; `s3a://` and `s3n://`
+    * are Hadoop's names for `s3://`.
+    */
+  private[iceberg] final case class StorageLocation(scheme: String, authority: String, path: String):
+    def sameStore(other: StorageLocation): Boolean = scheme == other.scheme && authority == other.authority
+
+  private[iceberg] object StorageLocation:
+    def apply(location: String): StorageLocation =
+      val (scheme, rest) =
+        if location.startsWith("file:") then ("file", location.stripPrefix("file:").replaceFirst("^//", ""))
+        else
+          val at = location.indexOf("://")
+          if at > 0 then (location.take(at).toLowerCase, location.drop(at + 1))
+          else ("file", location)
+      val (authority, path) =
+        if scheme == "file" then ("", rest)
+        else
+          val withoutSlashes = rest.stripPrefix("//")
+          val end = withoutSlashes.indexOf('/')
+          if end < 0 then (withoutSlashes, "/") else (withoutSlashes.take(end), withoutSlashes.drop(end))
+      val normalised = if scheme == "s3a" || scheme == "s3n" then "s3" else scheme
+      new StorageLocation(normalised, authority, path.replaceAll("/{2,}", "/"))
 
   // ------------------------------------------------------ R6 + R7: files, partitions
 

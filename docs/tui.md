@@ -2,13 +2,47 @@
 
 `txd explore <catalog>` opens a catalog as a tree you walk with the keyboard, and shows
 the selected node in a panel beside it. The tree goes from the catalog down to a single column of
-a single row group:
+a single row group, and to the pages in it:
 
 ```
-warehouse ▸ namespace ▸ table ▸ partitions ▸ partition ▸ file ▸ row group ▸ column chunk
-                              ▸ snapshots
+warehouse ▸ namespace ▸ table ▸ metadata
+                              ▸ snapshots ▸ snapshot
+                              ▸ manifests ▸ manifest
+                              ▸ partitions ▸ partition ▸ file ▸ row group ▸ column chunk
+                              ▸ storage
                               ▸ refs
 ```
+
+A table's children follow Iceberg's layers as they stack — `metadata.json`, the snapshots it
+lists, their manifests, the files those list, the storage under it all — and then the refs,
+which only name snapshots.
+
+`explore` is where the read path grows; the CLI keeps `ls`, `describe`, `snapshots` and `refs`
+(docs/architecture.md, decision 11).
+
+| Node | Tabs | What it shows |
+|---|---|---|
+| table | Overview, Schema, Partitioning, Properties | `describe` |
+| metadata | Log, Schemas, Specs, Statistics | earlier `metadata.json` files; each move of `main`, rollbacks marked; every schema with what changed; specs and sort orders; Puffin and partition statistics files |
+| statistics file | File; then its format's: Blobs, Footer for Puffin, the Parquet tabs for partition statistics | which snapshot it is for, whether that is the current one; the blobs — type, columns, snapshot, offset, length, compression, properties |
+| snapshots | — | the history; each snapshot opens on its own |
+| snapshot | Snapshot, Changes, Manifests | every summary key; the files it added and removed; its manifest list |
+| manifests, manifest | Manifest, Entries | the current manifest list; a manifest's partition summaries and live entries |
+| partitions, partition | — | the live files of the current snapshot, grouped as Iceberg's `partitions` table groups them |
+| file | File, Columns, Deletes; then its format's: Row groups, Footer, Check | the manifest entry; the footer; the two set side by side: records, value and null counts, bounds |
+| row group | — | its column chunks and their statistics |
+| column chunk | Chunk, Pages | storage, statistics, whether the dictionary filled up and fell back to plain; the page index: each page's rows, offset, size, nulls and bounds |
+| storage | Summary, Orphans, Missing, Other | the location listed against everything the metadata names (R16, a report only) |
+| refs | — | branches and tags |
+
+**A file is named by its name alone.** The table's location is the root, the content and the
+partition say where under it, and a full path in every row would push the rest off the pane. The
+exceptions are where the path is the point: a file named outside the table's location, and one
+spelled with another scheme. Orphans, which have no partition, are shown by directory and name.
+
+**`VS LARGEST`** is the column of bars beside a size: each row's size against the largest in the
+same grid — the largest row has the full bar. A bar is never a share of a total, and never a
+judgement.
 
 This note records why it is built the way it is, so the next change can be checked against the
 reasons.
@@ -74,7 +108,7 @@ Known costs:
 | `Explorer.scala` | `explore` | state, `Msg`, `Cmd`, `update`, the tree as rows — pure, and generic over `Node` |
 | `Explore.scala` | `explore` | the loop, and the loads `Cmd` asks for: it runs any `Source` it is given |
 | `View.scala` | `explore` | a panel's layout at a given width — pure |
-| `IcebergTree.scala`, `IcebergPanels.scala` | `iceberg` | Iceberg's nodes and sources, and what their panels hold |
+| `IcebergTree.scala`, `IcebergPanels.scala`, `MetadataPanels.scala` | `iceberg` | Iceberg's nodes and sources, and what their panels hold: the table and its files; the metadata layer |
 | `ParquetTree.scala`, `ParquetPanels.scala` | `parquet` | a Parquet file's nodes and its footer load, and their panels |
 | `Tui.scala` | `app` | keys in, frames out; the one palette — TamboUI |
 | `Main.scala` | `app` | `explore` itself: opens the catalog, then the screen, then the loop at the catalog's root |
@@ -99,7 +133,13 @@ one that `feeds` its children.
 | `Opened` | `core` | `loadTable`, then the table's format opens it | `metadata.json` only — inline over REST |
 | `Description`, `History`, `Refs` | `iceberg` | the opened table, in memory | none |
 | `Files` | `iceberg` | scan planning with column stats, plus the delete manifests | every manifest of the current snapshot |
+| `Snapshot` | `iceberg` | one snapshot's manifest list, and the manifests it wrote | the manifest list, and its own manifests |
+| `Manifests` | `iceberg` | the current manifest list | one file |
+| `ManifestEntries` | `iceberg` | one manifest | one file |
+| `Metadata` | `iceberg` | the opened table's `TableMetadata` | none |
+| `StorageScan` | `iceberg` | the table's location listed, against every manifest of every snapshot | a full listing and every manifest: run only on the `storage` node, and cancelled when you move on |
 | `FooterSource` | `parquet` | the last bytes of one Parquet file | a length and two reads, through the table's `FileIO` |
+| `PageIndexSource` | `parquet` | one column chunk's column and offset index | two small reads near the footer |
 
 **Panels are values.** Each node turns its loaded values into tabs — through its format's
 panels object, `IcebergPanels` or `ParquetPanels` — and the explorer titles them into
@@ -157,7 +197,17 @@ Rules the loop keeps:
 
 `staging.pageviews` in the fixture is the table with real files: Parquet written by Iceberg's own
 writer, small row groups and pages, a partition-spec change, one equality-delete and one
-position-delete file. Every other fixture table has metadata for files that do not exist.
+position-delete file. Every other fixture table has metadata for files that do not exist, so a
+file below them says `the table names a file storage does not have` — what a real table shows
+when its files were deleted outside Iceberg.
+
+Two more fixture tables have something to show above the files:
+
+- `staging.pageviews` also has a partition statistics file, and files nothing names: two old
+  enough to be orphans and one too new to tell — its `storage` node.
+- `staging.raw` has a past in its `metadata` node: three schema changes (columns added,
+  renamed, widened, dropped), a partition spec and a sort order added, a rollback, and a Puffin
+  statistics file for the current snapshot and for the one rolled back from.
 
 To see it by hand — `staging.pageviews` is the table to open below its partitions:
 
@@ -189,11 +239,15 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 - **Everything below a table is held in memory.** One `Files` load keeps every live file with
   its column metrics: fine for thousands of files, not for millions. Reading manifest by manifest,
   on demand, is the fix when it is needed.
-- **Only the current snapshot.** A snapshot in the history does not open onto its own files yet.
-- **Pages are not read.** A column chunk shows where its page index and bloom filter are and how
-  big; the per-page minimums, maximums and offsets inside them are the next level.
-- **Parquet only.** ORC and Avro files have no row groups shown; a deletion vector's Puffin blob
-  is described by its manifest entry, not opened.
+- **Only the current snapshot's files.** A snapshot opens onto the files it changed and its
+  manifests, not onto the table as it was then.
+- **Pages are known from the page index only.** A file written without one shows no pages: reading
+  the page headers themselves means reading the chunk.
+- **A manifest's deleted entries are counted, not listed.** Iceberg's public reader keeps them to
+  itself.
+- **Parquet and Puffin only.** ORC and Avro files have no row groups shown. A Puffin file shows
+  its blobs as its footer describes them; a blob's bytes — a sketch, a deletion vector's
+  bitmap — are not decoded.
 - **No search or filter** (`/`), no mouse, no focus switching between panes.
 - **No debounce.** Holding ↓ starts and cancels a load per row passed; harmless with cancellation,
   wasteful against a slow catalog.

@@ -118,9 +118,11 @@ class ExploreSuite extends CatsEffectSuite:
   warehouse.test("a table's description, files and history load as the user walks down to them") { dir =>
     val script = toClicks ++ List(
       Step(described(clicksName), Key.Right),
-      Step(onTable(clicksName), Key.Right),
-      Step(listedFiles(clicksName), Key.Down),
-      Step(state => history(clicksName)(state).isDefined, Key.Quit)
+      Step(onTable(clicksName), Key.Right), // into metadata, the first layer
+      Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
+      Step(state => history(clicksName)(state).isDefined, Key.Down), // snapshots, then manifests
+      Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
+      Step(listedFiles(clicksName), Key.Quit) // partitions
     )
     explore(local(dir), script*).map { last =>
       val opened = table(clicksName)(last).get
@@ -150,7 +152,10 @@ class ExploreSuite extends CatsEffectSuite:
       Step(listed(Some("staging")), Key.Right), // into events_v3, the first table
       Step(onTable("staging.events_v3"), Key.Down),
       Step(onTable(name), Key.Right), // open the table
-      Step(state => onTable(name)(state) && state.children(state.selected).nonEmpty, Key.Right), // into partitions
+      Step(state => onTable(name)(state) && state.children(state.selected).nonEmpty, Key.Right), // into metadata
+      Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
+      Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
+      Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
       Step(at { case IcebergNode.Partitions(_) => true }, Key.Right), // open them
       Step(state => listedFiles(name)(state) && state.expanded(state.selected), Key.Right), // country=DE
       Step(at { case IcebergNode.Partition(_, key) => key.path == "country=DE" }, Key.Right),
@@ -186,7 +191,10 @@ class ExploreSuite extends CatsEffectSuite:
       def filesFailed(state: Explorer) = table(clicksName)(state).exists(t => failed(IcebergSource.Files(t))(state))
       val script = toClicks ++ List(
         Step(described(clicksName), Key.Right),
-        Step(onTable(clicksName), Key.Right),
+        Step(onTable(clicksName), Key.Right), // into metadata
+        Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
+        Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
+        Step(at { case IcebergNode.Manifests(_) => true }, Key.Down), // partitions
         Step(filesFailed, Key.Quit)
       )
       explore(rest.ref, script*).map { last =>

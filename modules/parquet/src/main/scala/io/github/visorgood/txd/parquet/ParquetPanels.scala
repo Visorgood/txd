@@ -4,7 +4,7 @@
 package io.github.visorgood.txd.parquet
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.Panels.{gridOr, left, num, opt, ratio, right, share, single, text}
+import io.github.visorgood.txd.Panels.{bars, gridOr, left, num, opt, ratio, right, share, single, text}
 import io.github.visorgood.txd.Section.{Facts, Grid}
 
 /** What a Parquet file's panels hold: its footer, as tabs, sections and cells.
@@ -15,7 +15,7 @@ import io.github.visorgood.txd.Section.{Facts, Grid}
 object ParquetPanels:
 
   /** The tabs a Parquet file adds to its file's panel, in order. */
-  val FileTabs: List[String] = List("Row groups", "Footer")
+  val FileTabs: List[String] = List("Row groups", "Footer", "Check")
 
   def file(footer: ParquetFooter, hints: FileHints): List[Tab] =
     val largest = footer.rowGroups.map(_.compressedSize).maxOption.getOrElse(0L)
@@ -28,7 +28,7 @@ object ParquetPanels:
         right("FIRST ROW"),
         right("OFFSET"),
         right("COMPRESSED"),
-        left(""),
+        bars,
         right("UNCOMPRESSED"),
         right("RATIO")
       ),
@@ -97,7 +97,102 @@ object ParquetPanels:
         List(Cell(key, Tone.Name), Cell.bytes(value.length.toLong), Cell.dim(value))
       )
     )
-    FileTabs.zip(List(List(groups), List(facts, schema, keyValues))).map(Tab(_, _))
+    FileTabs.zip(List(List(groups), List(facts, schema, keyValues), check(footer, hints))).map(Tab(_, _))
+
+  /** What the table records about the file, against what the footer says: the record count,
+    * the size, and each column's counts and bounds.
+    *
+    * Counts are compared, since both sides count the same values. Bounds are only set side by
+    * side: each side renders its own, and a table's bounds need only contain every value — a
+    * table format may keep them truncated, a string's to its first characters.
+    */
+  private def check(footer: ParquetFooter, hints: FileHints): List[Section] =
+    if hints.records.isEmpty && hints.columns.isEmpty then
+      List(Section.text(Cell("CHECK", Tone.Heading), Cell.dim("  no table to check the footer against")))
+    else
+      def agree(table: Option[Long], file: Option[Long]): Cell = (table, file) match
+        case (Some(expected), Some(found)) =>
+          if expected == found then Cell("same", Tone.Good)
+          else Cell(s"differs by ${Render.count(found - expected)}", Tone.Bad)
+        case _ => Cell.Dash
+      val file = Facts(
+        "FILE",
+        "the table's record, against the footer",
+        List(
+          Fact(
+            "records",
+            opt(hints.records),
+            Cell.dim("  in the table, "),
+            num(footer.rowCount),
+            Cell.dim("  in the footer  "),
+            agree(hints.records, Some(footer.rowCount))
+          ),
+          Fact(
+            "size",
+            opt(hints.size),
+            Cell.dim("  in the table, "),
+            num(footer.fileSize),
+            Cell.dim("  read  "),
+            agree(hints.size, Some(footer.fileSize))
+          )
+        )
+      )
+      val matched = footer.columns.map(column => column -> hints.column(column.fieldId, column.path))
+      val counts = Grid(
+        "COUNTS",
+        "values with nulls, and nulls: the table's, then the footer's",
+        List(
+          left("COLUMN"),
+          right("FIELD ID"),
+          left("IN TABLE"),
+          right("TABLE VALUES"),
+          right("FILE VALUES"),
+          right("TABLE NULLS"),
+          right("FILE NULLS"),
+          left("")
+        ),
+        matched.map { (column, hint) =>
+          val verdicts = List(
+            agree(hint.flatMap(_.valueCount), Some(column.valueCount)),
+            agree(hint.flatMap(_.nullCount), column.nullCount)
+          )
+          val verdict =
+            if hint.isEmpty then
+              if column.fieldId.isEmpty then Cell("no field id", Tone.Warn) else Cell.dim("the table keeps no metrics")
+            else verdicts.find(_.tone == Tone.Bad).orElse(verdicts.find(_.tone == Tone.Good)).getOrElse(Cell.Dash)
+          List(
+            Cell(column.path, Tone.Name),
+            column.fieldId.fold(Cell.Dash)(id => Cell(id.toString, Tone.Number)),
+            hint.fold(Cell.Dash)(h => Cell(h.name, if h.name == column.path then Tone.Dim else Tone.Warn)),
+            opt(hint.flatMap(_.valueCount)),
+            num(column.valueCount),
+            opt(hint.flatMap(_.nullCount)),
+            opt(column.nullCount),
+            verdict
+          )
+        }
+      )
+      val bounds = Grid(
+        "BOUNDS",
+        "the table's, then the footer's",
+        List(
+          left("COLUMN"),
+          Column("TABLE LOWER", shrink = Shrink.KeepStart),
+          Column("FILE MIN", shrink = Shrink.KeepStart),
+          Column("TABLE UPPER", shrink = Shrink.KeepStart),
+          Column("FILE MAX", shrink = Shrink.KeepStart)
+        ),
+        matched.map { (column, hint) =>
+          List(
+            Cell(column.path, Tone.Name),
+            text(hint.flatMap(_.lower)),
+            text(column.min),
+            text(hint.flatMap(_.upper)),
+            text(column.max)
+          )
+        }
+      )
+      List(file, counts, bounds)
 
   def rowGroup(footer: ParquetFooter, ordinal: Int): List[Tab] =
     footer.rowGroups.lift(ordinal) match
@@ -134,7 +229,7 @@ object ParquetPanels:
             Column("ENCODINGS", shrink = Shrink.KeepStart),
             right("VALUES"),
             right("COMPRESSED"),
-            left(""),
+            bars,
             right("RATIO")
           ),
           group.columns.toList.map { chunk =>
@@ -142,7 +237,7 @@ object ParquetPanels:
               Cell(chunk.path, Tone.Name),
               Cell(chunk.logicalType.getOrElse(chunk.physicalType), Tone.Type),
               Cell.dim(chunk.codec.toLowerCase),
-              Cell(dataEncodings(chunk)),
+              Cell(dataEncodings(chunk), if chunk.dictionaryFallback.contains(true) then Tone.Warn else Tone.Plain),
               num(chunk.valueCount),
               Cell.bytes(chunk.compressedSize),
               Cell.bar(chunk.compressedSize, largest),
@@ -176,11 +271,78 @@ object ParquetPanels:
         )
         single(facts, chunks, statistics)
 
+  /** Whether the chunk's data pages are dictionary-encoded: all of them, or some until the
+    * dictionary filled up and the writer went on in plain encoding.
+    */
+  private def dictionary(chunk: ColumnChunkMeta): Cell =
+    chunk.dictionaryFallback match
+      case None => if chunk.dictionaryPageOffset.isDefined then Cell("used") else Cell.dim("not used")
+      case Some(true) =>
+        val plain = chunk.dataPages.getOrElse(Nil).collect { case (e, n) if !ColumnChunkMeta.isDictionary(e) => n }.sum
+        Cell(s"full: the last $plain data pages fell back to plain encoding", Tone.Warn)
+      case Some(false) =>
+        if chunk.dataPages.exists(_.exists((e, _) => ColumnChunkMeta.isDictionary(e))) then Cell("every data page")
+        else Cell.dim("not used")
+
   /** The encodings of the data pages — what decides how values are read — when the writer said. */
   private def dataEncodings(chunk: ColumnChunkMeta): String =
     chunk.dataPages.filter(_.nonEmpty).fold(chunk.encodings.mkString(", "))(_.map(_._1).distinct.mkString(", "))
 
-  def columnChunk(footer: ParquetFooter, ordinal: Int, path: String, hints: FileHints): List[Tab] =
+  /** The tabs of a column chunk, in order. */
+  val ChunkTabs: List[String] = List("Chunk", "Pages")
+
+  /** A chunk's pages, from its page index: where each is, which rows it holds, its bounds.
+    *
+    * The bounds' order is the writer's claim: `ascending` means each page's min and max are no
+    * lower than the page before's, which is what lets a reader stop at the first page past a
+    * filter's value instead of checking them all.
+    */
+  def pages(index: PageIndex): List[Section] =
+    if !index.hasOffsets then
+      List(Section.text(Cell("PAGES", Tone.Heading), Cell.dim("  no page index: the writer did not write one")))
+    else
+      val largest = index.pages.map(_.compressedSize.toLong).maxOption.getOrElse(0L)
+      val unencoded = index.pages.exists(_.unencodedBytes.isDefined)
+      val note = s"${index.pages.size} pages" +
+        index.boundaryOrder.fold(", offsets only: no column index")(order => s", bounds $order")
+      List(
+        Grid(
+          "PAGES",
+          note,
+          List(
+            right("#"),
+            right("FIRST ROW"),
+            right("ROWS"),
+            right("OFFSET"),
+            right("COMPRESSED"),
+            bars,
+            right("NULLS"),
+            Column("MIN", shrink = Shrink.KeepStart),
+            Column("MAX", shrink = Shrink.KeepStart)
+          ) ::: (if unencoded then List(right("UNENCODED")) else Nil),
+          index.pages.toList.map { page =>
+            List(
+              Cell(page.ordinal.toString, Tone.Number),
+              num(page.firstRow),
+              num(page.rows),
+              num(page.offset),
+              Cell.bytes(page.compressedSize.toLong),
+              Cell.bar(page.compressedSize.toLong, largest),
+              opt(page.nullCount),
+              if page.nullPage then Cell.dim("all null") else text(page.min),
+              text(page.max)
+            ) ::: (if unencoded then List(page.unencodedBytes.fold(Cell.Dash)(Cell.bytes)) else Nil)
+          }
+        )
+      )
+
+  def columnChunk(
+      footer: ParquetFooter,
+      ordinal: Int,
+      path: String,
+      hints: FileHints,
+      pageList: List[Section]
+  ): List[Tab] =
     val chunk = footer.rowGroups.lift(ordinal).flatMap(_.columns.find(_.path == path))
     val column = footer.columns.find(_.path == path)
     chunk match
@@ -194,7 +356,7 @@ object ParquetPanels:
             List(Cell.bytes(length.toLong), Cell.dim(s"  at ${Render.count(at.offset)}"))
           }
         }
-        def pages(counts: Option[List[(String, Int)]]) =
+        def pageCounts(counts: Option[List[(String, Int)]]) =
           counts
             .filter(_.nonEmpty)
             .fold(Cell.Dash)(list => Cell(list.map((encoding, n) => s"$n $encoding").mkString(", ")))
@@ -226,8 +388,9 @@ object ParquetPanels:
             Fact("uncompressed", Cell.bytes(chunk.uncompressedSize)),
             Fact("ratio", ratio(chunk.uncompressedSize, chunk.compressedSize)),
             Fact("encodings", Cell(chunk.encodings.mkString(", "))),
-            Fact("dictionary pages", pages(chunk.dictionaryPages)),
-            Fact("data pages", pages(chunk.dataPages)),
+            Fact("dictionary pages", pageCounts(chunk.dictionaryPages)),
+            Fact("dictionary", dictionary(chunk)),
+            Fact("data pages", pageCounts(chunk.dataPages)),
             Fact(
               "dictionary page",
               chunk.dictionaryPageOffset.fold(Cell.dim("none"))(o => Cell(s"at ${Render.count(o)}", Tone.Number))
@@ -254,4 +417,4 @@ object ParquetPanels:
             Fact("bloom filter", location(chunk.bloomFilter)*)
           )
         )
-        single(identity, storage, statistics, indexes)
+        ChunkTabs.zip(List(List(identity, storage, statistics, indexes), pageList)).map(Tab(_, _))

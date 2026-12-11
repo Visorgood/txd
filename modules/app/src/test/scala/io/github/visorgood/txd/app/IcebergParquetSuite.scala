@@ -6,7 +6,7 @@ package io.github.visorgood.txd.app
 import io.github.visorgood.txd.*
 import io.github.visorgood.txd.explore.*
 import io.github.visorgood.txd.iceberg.*
-import io.github.visorgood.txd.parquet.{Parquet, ParquetPanels}
+import io.github.visorgood.txd.parquet.{Parquet, ParquetFile, ParquetPanels}
 import org.apache.iceberg.Table
 import org.apache.iceberg.hadoop.HadoopCatalog
 
@@ -99,11 +99,12 @@ class IcebergParquetSuite extends munit.FunSuite:
     assertEquals(positions.columns.map(_.path), List("file_path", "pos"))
   }
 
-  test("a file that is not there fails as unreadable storage, as the CLI would report it") {
+  test("a file that is not there fails as missing, not as unreadable storage") {
     val error = intercept[Exception](Parquet.footer(storage, s"${table.location}/data/missing.parquet"))
     val failure =
       Main.failure(error, Invocation.Describe(CatalogRef.at(dir.toString), TableName.parse(Warehouse.parquet.toString)))
-    assert(failure.isInstanceOf[Failure.StorageUnreadable], failure)
+    assert(failure.isInstanceOf[Failure.FileMissing], failure)
+    assert(failure.toString.contains("missing.parquet"), failure)
   }
 
   test("the footer tab accounts for every byte: row groups, what follows them, the footer") {
@@ -117,4 +118,62 @@ class IcebergParquetSuite extends munit.FunSuite:
     assert(lines.exists(_.contains(Render.bytes(outside))), lines.mkString("\n"))
     val groups = View.lines(tabs.find(_.name == "Row groups").get, 160).toList.map(View.plain)
     assertEquals(groups.head, s"ROW GROUPS  ${late.rowGroups.size.toString} groups, 300 rows")
+  }
+
+  test("a chunk's page index splits its rows into pages of the table's page row limit, with each page's bounds") {
+    val de = footerOf("de.parquet")
+    val group = de.rowGroups(0)
+    val id = group.columns.find(_.path == "id").get
+    val index = Parquet.pageIndex(storage, rowOf("de.parquet").path, id, group.rowCount)
+    assertEquals(index.boundaryOrder, Some("ascending"))
+    // 149 rows at write.parquet.page-row-limit = 50.
+    assertEquals(index.pages.map(page => (page.firstRow, page.rows)), Vector((0L, 50L), (50L, 50L), (100L, 49L)))
+    assertEquals(index.pages.map(page => (page.min, page.max)).head, (Some("0"), Some("49")))
+    assertEquals(index.pages.map(_.rows).sum, group.rowCount)
+    // The pages lie one after another from the chunk's first data page on.
+    assertEquals(index.pages.head.offset, id.firstDataPageOffset)
+  }
+
+  test("page bounds render as the footer's do: a timestamp as a timestamp, with the nulls counted") {
+    val late = footerOf("us-late.parquet")
+    val group = late.rowGroups(0)
+    val url = group.columns.find(_.path == "url").get
+    val index = Parquet.pageIndex(storage, rowOf("us-late.parquet").path, url, group.rowCount)
+    assertEquals(index.pages.flatMap(_.nullCount).sum, url.nullCount.get)
+    val ts = group.columns.find(_.path == "event_ts").get
+    val first = Parquet.pageIndex(storage, rowOf("us-late.parquet").path, ts, group.rowCount).pages.head
+    assertEquals(first.min, ts.min)
+  }
+
+  test("the Check tab finds the table's record and the footer in agreement, column by column") {
+    val session = Session(IcebergConnection(CatalogRef.at(dir.toString), catalog), Modules.registry)
+    val opened = IcebergTable(IcebergTableRef(TableName.parse(Warehouse.parquet.toString), table), session)
+    val hints = opened.openFile(rowOf("us-late.parquet")) match
+      case Some(file: ParquetFile) => file.hints
+      case other => fail(s"not opened as Parquet: ${other.toString}")
+    assertEquals(hints.records, Some(300L))
+    val check = View.lines(ParquetPanels.file(late, hints).find(_.name == "Check").get, 200).toList.map(View.plain)
+    assert(check.exists(_.matches("  records +300  in the table, 300  in the footer  same")), check.mkString("\n"))
+    // Every column agrees on its counts, url included: its metrics mode keeps counts but no bounds.
+    val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(2).takeWhile(_.nonEmpty)
+    assertEquals(counts.map(_.trim.split(" +").head), List("id", "event_ts", "country", "url"))
+    assert(counts.forall(_.trim.endsWith("same")), counts.mkString("\n"))
+  }
+
+  test("statistics files open as files of their format: partition statistics as Parquet, sketches as Puffin") {
+    val session = Session(IcebergConnection(CatalogRef.at(dir.toString), catalog), Modules.registry)
+    def opened(id: org.apache.iceberg.catalog.TableIdentifier) =
+      IcebergTable(IcebergTableRef(TableName.parse(id.toString), catalog.loadTable(id)), session)
+    val pageviews = opened(Warehouse.parquet)
+    val partitionStats = Iceberg.history(pageviews.loaded).statisticsFiles.head
+    pageviews.open(partitionStats.format, partitionStats.path, pageviews.metadataHints(partitionStats.size)) match
+      case Some(file: ParquetFile) =>
+        // One row per partition: the table has three.
+        assertEquals(Parquet.footer(file.storage, file.path, file.hints.size).rowCount, 3L)
+      case other => fail(s"not opened as Parquet: ${other.toString}")
+    val raw = opened(Warehouse.evolved)
+    val sketches = Iceberg.history(raw.loaded).statisticsFiles.head
+    assert(
+      raw.open(sketches.format, sketches.path, raw.metadataHints(sketches.size)).exists(_.isInstanceOf[PuffinFile])
+    )
   }

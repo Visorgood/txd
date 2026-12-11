@@ -105,7 +105,7 @@ class SnapshotsSuite extends munit.FunSuite:
 
   test("refs are listed against the snapshot they point at") {
     val rendered = List(row(id = 7, refs = List("main", "nightly"))).lines
-    assert(rendered.last.endsWith("main, nightly"), rendered.mkString("\n"))
+    assert(rendered.last.contains("append     main, nightly"), rendered.mkString("\n"))
   }
 
   // -- against a real catalog ------------------------------------------------

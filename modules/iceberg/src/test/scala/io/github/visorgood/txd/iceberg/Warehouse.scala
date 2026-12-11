@@ -11,9 +11,13 @@ import org.apache.iceberg.{
   DeleteFile,
   FileFormat,
   FileMetadata,
+  GenericBlobMetadata,
+  GenericStatisticsFile,
   PartitionData,
   PartitionSpec,
+  PartitionStatsHandler,
   Schema,
+  Snapshot,
   SortOrder,
   Table,
   TableProperties
@@ -25,10 +29,13 @@ import org.apache.iceberg.deletes.PositionDelete
 import org.apache.iceberg.expressions.Expressions
 import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.parquet.Parquet as IcebergParquet
+import org.apache.iceberg.puffin.{Blob, Puffin}
 import org.apache.iceberg.types.Types
 
+import java.nio.ByteBuffer
+import java.nio.file.attribute.FileTime
 import java.nio.file.{Files, Path}
-import java.time.{OffsetDateTime, ZoneOffset}
+import java.time.{Duration, Instant, OffsetDateTime, ZoneOffset}
 import java.util.Comparator
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -68,6 +75,12 @@ object Warehouse:
   /** The one table whose files exist: real Parquet, written by Iceberg. See [[writeParquet]]. */
   val parquet: TableIdentifier =
     TableIdentifier.of(Namespace.of("staging"), "pageviews")
+
+  /** A table whose metadata has a past: schema, spec and sort-order changes, a rollback and
+    * statistics files. See [[writeEvolution]].
+    */
+  val evolved: TableIdentifier =
+    TableIdentifier.of(Namespace.of("staging"), "raw")
 
   /** A table left with no spec, no sort order and no properties of its own. */
   val plain: TableIdentifier =
@@ -119,7 +132,11 @@ object Warehouse:
           else if id == lineage then
             writeWithDeletes(catalog.buildTable(id, schema).withProperty(TableProperties.FORMAT_VERSION, "3").create())
           else if id == parquet then
-            val _ = createPageviews(catalog, id)
+            val table = createPageviews(catalog, id)
+            val stats = PartitionStatsHandler.computeAndWriteStatsFile(table)
+            table.updatePartitionStatistics().setPartitionStatistics(stats).commit()
+            leaveOrphans(table)
+          else if id == evolved then writeEvolution(catalog.createTable(id, schema))
           else
             // Discarded so this branch is Unit like the other; otherwise the loop element
             // type is inferred as `Unit | Table`.
@@ -179,6 +196,89 @@ object Warehouse:
           .build()
       )
       .commit()
+
+  /** Changes that leave `metadata.json` with a past to show:
+    *
+    *   1. append a file under the first schema;
+    *   1. add `url` and `visits int` (schema 1); rename `country` to `country_code` and widen
+    *      `visits` to `long` (schema 2); drop `url` (schema 3);
+    *   1. partition by `day(event_ts)` (spec 1) and sort by `event_ts` (sort order 1);
+    *   1. append two files, one commit each, then roll `main` back to the first of the two;
+    *   1. a statistics file for each of those two snapshots: one current, one not.
+    *
+    * The data files do not exist, as in [[appendFiles]]; the statistics files do.
+    */
+  private def writeEvolution(table: Table): Unit =
+    table.newAppend().appendFile(unpartitionedFile(table, "before", 100)).commit()
+    table.updateSchema().addColumn("url", Types.StringType.get()).addColumn("visits", Types.IntegerType.get()).commit()
+    table.updateSchema().renameColumn("country", "country_code").updateColumn("visits", Types.LongType.get()).commit()
+    table.updateSchema().deleteColumn("url").commit()
+    table.updateSpec().addField(Expressions.day("event_ts")).commit()
+    table.replaceSortOrder().asc("event_ts").commit()
+    def append(day: String): Snapshot =
+      table
+        .newAppend()
+        .appendFile(
+          DataFiles
+            .builder(table.spec)
+            .withPath(s"${table.location}/data/event_ts_day=$day/$day.parquet")
+            .withPartitionPath(s"event_ts_day=$day")
+            .withFileSizeInBytes(4096)
+            .withRecordCount(100)
+            .withFormat(FileFormat.PARQUET)
+            .build()
+        )
+        .commit()
+      table.currentSnapshot
+    val kept = append("2026-09-07")
+    val rolledBack = append("2026-09-08")
+    table.manageSnapshots().rollbackTo(kept.snapshotId).commit()
+    List(kept, rolledBack).foreach(addStatistics(table, _))
+
+  /** A Puffin file with one blob of the kind engines write for distinct counts. The sketch is a
+    * stand-in: nothing here reads it, only the metadata that points at it.
+    */
+  private def addStatistics(table: Table, snapshot: Snapshot): Unit =
+    val path = s"${table.location}/metadata/stats-${snapshot.snapshotId}.puffin"
+    val writer = Puffin.write(table.io.newOutputFile(path)).createdBy("txd fixture").build()
+    Using.resource(writer)(
+      _.add(
+        Blob(
+          "apache-datasketches-theta-v1",
+          List(Integer.valueOf(1)).asJava,
+          snapshot.snapshotId,
+          snapshot.sequenceNumber,
+          ByteBuffer.wrap(Array[Byte](1, 2, 3, 4))
+        )
+      )
+    )
+    table
+      .updateStatistics()
+      .setStatistics(
+        GenericStatisticsFile(
+          snapshot.snapshotId,
+          path,
+          writer.fileSize,
+          writer.footerSize,
+          GenericBlobMetadata.from(writer.writtenBlobsMetadata)
+        )
+      )
+      .commit()
+
+  /** What a failed write leaves under a table: files nothing names. Two old enough to call
+    * orphans, one too new to tell from a commit still being written.
+    */
+  private def leaveOrphans(table: Table): Unit =
+    val root = Path.of(table.location.stripPrefix("file:"))
+    def leave(relative: String, bytes: Int, age: Duration): Unit =
+      val file = Files.write(
+        Files.createDirectories(root.resolve(relative).getParent).resolve(root.resolve(relative).getFileName),
+        Array.fill[Byte](bytes)(0)
+      )
+      Files.setLastModifiedTime(file, FileTime.from(Instant.now.minus(age))): Unit
+    leave("data/country=DE/00000-9-failed.parquet", 2048, Duration.ofDays(10))
+    leave("metadata/snap-0-1-failed.avro", 512, Duration.ofDays(10))
+    leave("data/country=US/00001-in-flight.parquet", 1024, Duration.ZERO)
 
   private def unpartitionedFile(table: Table, name: String, rows: Long): DataFile =
     DataFiles

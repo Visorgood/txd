@@ -40,7 +40,14 @@ final case class FooterSource(file: ParquetFile) extends Source[ParquetFooter]:
   def fetch(): ParquetFooter = Parquet.footer(file.storage, file.path, file.hints.size)
   def failure(error: Throwable): List[String] = file.session.failure(error, file.path)
 
-/** A place inside a Parquet file. Everything here is drawn from the one footer. */
+/** One column chunk's page index: read only when the chunk is selected, a few hundred bytes. */
+final case class PageIndexSource(file: ParquetFile, chunk: ColumnChunkMeta, rowCount: Long) extends Source[PageIndex]:
+  def fetch(): PageIndex = Parquet.pageIndex(file.storage, file.path, chunk, rowCount)
+  def failure(error: Throwable): List[String] = file.session.failure(error, file.path)
+
+/** A place inside a Parquet file. Everything here is drawn from the one footer, and a column
+  * chunk's pages from its page index.
+  */
 sealed trait ParquetNode extends Node:
   def file: ParquetFile
   def needs(loads: Loads): List[Source[?]] = List(file.footer)
@@ -68,5 +75,22 @@ object ParquetNode:
     def title(loads: Loads): String = s"${file.name} · row group ${group.toString} · $column"
     override def tone(loads: Loads): Tone = Tone.Type
 
+    /** Asked for once the footer says where the index is; never for a chunk without one. */
+    private def pageIndex(loads: Loads): Option[PageIndexSource] =
+      for
+        rowGroup <- loads.loaded(file.footer).flatMap(_.rowGroups.lift(group))
+        chunk <- rowGroup.columns.find(_.path == column)
+        if chunk.offsetIndex.isDefined
+      yield PageIndexSource(file, chunk, rowGroup.rowCount)
+
+    override def needs(loads: Loads): List[Source[?]] = file.footer :: pageIndex(loads).toList
+
     def tabs(loads: Loads): List[Tab] =
-      Panels.from(loads, file.footer)(ParquetPanels.columnChunk(_, group, column, file.hints))
+      Panels.from(loads, file.footer) { footer =>
+        val pages = pageIndex(loads).fold(ParquetPanels.pages(PageIndex.none)) { source =>
+          loads(source) match
+            case Some(Loadable.Loaded(index)) => ParquetPanels.pages(index)
+            case pending => Panels.pending(pending)
+        }
+        ParquetPanels.columnChunk(footer, group, column, file.hints, pages)
+      }

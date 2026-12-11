@@ -89,11 +89,21 @@ class FailureSuite extends munit.FunSuite:
     )
   }
 
-  test("storage problems are grouped, whichever exception carried them") {
-    val fromIceberg = Main.failure(new NotFoundException("gone"), describing)
-    val fromJava = Main.failure(new IOException("disk on fire"), describing)
-    assertEquals(fromIceberg, Failure.StorageUnreadable("gone"))
-    assertEquals(fromJava, Failure.StorageUnreadable("disk on fire"))
+  test("storage that fails to read is unreadable storage") {
+    assertEquals(Main.failure(new IOException("disk on fire"), describing), Failure.StorageUnreadable("disk on fire"))
+  }
+
+  test("a file the metadata names but storage does not have is missing, not unreadable") {
+    val failure = Main.failure(new NotFoundException("Failed to open input stream for file: /wh/a.parquet"), describing)
+    assertEquals(failure, Failure.FileMissing("Failed to open input stream for file: /wh/a.parquet"))
+    assertEquals(
+      failure.lines,
+      List(
+        "error: the table names a file storage does not have",
+        "       Failed to open input stream for file: /wh/a.parquet",
+        "       it was deleted outside the table format, or the table was copied without its data"
+      )
+    )
   }
 
   test("a catalog refusing the credentials is access denied, whether 401 or 403") {

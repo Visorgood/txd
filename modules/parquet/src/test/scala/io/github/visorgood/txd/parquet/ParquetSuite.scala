@@ -64,6 +64,29 @@ class ParquetSuite extends munit.FunSuite:
     assertEquals(nulls, Written.Rows / 10L)
   }
 
+  test("a column's file-wide statistics merge its chunks': bounds across row groups, and every null") {
+    val id = footer.columns.find(_.path == "id").get
+    assertEquals((id.min, id.max, id.valueCount), (Some("0"), Some((Written.Rows - 1).toString), Written.Rows.toLong))
+    assertEquals(footer.columns.find(_.path == "name").get.nullCount, Some(Written.Rows / 10L))
+  }
+
+  test("a chunk whose dictionary filled up is seen to fall back to plain encoding; one that never did is not") {
+    val fallback = Parquet.footer(LocalStorage, Written.writeFallback(dir).toString)
+    val name = fallback.rowGroups.head.columns.find(_.path == "name").get
+    assertEquals(name.dictionaryFallback, Some(true), name.dataPages)
+    val kept = footer.rowGroups.head.columns.find(_.path == "id").get
+    assertEquals(kept.dictionaryFallback.contains(true), false, kept.dataPages)
+  }
+
+  test("a page index lists a chunk's pages, and is read without the footer being read again") {
+    val group = footer.rowGroups.head
+    val id = group.columns.find(_.path == "id").get
+    val index = Parquet.pageIndex(LocalStorage, path.toString, id, group.rowCount)
+    assert(index.hasOffsets && index.hasValues, index)
+    assertEquals(index.pages.map(_.rows).sum, group.rowCount)
+    assertEquals(index.pages.head.min, id.min)
+  }
+
   test("the writer names itself") {
     assert(footer.createdBy.exists(_.startsWith("parquet-mr")), footer.createdBy)
     assertEquals(footer.encryption, "unencrypted")

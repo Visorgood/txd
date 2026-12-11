@@ -18,11 +18,14 @@ the root package was `io.github.visorgood.icebergdoctor`.
 
 **Current status: a working read path, and a TUI over it.** Four commands are implemented —
 `ls` (`R1`/`R2`), `describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) — over `HadoopCatalog`
-and REST catalogs. `explore` walks the same reads interactively, and goes below `metadata.json`
-where no command does yet: the live files of the current snapshot with their metrics and the
-deletes that apply to them (`R6`), grouped into partitions (`R7`), and a Parquet file's footer —
-row groups and column chunks — which is part of `R15`, planned for v0.3. The CLI prints the
-panels the TUI shows (`docs/architecture.md`, decision 7), so a format writes them once. 221 tests.
+and REST catalogs, and no more are planned for now: **the read path grows in `explore`**
+(`docs/architecture.md`, decision 11). `explore` walks the same reads interactively and goes
+below `metadata.json`: the live files of the current snapshot with their metrics and the deletes
+that apply to them (`R6`), grouped into partitions (`R7`); each snapshot with the files it
+changed (`R12` for one commit); the manifests; what `metadata.json` keeps of the past; the
+location against the metadata — orphans and missing files (`R16`, a report); and a Parquet file's
+footer down to the page index, checked against what the table records (`R15`). The CLI prints the
+panels the TUI shows (decision 7), so a format writes them once. 257 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -35,7 +38,7 @@ and read its panels as text.
 |---|---|---|
 | `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
 | `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure; `View.text`, a panel as the CLI prints it). No TamboUI. |
-| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala`, `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`). |
+| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `aws` | `….txd.aws` | `AwsFailures.scala`; the AWS SDK and iceberg-aws, for `S3FileIO`. |
 | `app` | `….txd.app` | `Main.scala`, `Cli.scala`, `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
@@ -326,6 +329,9 @@ Things that have already cost time, or will.
 - **The fixture writes real Parquet only for `staging.pageviews`.** `iceberg-data` and
   `iceberg-parquet` are test dependencies for that alone; the main code reads footers with
   parquet-hadoop directly. Every other fixture table points at files that do not exist.
+  `pageviews` also has a partition statistics file and three files nothing names (orphans for
+  `storage`, two of them dated ten days back); `staging.raw` (`Warehouse.evolved`) has schema,
+  spec and sort-order changes, a rollback and two Puffin statistics files (for `metadata`).
 - **`iceberg-aws` brings no AWS SDK at all**, and `S3FileIO` needs more of it than S3. The SDK
   is compile-only in its pom, so each module is named in `build.sbt`: `s3`, and also `kms` and
   `sts` although neither service is called — `AwsProperties`, which every `S3FileIO` builds,

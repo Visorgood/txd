@@ -2,6 +2,11 @@
 
 Command reference for `v0.1`. Output samples show shape, not final formatting.
 
+**Status, 2026-12-11:** `ls`, `describe`, `snapshots` and `refs` are built, and no other command
+is planned for now — the reads below are walked in `explore` instead ([architecture.md](architecture.md),
+decision 11, and [tui.md](tui.md)). The rest of this page is the original plan, kept for when a
+script needs one of them.
+
 ## Quick start
 
 ```bash
@@ -190,10 +195,10 @@ $ txd snapshots prod.events.clicks --limit 3
 prod.events.clicks · snapshots
 
 SNAPSHOTS  1204, newest first
-  SNAPSHOT ID    PARENT         COMMITTED             OPERATION  SEQ  DATA FILES     RECORDS  DELETE FILES  DELETES             ENGINE       REFS
-  8231847263847  8231847263801  2026-09-06 08:14:22Z  overwrite  412         +12  +1 204 882  +3 dv, +1 eq  +4 120 pos, +17 eq  spark 4.1.3  main
-  8231847263801  8231847263755  2026-09-06 07:14:19Z  delete     411           —           —  +5 dv         +9 310 pos          spark 4.1.3
-  8231847263755  8231847263702  2026-09-06 06:14:20Z  append     410         +11  +1 198 043  —             —                   spark 4.1.3
+  SNAPSHOT ID    PARENT         COMMITTED             OPERATION  REFS  SEQ  DATA FILES     RECORDS  DELETE FILES  DELETES             ENGINE
+  8231847263847  8231847263801  2026-09-06 08:14:22Z  overwrite  main  412         +12  +1 204 882  +3 dv, +1 eq  +4 120 pos, +17 eq  spark 4.1.3
+  8231847263801  8231847263755  2026-09-06 07:14:19Z  delete           411           —           —  +5 dv         +9 310 pos          spark 4.1.3
+  8231847263755  8231847263702  2026-09-06 06:14:20Z  append           410         +11  +1 198 043  —             —                   spark 4.1.3
 showing 3 of 1204 — raise --limit to see the rest
 ```
 

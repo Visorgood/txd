@@ -3,8 +3,9 @@
 
 package io.github.visorgood.txd
 
-import java.io.{IOException, UncheckedIOException}
+import java.io.{FileNotFoundException, IOException, UncheckedIOException}
 import java.net.{ConnectException, SocketTimeoutException, UnknownHostException}
+import java.nio.file.NoSuchFileException
 import scala.util.control.NoStackTrace
 
 /** Something the user has to fix, stated in their terms rather than a library's.
@@ -30,6 +31,11 @@ enum Failure:
     */
   case AccessDenied(by: String, detail: String)
   case StorageUnreadable(detail: String)
+
+  /** A file the table's metadata names and storage does not have. Not a problem of access: the
+    * file was deleted outside the table format, or the table was copied without its data.
+    */
+  case FileMissing(detail: String)
 
   /** Something this build has no implementation for: a table format, a catalog type, a scheme. */
   case Unsupported(what: String, name: String, supported: List[String])
@@ -105,5 +111,14 @@ object JvmFailures extends FailureTranslation:
     case failed: UnknownHostException => Failure.CatalogUnreachable(context.catalog.location, Failure.describe(failed))
     case failed: SocketTimeoutException =>
       Failure.CatalogUnreachable(context.catalog.location, Failure.describe(failed))
+    // A missing file is not unreadable storage. The unchecked wrapper is looked into because it
+    // is the outer exception, and the chain is classified outermost first.
+    case failed: FileNotFoundException => Failure.FileMissing(Failure.describe(failed))
+    case failed: NoSuchFileException => Failure.FileMissing(Failure.describe(failed))
+    case failed: UncheckedIOException if missing(failed.getCause) => Failure.FileMissing(Failure.describe(failed))
     case failed: UncheckedIOException => Failure.StorageUnreadable(Failure.describe(failed))
     case failed: IOException => Failure.StorageUnreadable(Failure.describe(failed))
+
+  private def missing(cause: Throwable | Null): Boolean = cause match
+    case _: FileNotFoundException | _: NoSuchFileException => true
+    case _ => false

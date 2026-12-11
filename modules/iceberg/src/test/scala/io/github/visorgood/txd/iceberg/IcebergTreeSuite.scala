@@ -133,13 +133,62 @@ class IcebergTreeSuite extends munit.FunSuite:
 
   // -- the table and its partitions ------------------------------------------
 
-  test("a table opens onto its partitions, history and refs, and its own panel is its description") {
+  test("a table opens onto Iceberg's layers in the order they stack, refs last; its own panel is its description") {
     assertEquals(
       opened.children(root),
-      List(partitions, IcebergNode.Snapshots(table), IcebergNode.Refs(table))
+      List(
+        IcebergNode.Metadata(table),
+        IcebergNode.Snapshots(table),
+        IcebergNode.Manifests(table),
+        partitions,
+        IcebergNode.Storage(table),
+        IcebergNode.Refs(table)
+      )
     )
     assertEquals(opened.needs(root), List(IcebergSource.Description(table)))
-    assertEquals(opened.children(root).map(opened.label), List("partitions", "snapshots", "refs"))
+    assertEquals(
+      opened.children(root).map(opened.label),
+      List("metadata", "snapshots", "manifests", "partitions", "storage", "refs")
+    )
+  }
+
+  test("metadata opens onto the statistics files it names, each hinted by kind and by whether it is current") {
+    val source = IcebergSource.Metadata(table)
+    val history = MetadataHistory(
+      metadataFile = "v3.metadata.json",
+      lastUpdatedMs = 0,
+      previousFiles = Nil,
+      snapshotLog = Nil,
+      schemas = Nil,
+      specs = Nil,
+      sortOrders = Nil,
+      statistics = List(StatisticsRow(7, "s3://lake/pageviews/metadata/stats-7.puffin", 200, 120, Nil)),
+      partitionStatistics =
+        List(PartitionStatisticsRow(8, "s3://lake/pageviews/metadata/partition-stats-8.parquet", 900)),
+      currentSnapshotId = Some(8)
+    )
+    val loads = Loads.empty.updated(source, Loadable.Loaded(history))
+    val metadata = IcebergNode.Metadata(table)
+    assert(metadata.isExpandable(loads))
+    val children = metadata.children(loads)
+    assertEquals(children.map(_.label(loads)), List("stats-7.puffin", "partition-stats-8.parquet"))
+    assertEquals(children.map(_.hint(loads)), List(Some("not current"), Some("partition statistics")))
+    // The stand-in reads `parquet`: the partition statistics file opens, the Puffin one has no reader here.
+    assert(children(1).isExpandable(loads))
+    assert(!children(0).isExpandable(loads))
+  }
+
+  test("each snapshot of the history is a node of its own, labelled by id and hinted by what it did") {
+    val history = IcebergSource.History(table)
+    val row = SnapshotRow(7, None, 1, 0, "append", None, None, None, None, DeleteChanges.none, None, List("main"))
+    val loads = Loads.empty.updated(history, Loadable.Loaded(List(row)))
+    val snapshots = IcebergNode.Snapshots(table)
+    assertEquals(snapshots.feeds(loads), Some(history))
+    assertEquals(snapshots.children(loads), List(IcebergNode.Snapshot(table, 7)))
+    val snapshot = IcebergNode.Snapshot(table, 7)
+    assertEquals(snapshot.label(loads), "7")
+    assertEquals(snapshot.hint(loads), Some("append · main"))
+    assertEquals(snapshot.needs(loads), List(IcebergSource.Snapshot(table, 7)))
   }
 
   test("partitions are listed by spec, then by value, each once however many files it has") {
@@ -198,10 +247,11 @@ class IcebergTreeSuite extends munit.FunSuite:
     assertEquals(lines(broken.panel, 0).head, "FILE")
   }
 
-  test("the format is handed what the table knows of the file's columns, by field id") {
+  test("the format is handed what the table knows of the file: its columns by field id, with their metrics") {
+    val id = ColumnHint(Some(1), None, "id", "long", Some(100), Some(0), Some("1"), Some("100"))
     assertEquals(
       table.openFile(files.byPath(dePath)),
-      Some(StandInFile(dePath, FileHints(List(ColumnHint(Some(1), None, "id", "long")), Some(1000))))
+      Some(StandInFile(dePath, FileHints(List(id), Some(1000), records = Some(100))))
     )
     assertEquals(table.openFile(files.byPath(dvPath)), None)
   }

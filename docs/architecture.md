@@ -4,8 +4,8 @@ How `txd` is put together so that it can inspect any open table format, in any s
 through any catalog, at any size — while the first release is still one combination of each:
 Iceberg, a REST catalog (Lakekeeper), Parquet, S3.
 
-**Status, 2026-12-11.** Decisions 1, 2, 3, 7, 9 and 10 are decided; 4, 5, 6 and 8 are proposed
-and wait for the author. Each decision records the options, the outcome and the reason. Library facts were checked
+**Status, 2026-12-11.** Decisions 1, 2, 3, 7, 9, 10 and 11 are decided; 4, 5, 6 and 8 are
+proposed and wait for the author. Each decision records the options, the outcome and the reason. Library facts were checked
 on that date against Maven Central and the libraries' sources, and say so.
 
 **The skeleton is built** (steps 1, 2, 5 and 6 of the order of work, at the end): six sbt
@@ -51,7 +51,7 @@ Four things vary independently, and a fifth cuts across them all.
 |---|---|---|---|---|
 | **Catalog** | Where are the tables, and what are they called? | Hadoop directory, Iceberg REST | a path, no catalog (`R13`) | Hive Metastore, Glue, Unity, Nessie |
 | **Table format** | How is a table's metadata laid out? | Iceberg | — | Delta, Hudi; Paimon |
-| **File format** | What is inside one file? | Parquet | ORC, Avro, Puffin | Lance, Vortex |
+| **File format** | What is inside one file? | Parquet, Puffin | ORC, Avro | Lance, Vortex |
 | **Storage** | Where are the bytes, and who may read them? | local, S3 | HDFS | GCS, ADLS |
 | **Scale** | How much of it is there? | thousands of files, held in memory | streamed, paged | millions of files, wide and deep schemas |
 
@@ -295,17 +295,19 @@ classDiagram
     iceberg-core
   }
   class IcebergTable["Iceberg table"] {
-    partitions · snapshots · refs
+    files · snapshots · refs · manifests
+    metadata log · storage report
     storage: the table's FileIO
   }
   class IcebergNode["Iceberg's nodes"] {
     <<sealed>>
     Table
-    Partitions
-    Partition
-    ContentFile
-    Snapshots
+    Partitions · Partition · ContentFile
+    Snapshots · Snapshot
     Refs
+    Manifests · Manifest
+    Metadata
+    Storage
   }
   class Delta["Delta"] {
     Delta Kernel
@@ -365,7 +367,7 @@ classDiagram
     via ParquetInput
   }
   class ParquetFile["Parquet file"] {
-    row groups → column chunks; pages later
+    row groups → column chunks → pages
   }
   class Orc["ORC"] {
     orc-core
@@ -383,9 +385,10 @@ classDiagram
   }
   class Puffin["Puffin"] {
     iceberg-core PuffinReader
+    via an InputFile over Storage
   }
   class PuffinFile["Puffin file"] {
-    blobs
+    blobs: sketches, deletion vectors
   }
   FileFormat <|.. Parquet
   FileFormat <|.. Orc
@@ -404,8 +407,6 @@ classDiagram
   style OrcFile fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Avro fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style AvroFile fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
-  style Puffin fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
-  style PuffinFile fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
 ```
 
 Each format reads through its own project's library, given bytes by an adapter over `Storage`, and
@@ -792,7 +793,11 @@ ORC, Avro, Puffin, Lance, Vortex.
 
 **The rule that keeps it stable.** A trait that modules implement grows only by methods with a
 default; a value that grows carries a `properties` map. A new capability is then a new method that
-one module overrides, and a new setting a new key, not a new parameter in every module.
+one module overrides, and a new setting a new key, not a new parameter in every module. A field
+that every table format has a value for is the exception: it is a typed field with a default, so
+nothing that builds the value changes. The first was what a table keeps per file for planning —
+`FileHints.records`, and each `ColumnHint`'s counts and bounds — which Iceberg keeps in manifests,
+Delta in `add` actions and Hudi in its metadata table; a file format checks its footer against it.
 
 **What changed**, each for a case the first cut could not hold:
 
@@ -809,9 +814,10 @@ one module overrides, and a new setting a new key, not a new parameter in every 
 **New failures**, each a mistake the user fixes in a different place: `AccessDenied` — credentials
 the catalog or the store refused (HTTP 401 or 403); `Unsupported` — a catalog type, table format
 or scheme this build has no implementation for, naming the ones it has; `Corrupt` — a file that is
-not what it claims to be, such as a Parquet file without its magic bytes; `NotInFormat` — a command
-asking a table for what its format does not have. A check of the tool's own throws
-`FailureException` with the failure already stated, and `Failure.from` takes it as it is.
+not what it claims to be, such as a Parquet file without its magic bytes; `FileMissing` — a file
+the table's metadata names and storage does not have, which `StorageUnreadable` used to cover;
+`NotInFormat` — a command asking a table for what its format does not have. A check of the tool's
+own throws `FailureException` with the failure already stated, and `Failure.from` takes it as it is.
 
 **Left as it is, on purpose:**
 
@@ -823,13 +829,42 @@ asking a table for what its format does not have. A check of the tool's own thro
   a contract between `core` and the formats only, so a change there is checked by the compiler in
   every module at once.
 
+### 11. `explore` first: the CLI stays at four commands — **Decided 2026-12-11**
+
+The README plans a command per read: `files`, `partitions`, `history`, `manifests`, `commits` and
+more. **Outcome:** the read path grows in `explore`, and the CLI keeps `ls`, `describe`,
+`snapshots` and `refs`, adding none for now. The author's reason: what the tool does best is
+letting a table be walked — from a snapshot to the files it changed, from a file to its pages —
+and a command per read would repeat, one flat answer at a time, what the tree already shows in
+context. Decision 7 keeps the door open: a command is a node's panel printed, so one can be added
+when a script needs it.
+
+**Built with it**, all in `explore`:
+
+- a column chunk's **pages**, from the page index: rows, offset, size, nulls and bounds per page,
+  and whether the bounds are ordered;
+- a **snapshot** as a node: every summary key, the files it added and removed, its manifests;
+- the current **manifests**, each with its partition summaries and live entries;
+- **metadata**: earlier `metadata.json` files, the moves of `main` with rollbacks told from
+  commits, every schema with what changed from the one before, specs, sort orders, statistics files;
+- **storage** (R16, a report only): the location listed against everything the metadata names —
+  orphans by directory and age, files too new to tell from a commit in flight (three days, as
+  Iceberg's own action waits), files named but missing, and paths spelled with another scheme;
+- a file's **Check** tab: the table's record count, value and null counts and bounds beside the
+  footer's, and a column chunk whose **dictionary filled up** and fell back to plain encoding;
+- **Puffin** as a file format: statistics files under `metadata`, and v3 deletion vectors under
+  `partitions`, open on their footer and blobs. `PuffinFormat` is in the `iceberg` module, not one
+  of its own: Puffin is part of the Iceberg spec, read with iceberg-core, through an `InputFile`
+  adapted over `Storage` (decision 3). Partition statistics files, which are Parquet, open as
+  Parquet.
+
 ---
 
 ## Order of work
 
 The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
 them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
-cover the seams — 197 in all. Decisions 7 and 10 brought it to 221.
+cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, and decision 11 to 257.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The
@@ -849,6 +884,8 @@ cover the seams — 197 in all. Decisions 7 and 10 brought it to 221.
    not last: moving the files is what showed where the seams had to go.
 7. ✅ **`core`'s surface settled** against the formats, catalogs and stores to come (decision 10),
    and the CLI printing the TUI's panels (decision 7).
+8. ✅ **`explore` deeper** (decision 11): pages, snapshots, manifests, metadata history, storage,
+   and the footer checked against the table.
 
 Then back to the MVP — Iceberg, Lakekeeper, Parquet, S3 — on the new structure, with the
 streaming of decision 6 where the MVP needs it first: the files of a large table.

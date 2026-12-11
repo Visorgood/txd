@@ -44,3 +44,28 @@ object Written:
       }
     }
     path
+
+  /** A string column that starts with three values and goes on with distinct ones, and a
+    * dictionary too small for those: the first pages are dictionary-encoded, then the dictionary
+    * fills and the writer goes on in plain encoding — what a column whose cardinality grows does
+    * to a dictionary sized for the start of it. Had it filled before the first page, the writer
+    * would have re-encoded that page too, leaving no trace of the dictionary at all.
+    */
+  def writeFallback(dir: Path): Path =
+    val path = dir.resolve("fallback.parquet")
+    val groups = SimpleGroupFactory(schema)
+    Using.resource(
+      ExampleParquetWriter
+        .builder(LocalOutputFile(path))
+        .withType(schema)
+        .withDictionaryEncoding(true)
+        .withDictionaryPageSize(512)
+        .withPageRowCountLimit(100)
+        .build()
+    ) { writer =>
+      (0 until Rows).foreach { i =>
+        val name = if i < Rows / 2 then List("a", "b", "c")(i % 3) else f"distinct value $i%06d"
+        writer.write(groups.newGroup().append("id", i.toLong).append("name", name))
+      }
+    }
+    path

@@ -106,6 +106,11 @@ first release, because retrofitting them is expensive.
 
 ## Roadmap
 
+**Since 2026-12-11 the read path grows in `explore`**, not in commands: the CLI keeps `ls`,
+`describe`, `snapshots` and `refs`, and the reads below are walked in the tree instead
+([docs/architecture.md](docs/architecture.md), decision 11). `R6`, `R7`, `R15` and `R16` (as a
+report) and `R12` for one commit are there already.
+
 **v0.1 — read-only inspection.** `R1`–`R7`, `R9`, `R10`, `R13`. Hadoop and REST catalogs, JSON
 output, profiles. No writes at all: the tool has to be indispensable at reading before it earns
 the right to change anything.

@@ -295,3 +295,183 @@ final case class TableFiles(
 
   /** More than one spec has live files, so a partition's path alone does not say which. */
   def isEvolved: Boolean = files.map(_.partition.specId).distinct.size > 1
+
+// ---------------------------------------------------------------- the metadata layer
+
+/** A manifest, as the manifest list describes it: one row of Iceberg's `manifests` table.
+  *
+  * The layer between a snapshot and its files, and the one query planning reads: every scan
+  * opens the manifest list, prunes manifests by their partition summaries, and reads the rest.
+  */
+final case class ManifestRow(
+    path: String,
+    length: Long,
+    specId: Int,
+    /** `data` or `deletes`: a manifest lists one kind of file. */
+    content: String,
+    sequenceNumber: Long,
+    minSequenceNumber: Long,
+    /** The snapshot that wrote the manifest. */
+    addedSnapshotId: Option[Long],
+    addedFiles: Option[Int],
+    existingFiles: Option[Int],
+    deletedFiles: Option[Int],
+    addedRows: Option[Long],
+    existingRows: Option[Long],
+    deletedRows: Option[Long],
+    /** One per field of its spec, in spec order: what pruning by partition reads. */
+    partitions: List[FieldSummary],
+    /** v3 row lineage: the id of the first row its added files hold. */
+    firstRowId: Option[Long],
+    encrypted: Boolean
+):
+  def name: String = path.substring(path.lastIndexOf('/') + 1)
+  def isDelete: Boolean = content == "deletes"
+
+/** A partition field's range across one manifest's files. */
+final case class FieldSummary(
+    field: String,
+    transform: String,
+    source: String,
+    containsNull: Boolean,
+    containsNaN: Option[Boolean],
+    lower: Option[String],
+    upper: Option[String]
+)
+
+/** A snapshot's manifest list. */
+final case class ManifestList(snapshotId: Long, location: Option[String], manifests: Vector[ManifestRow])
+
+/** One snapshot in full (R12 for one commit): every summary key, and the files it changed. */
+final case class SnapshotDetail(
+    row: SnapshotRow,
+    schemaId: Option[Int],
+    manifestList: Option[String],
+    summary: List[(String, String)],
+    firstRowId: Option[Long],
+    addedRows: Option[Long],
+    addedData: Vector[FileRow],
+    removedData: Vector[FileRow],
+    addedDeletes: Vector[FileRow],
+    removedDeletes: Vector[FileRow],
+    manifests: Vector[ManifestRow]
+)
+
+/** What `metadata.json` keeps of the table's own past: the files it was written to, the moves of
+  * the current snapshot, and every schema, spec and sort order the table has had.
+  */
+final case class MetadataHistory(
+    metadataFile: String,
+    lastUpdatedMs: Long,
+    /** Earlier `metadata.json` files, oldest first, as many as `write.metadata.previous-versions-max` keeps. */
+    previousFiles: List[MetadataLogRow],
+    /** Every move of `main`'s snapshot, oldest first, as far back as no snapshot was expired. */
+    snapshotLog: List[SnapshotLogRow],
+    schemas: List[SchemaVersion],
+    specs: List[VersionRow],
+    sortOrders: List[VersionRow],
+    statistics: List[StatisticsRow],
+    partitionStatistics: List[PartitionStatisticsRow],
+    currentSnapshotId: Option[Long]
+):
+
+  /** Both kinds of statistics file, Puffin first, each as a file of its format. */
+  def statisticsFiles: List[StatisticsFileRef] =
+    statistics.map(file => StatisticsFileRef("statistics", "puffin", file.path, file.size, file.snapshotId)) :::
+      partitionStatistics.map { file =>
+        // The metadata does not say the format; Iceberg names the file with its extension.
+        val format = file.path.substring(file.path.lastIndexOf('.') + 1).toLowerCase
+        StatisticsFileRef("partition statistics", format, file.path, file.size, file.snapshotId)
+      }
+
+/** A statistics file of either kind, by what opens it. */
+final case class StatisticsFileRef(kind: String, format: String, path: String, size: Long, snapshotId: Long)
+
+final case class MetadataLogRow(timestampMs: Long, file: String)
+
+/** One move of the current snapshot: how it relates to the one before it.
+  *
+  * `commit` when the new one descends from the old, `rollback` when the old descends from the new,
+  * `jump` when neither does — a cherry-pick or a snapshot set by hand — and `unknown` when either
+  * has been expired, so the line between them cannot be followed.
+  */
+final case class SnapshotLogRow(timestampMs: Long, snapshotId: Long, move: String)
+
+final case class SchemaVersion(schemaId: Int, isCurrent: Boolean, fieldCount: Int, changes: List[String])
+
+/** A partition spec or a sort order, by id, as `describe` spells its fields. */
+final case class VersionRow(id: Int, fields: String, isDefault: Boolean)
+
+/** A Puffin file of statistics — sketches of distinct values, say — for one snapshot. */
+final case class StatisticsRow(
+    snapshotId: Long,
+    path: String,
+    size: Long,
+    footerSize: Long,
+    blobs: List[BlobRow]
+)
+
+final case class BlobRow(kind: String, fields: List[String], properties: Map[String, String])
+
+final case class PartitionStatisticsRow(snapshotId: Long, path: String, size: Long)
+
+/** A file as storage lists it. */
+final case class StoredFile(path: String, size: Long, modifiedMs: Option[Long])
+
+/** A file the metadata names, and which part of the metadata names it. */
+final case class NamedFile(kind: String, path: String)
+
+/** The table's location as storage has it, against every file its metadata names (R16).
+  *
+  * A report only: nothing is deleted. A file is an orphan when nothing names it and it is older
+  * than the threshold — younger, it may belong to a commit still being written, which names its
+  * files only once it lands.
+  */
+final case class StorageReport(
+    location: String,
+    olderThanMs: Long,
+    checkedAtMs: Long,
+    listed: Vector[StoredFile],
+    referenced: Int,
+    referencedBytes: Long,
+    orphans: Vector[StoredFile],
+    recent: Vector[StoredFile],
+    missing: Vector[NamedFile],
+    /** Named under another prefix — `write.data.path`, say — so this listing cannot vouch for them. */
+    outside: Vector[NamedFile],
+    /** The same path spelled with another scheme or authority: `s3a://` against `s3://`. Neither an
+      * orphan nor missing until the two are known to be one store.
+      */
+    mismatched: Vector[(StoredFile, NamedFile)]
+)
+
+// ---------------------------------------------------------------- Puffin
+
+/** A Puffin file's footer: what a reader learns before reading any blob.
+  *
+  * Puffin is Iceberg's own file format for what is not rows: statistics sketches, and in v3 the
+  * deletion vectors. A file is a magic, the blobs, then the footer — a JSON payload between a
+  * magic and twelve bytes that give its size and flags, then the magic again.
+  */
+final case class PuffinFooter(
+    fileSize: Long,
+    footerSize: Long,
+    footerCompressed: Boolean,
+    properties: Map[String, String],
+    blobs: Vector[PuffinBlob]
+)
+
+/** One blob, as the footer describes it. Its bytes are not read. */
+final case class PuffinBlob(
+    ordinal: Int,
+    kind: String,
+    /** Field ids of the table's columns the blob was computed from. */
+    fields: List[Int],
+    snapshotId: Long,
+    sequenceNumber: Long,
+    offset: Long,
+    length: Long,
+    /** `lz4` or `zstd`; none when the blob is stored as it is. */
+    compression: Option[String],
+    properties: Map[String, String]
+)
