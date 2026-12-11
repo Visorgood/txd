@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import cats.effect.std.{Dispatcher, Queue}
 import cats.effect.{IO, Resource}
@@ -82,7 +82,7 @@ object Tui:
   // ---------------------------------------------------------------- input
 
   /** Arrows, plus the vi keys for the same moves; Enter opens like →. */
-  private[icebergdoctor] def keyOf(event: KeyEvent): Option[Key] =
+  private[txd] def keyOf(event: KeyEvent): Option[Key] =
     event.code match
       case KeyCode.UP => Some(Key.Up)
       case KeyCode.DOWN => Some(Key.Down)
@@ -102,7 +102,7 @@ object Tui:
   // ---------------------------------------------------------------- output
 
   /** One frame: the tree on the left, the selected node's panel on the right, keys at the bottom. */
-  private[icebergdoctor] def render(frame: Frame, state: Explorer, tree: ListState): Unit =
+  private[txd] def render(frame: Frame, state: Explorer, tree: ListState): Unit =
     val screen = Layout.vertical().constraints(Constraint.fill(), Constraint.length(1)).split(frame.area)
     val panes = Layout.horizontal().constraints(Constraint.percentage(30), Constraint.fill()).split(screen.get(0))
     val rows = state.rows
@@ -112,7 +112,7 @@ object Tui:
     frame.renderWidget(statusWidget(state), screen.get(1))
 
   /** The frame as plain text, one string per row: what a test compares against. */
-  private[icebergdoctor] def snapshot(state: Explorer, width: Int, height: Int): List[String] =
+  private[txd] def snapshot(state: Explorer, width: Int, height: Int): List[String] =
     val buffer = Buffer.empty(Rect.of(width, height))
     render(Frame.forTesting(buffer), state, new ListState())
     List.tabulate(height)(y => (0 until width).map(x => buffer.get(x, y).symbol).mkString.stripTrailing)

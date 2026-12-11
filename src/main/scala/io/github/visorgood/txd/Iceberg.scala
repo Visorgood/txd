@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import org.apache.hadoop.conf.Configuration
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}

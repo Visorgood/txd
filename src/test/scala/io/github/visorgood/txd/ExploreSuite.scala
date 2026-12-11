@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import cats.effect.std.Queue
 import cats.effect.{IO, Ref, Resource}

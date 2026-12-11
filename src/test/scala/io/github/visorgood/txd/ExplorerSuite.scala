@@ -1,6 +1,6 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
-import io.github.visorgood.icebergdoctor.CatalogEntry.Kind
+import io.github.visorgood.txd.CatalogEntry.Kind
 
 /** `Explorer.update`, with no terminal, no catalog and no threads: messages in, state and loads out. */
 class ExplorerSuite extends munit.FunSuite:

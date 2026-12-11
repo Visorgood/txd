@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}
 
@@ -38,7 +38,7 @@ object Render:
     * Short rows are filled out with empty cells first: `transpose` requires every row to be the
     * same length and throws otherwise, which would turn a missing optional column into a crash.
     */
-  private[icebergdoctor] def columns(rows: List[List[String]]): List[String] =
+  private[txd] def columns(rows: List[List[String]]): List[String] =
     if rows.isEmpty then Nil
     else
       val filled = rows.map(_.padTo(rows.map(_.length).max, ""))

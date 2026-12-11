@@ -8,7 +8,7 @@ val tambouiVersion = "0.7.0"
 lazy val root = (project in file("."))
   .enablePlugins(JavaAppPackaging)
   .settings(
-    name := "iceberg-doctor",
+    name := "txd",
     libraryDependencies ++= Seq(
       "org.apache.iceberg" %  "iceberg-core"           % icebergVersion,
       // iceberg-core does not depend on Hadoop; HadoopCatalog needs it at compile time.

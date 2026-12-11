@@ -1,7 +1,7 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
-import io.github.visorgood.icebergdoctor.CatalogEntry.Kind
-import io.github.visorgood.icebergdoctor.Render.lines
+import io.github.visorgood.txd.CatalogEntry.Kind
+import io.github.visorgood.txd.Render.lines
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces}
 
 import java.nio.file.Path

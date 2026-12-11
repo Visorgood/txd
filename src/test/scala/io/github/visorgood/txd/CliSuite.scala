@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 /** Parsing is separated from running, so it can be checked without touching a catalog. */
 class CliSuite extends munit.FunSuite:

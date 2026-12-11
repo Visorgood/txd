@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import org.apache.hadoop.conf.Configuration
 import org.apache.iceberg.{
@@ -26,7 +26,7 @@ import scala.util.Using
   *
   * To get a warehouse you can point the CLI at by hand:
   * {{{
-  * sbt "Test/runMain io.github.visorgood.icebergdoctor.Warehouse /tmp/wh"
+  * sbt "Test/runMain io.github.visorgood.txd.Warehouse /tmp/wh"
   * }}}
   */
 object Warehouse:
@@ -206,7 +206,7 @@ object Warehouse:
 
   /** A populated warehouse in a fresh temp directory. The caller deletes it. */
   def createTemporary(): Path =
-    val dir = Files.createTempDirectory("iceberg-doctor-")
+    val dir = Files.createTempDirectory("txd-")
     populate(dir)
     dir
 

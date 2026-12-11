@@ -1,6 +1,6 @@
 # TUI
 
-`iceberg-doctor explore <catalog>` opens a catalog as a tree you walk with the keyboard, and shows
+`txd explore <catalog>` opens a catalog as a tree you walk with the keyboard, and shows
 the selected node — a namespace, a table, its history, its refs — in a panel beside it. This note
 records why it is built the way it is, so the next change can be checked against the reasons.
 
@@ -89,8 +89,8 @@ Rules the loop keeps:
 To see it by hand:
 
 ```bash
-sbt stage "Test/runMain io.github.visorgood.icebergdoctor.Warehouse /tmp/wh"
-target/out/jvm/scala-3.10.1/iceberg-doctor/universal/stage/bin/iceberg-doctor explore /tmp/wh
+sbt stage "Test/runMain io.github.visorgood.txd.Warehouse /tmp/wh"
+target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 ```
 
 ## Not yet

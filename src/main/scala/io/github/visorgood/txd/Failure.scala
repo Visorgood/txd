@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import org.apache.iceberg.exceptions.{
   NoSuchNamespaceException,
@@ -78,5 +78,5 @@ object Failure:
     Option(error.getMessage).filter(_.nonEmpty).getOrElse(error.getClass.getName)
 
   /** The namespace a table lives in — where `ls` should be pointed to find the right name. */
-  private[icebergdoctor] def parentOf(table: String): String =
+  private[txd] def parentOf(table: String): String =
     table.split('.').dropRight(1).mkString(".")

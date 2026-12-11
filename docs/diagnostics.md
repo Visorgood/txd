@@ -10,8 +10,8 @@ checked, the threshold, the evidence, the fix — is expressed in terms Iceberg 
 snapshots, manifests, manifest lists, data files, delete files, partition specs, sort orders,
 refs, sequence numbers, and table properties by their real names.
 
-The tool navigates and measures. It does not reinterpret. A user who learns `iceberg-doctor`
-should come away knowing Iceberg better, not knowing `iceberg-doctor` better.
+The tool navigates and measures. It does not reinterpret. A user who learns `txd`
+should come away knowing Iceberg better, not knowing `txd` better.
 
 ## Scope: conformance checks only
 

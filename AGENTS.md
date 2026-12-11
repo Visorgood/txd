@@ -8,12 +8,18 @@ not invented ahead of time.
 
 ## Project
 
-`iceberg-doctor` is a CLI for inspecting, diagnosing and maintaining Apache Iceberg tables.
+`txd` — table exploration & diagnostics — is a CLI for inspecting, diagnosing and maintaining
+Apache Iceberg tables.
+
+**Renamed from `iceberg-doctor` on 2026-12-11.** The ASF trademark policy does not allow Apache
+product names inside a third-party product's name, so "Iceberg" cannot be in ours; it appears in
+descriptions only, as what the tool works with. Commits before that date use the old name, and
+the root package was `io.github.visorgood.icebergdoctor`.
 
 **Current status: a working read path, and a TUI over it.** Four commands are implemented —
 `ls` (`R1`/`R2`), `describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) — over `HadoopCatalog`
 and REST catalogs, and `explore` walks the same reads interactively. 115 tests.
-Source lives in nine files under `src/main/scala/io/github/visorgood/icebergdoctor/`:
+Source lives in nine files under `src/main/scala/io/github/visorgood/txd/`:
 `Iceberg.scala` is the only place that calls the Iceberg Java API, `Model.scala` holds the
 domain types, `Cli.scala` parses, `Render.scala` prints, `Failure.scala` translates exceptions,
 `Main.scala` glues them. `explore` adds three: `Explorer.scala` (its state and `update`, pure),
@@ -41,7 +47,7 @@ dropping to 3.3.x. Do keep up with `Next`: 3.9 was abandoned after 3.9.0 with no
 so standing still on a `Next` minor means standing on an unmaintained one.
 
 - Organisation / groupId: `io.github.visorgood`
-- Root package: `io.github.visorgood.icebergdoctor`
+- Root package: `io.github.visorgood.txd`
 - Licence: Apache 2.0
 
 **Do not bump the JDK.** 21 is deliberate: Apache Iceberg targets 11/17/21, and the Hadoop client
@@ -195,7 +201,7 @@ Things that have already cost time, or will.
   under sbt 2 — the key is undefined there even with the plugin added to
   `project/project/plugins.sbt`. Worse, each `reload plugins` descends one more meta level and
   the running server keeps that state, so later commands silently target
-  `iceberg-doctor-build-build-build` — no sources, default Scala version. Symptoms: `testOnly *`
+  `txd-build-build-build` — no sources, default Scala version. Symptoms: `testOnly *`
   says "No tests match", `about` names the wrong project. Fix: kill the sbt server process and
   `rm -rf project/project`. Plugin versions must be checked by hand against Maven Central.
 - **`Partition` is not an entity in the Iceberg spec.** Partitions are derived by grouping live
@@ -233,7 +239,7 @@ Things that have already cost time, or will.
 - **sbt 2's thin client joins quoted commands into one.** `sbt "run ls …" "run describe …"`
   passes everything after the first `run` as arguments to it. Run one command per `sbt` call,
   or build the launcher once with `sbt stage` and call
-  `target/out/jvm/scala-<version>/iceberg-doctor/universal/stage/bin/iceberg-doctor` directly.
+  `target/out/jvm/scala-<version>/txd/universal/stage/bin/txd` directly.
 - **TamboUI's Panama backend is compiled for Java 22** (class version 66) and fails to load on
   JDK 21. Everything else in TamboUI targets Java 8. Use `tamboui-jline3-backend`.
 - **`iceberg-arrow` constrains the JDK.** It pulls in Arrow's Netty and unsafe allocators, which

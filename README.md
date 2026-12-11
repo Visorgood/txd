@@ -1,9 +1,10 @@
-# iceberg-doctor
+# txd
 
-A command-line tool for inspecting, diagnosing and maintaining Apache Iceberg tables.
+**Table exploration & diagnostics.** A command-line tool for inspecting, diagnosing and
+maintaining Apache Iceberg tables.
 
 Working with Iceberg today means hand-writing queries against metadata tables or calling Spark
-procedures one at a time, every time. `iceberg-doctor` turns those recurring questions into
+procedures one at a time, every time. `txd` turns those recurring questions into
 commands: navigate a catalog, inspect a table's logical and physical shape, find out why it is
 slow or expensive, and fix it.
 

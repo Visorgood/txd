@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import org.apache.iceberg.catalog.{Namespace, TableIdentifier}

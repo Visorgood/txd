@@ -1,10 +1,10 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import cats.effect.std.{Queue, Supervisor}
 import cats.effect.{Fiber, IO, Ref, Resource, Unique}
 import cats.syntax.all.*
 import fs2.Stream
-import io.github.visorgood.icebergdoctor.Render.lines
+import io.github.visorgood.txd.Render.lines
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 
 /** What `explore` needs from a terminal: input to read, and somewhere to draw.

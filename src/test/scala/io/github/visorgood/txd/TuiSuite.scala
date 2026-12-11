@@ -1,7 +1,7 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import dev.tamboui.tui.event.{KeyCode, KeyEvent, KeyModifiers}
-import io.github.visorgood.icebergdoctor.CatalogEntry.Kind
+import io.github.visorgood.txd.CatalogEntry.Kind
 
 /** `Tui`: which keys mean what, and what a frame looks like, drawn into a buffer instead of a terminal. */
 class TuiSuite extends munit.FunSuite:

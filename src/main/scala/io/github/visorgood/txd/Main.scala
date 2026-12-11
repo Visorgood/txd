@@ -1,6 +1,6 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
-import io.github.visorgood.icebergdoctor.Render.lines
+import io.github.visorgood.txd.Render.lines
 import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
 
 import scala.util.{Try, Using}
@@ -11,7 +11,7 @@ import scala.util.{Try, Using}
   */
 object Main:
 
-  private[icebergdoctor] def parseNamespace(text: String): Namespace =
+  private[txd] def parseNamespace(text: String): Namespace =
     Namespace.of(text.split('.').filter(_.nonEmpty)*)
 
   /** Prints at most `limit` rows, then says what was left out.
@@ -54,7 +54,7 @@ object Main:
     * Separating the decision from the exit makes the whole failure path testable; `Try` catches
     * exactly `NonFatal`, so `OutOfMemoryError` and friends still go uncaught.
     */
-  private[icebergdoctor] def attempt(invocation: Invocation): Either[Failure, Unit] =
+  private[txd] def attempt(invocation: Invocation): Either[Failure, Unit] =
     Try(run(invocation)).toEither.left.map(Failure.from(_, invocation))
 
   def main(args: Array[String]): Unit =

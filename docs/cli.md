@@ -5,10 +5,10 @@ Command reference for `v0.1`. Output samples show shape, not final formatting.
 ## Quick start
 
 ```bash
-iceberg-doctor ls                             # what namespaces exist
-iceberg-doctor ls prod.events                 # what is in one
-iceberg-doctor describe prod.events.clicks    # schema, spec, sort order, size
-iceberg-doctor diagnose prod.events.clicks    # what is wrong with it
+txd ls                             # what namespaces exist
+txd ls prod.events                 # what is in one
+txd describe prod.events.clicks    # schema, spec, sort order, size
+txd diagnose prod.events.clicks    # what is wrong with it
 ```
 
 ## Commands
@@ -42,8 +42,8 @@ diagnose   <table>                conformance checks                    R9
 ## Addressing a table
 
 ```bash
-iceberg-doctor snapshots prod.events.clicks                    # via catalog
-iceberg-doctor snapshots s3://lake/events/metadata/v42.json    # direct, no catalog   R13
+txd snapshots prod.events.clicks                    # via catalog
+txd snapshots s3://lake/events/metadata/v42.json    # direct, no catalog   R13
 ```
 
 An argument containing `/` is a metadata file path; otherwise it is a table identifier.
@@ -52,8 +52,8 @@ Until catalog profiles exist, the catalog is named on the command line instead, 
 argument. Its scheme says which kind it is:
 
 ```bash
-iceberg-doctor ls /tmp/wh prod.events                                         # Hadoop: a directory
-iceberg-doctor ls http://localhost:8181/catalog --warehouse demo prod.events  # REST: a URI
+txd ls /tmp/wh prod.events                                         # Hadoop: a directory
+txd ls http://localhost:8181/catalog --warehouse demo prod.events  # REST: a URI
 ```
 
 A REST catalog serves several warehouses and needs `--warehouse` to pick one; a directory *is*
@@ -86,17 +86,17 @@ One level at a time, like `ls` itself — no recursion. Names are printed in ful
 can be pasted straight into another command, and so that a truncated listing stays unambiguous.
 
 ```
-$ iceberg-doctor ls prod
+$ txd ls prod
 prod.events   namespace
 prod.staging  namespace
 
-$ iceberg-doctor ls prod.events
+$ txd ls prod.events
 prod.events.archive          namespace
 prod.events.clicks           table
 prod.events.impressions      table
 prod.events.clicks_daily     view
 
-$ iceberg-doctor ls prod.events -n 2
+$ txd ls prod.events -n 2
 prod.events.archive   namespace
 prod.events.clicks    table
 showing 2 of 4 — raise --limit to see the rest
@@ -109,7 +109,7 @@ between runs.
 ### `describe`
 
 ```
-$ iceberg-doctor describe prod.events.clicks
+$ txd describe prod.events.clicks
 
 prod.events.clicks
   format version    2
@@ -156,7 +156,7 @@ v3 table the storage block adds `next-row-id`, the counter row lineage numbers n
 ### `snapshots`
 
 ```
-$ iceberg-doctor snapshots prod.events.clicks --limit 3
+$ txd snapshots prod.events.clicks --limit 3
 
 SNAPSHOT ID    PARENT         COMMITTED             OPERATION  SEQ  DATA FILES  RECORDS     DELETE FILES  DELETES             ENGINE       REFS
 8231847263847  8231847263801  2026-09-06 08:14:22Z  overwrite  412  +12         +1 204 882  +3 dv, +1 eq  +4 120 pos, +17 eq  spark 4.1.3  main
@@ -175,7 +175,7 @@ as Iceberg's own summary counts them.
 ### `refs`
 
 ```
-$ iceberg-doctor refs prod.events.clicks
+$ txd refs prod.events.clicks
 
 NAME             TYPE    SNAPSHOT ID    MIN SNAPSHOTS  MAX SNAPSHOT AGE  MAX REF AGE
 main             branch  8231847263847              1                7d            –
@@ -188,7 +188,7 @@ weekly-2026-08   tag     8230118273641              –                 –     
 Summarised by default; `--list` prints rows.
 
 ```
-$ iceberg-doctor files prod.events.clicks
+$ txd files prod.events.clicks
 
 prod.events.clicks @ snapshot 8231847263847   depth manifests
 
@@ -205,7 +205,7 @@ DELETE FILES  127 · 1.2 GB
 ### `partitions`
 
 ```
-$ iceberg-doctor partitions prod.events.clicks --top 3
+$ txd partitions prod.events.clicks --top 3
 
 PARTITION                              FILES     RECORDS      SIZE  DELETES  AVG FILE
 event_ts_day=2026-09-06/country=US       412  41,204,882    3.2 GB       12    7.9 MB
@@ -219,7 +219,7 @@ grouped by spec 1 · 1,842 partitions
 ### `commits`
 
 ```
-$ iceberg-doctor commits prod.events.clicks --last 14d
+$ txd commits prod.events.clicks --last 14d
 
 prod.events.clicks · 14 days · 336 commits · depth metadata
 
@@ -237,7 +237,7 @@ HOUR        68% of commits land 06:00–09:00 UTC
 ### `diagnose`
 
 ```
-$ iceberg-doctor diagnose prod.events.clicks
+$ txd diagnose prod.events.clicks
 
 prod.events.clicks @ snapshot 8231847263847   depth manifests
 
@@ -246,7 +246,7 @@ high    write.target-file-size-bytes
         read.split.open-file-cost
         threshold  536870912         ← table-property
         impact     38.2 GB below target · 2,904 excess file opens
-        remedy     iceberg-doctor rewrite_data_files prod.events.clicks
+        remedy     txd rewrite_data_files prod.events.clicks
         verify     SELECT file_path, file_size_in_bytes
                      FROM prod.events.clicks.files WHERE content = 0
 
@@ -254,7 +254,7 @@ medium  history.expire.max-snapshot-age-ms   ref main
         1,204 snapshots, oldest 412 d
         threshold  604800000 (7 d)   ← table-property
         impact     210 GB retained beyond declared retention
-        remedy     iceberg-doctor expire_snapshots prod.events.clicks
+        remedy     txd expire_snapshots prod.events.clicks
         verify     SELECT * FROM prod.events.clicks.snapshots
 
 ok      commit.manifest.min-count-to-merge    41 manifests, threshold 100

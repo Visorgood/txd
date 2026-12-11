@@ -1,4 +1,4 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
 import cats.data.Validated
 import cats.syntax.all.*
@@ -29,7 +29,7 @@ enum Invocation:
 object Cli:
 
   /** The binary's name. Used for the usage text and for the commands suggested in errors. */
-  val ProgramName = "iceberg-doctor"
+  val ProgramName = "txd"
 
   /** Entries `ls` shows before stopping. A catalog can hold thousands of tables. */
   val DefaultLimit = 10

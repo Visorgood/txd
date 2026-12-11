@@ -1,7 +1,7 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
-import io.github.visorgood.icebergdoctor.RefRow.Kind
-import io.github.visorgood.icebergdoctor.Render.lines
+import io.github.visorgood.txd.RefRow.Kind
+import io.github.visorgood.txd.Render.lines
 import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path

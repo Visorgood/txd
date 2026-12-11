@@ -1,6 +1,6 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
-import io.github.visorgood.icebergdoctor.Render.lines
+import io.github.visorgood.txd.Render.lines
 
 /** The state of `explore` and the one function that changes it.
   *

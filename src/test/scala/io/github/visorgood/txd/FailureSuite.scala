@@ -1,6 +1,6 @@
-package io.github.visorgood.icebergdoctor
+package io.github.visorgood.txd
 
-import io.github.visorgood.icebergdoctor.Render.lines
+import io.github.visorgood.txd.Render.lines
 import org.apache.iceberg.exceptions.{
   NoSuchNamespaceException,
   NoSuchTableException,
@@ -109,7 +109,7 @@ class FailureSuite extends munit.FunSuite:
       Failure.TableNotFound("prod.events.clicks", at("/wh")).lines,
       List(
         "error: table not found: prod.events.clicks",
-        "       list what is there: iceberg-doctor ls /wh prod.events"
+        "       list what is there: txd ls /wh prod.events"
       )
     )
   }
@@ -117,7 +117,7 @@ class FailureSuite extends munit.FunSuite:
   test("a top-level namespace suggests listing the warehouse root, with no trailing argument") {
     assertEquals(
       Failure.NamespaceNotFound("prod", at("/wh")).lines.last,
-      "       list what is there: iceberg-doctor ls /wh"
+      "       list what is there: txd ls /wh"
     )
   }
 
@@ -152,7 +152,7 @@ class FailureSuite extends munit.FunSuite:
     val rest = CatalogRef("http://localhost:8181/catalog", Some("demo"))
     assertEquals(
       Failure.NamespaceNotFound("prod", rest).lines.last,
-      "       list what is there: iceberg-doctor ls http://localhost:8181/catalog --warehouse demo"
+      "       list what is there: txd ls http://localhost:8181/catalog --warehouse demo"
     )
   }
 
