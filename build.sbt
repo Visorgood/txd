@@ -28,11 +28,17 @@ lazy val root = (project in file("."))
       "dev.tamboui"        %  "tamboui-widgets"        % tambouiVersion,
       "dev.tamboui"        %  "tamboui-tui"            % tambouiVersion, // EventParser, KeyEvent
       "dev.tamboui"        %  "tamboui-jline3-backend" % tambouiVersion,
+      // Parquet footers: row groups, column chunks, their statistics. The version Iceberg itself
+      // uses, so the reader understands every file Iceberg writes.
+      "org.apache.parquet"  %  "parquet-hadoop"         % "1.17.1",
       // Silences SLF4J's "no providers were found" banner on every run.
       // Swap for a real backend once the tool has something worth logging.
       "org.slf4j"          %  "slf4j-nop"              % "2.0.20" % Runtime,
       "org.scalameta"      %% "munit"                  % "1.3.6"  % Test,
-      "org.typelevel"      %% "munit-cats-effect"      % "2.2.1"  % Test
+      "org.typelevel"      %% "munit-cats-effect"      % "2.2.1"  % Test,
+      // Real Parquet files for the fixture, written the way Iceberg writes them.
+      "org.apache.iceberg" %  "iceberg-data"           % icebergVersion % Test,
+      "org.apache.iceberg" %  "iceberg-parquet"        % icebergVersion % Test
     ),
     scalacOptions ++= Seq(
       "-deprecation",

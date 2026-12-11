@@ -165,3 +165,166 @@ final case class TableDescription(
     sortOrder: SortOrder,
     properties: Map[String, String]
 )
+
+/** What a content file holds (R6).
+  *
+  * Iceberg's own `FileContent` has three values; a deletion vector is one of them —
+  * `POSITION_DELETES` — stored in Puffin rather than in a data file format. It is a case of its
+  * own here because everything about it differs: it targets one data file, it is a blob inside
+  * a larger file, and the snapshot summary counts it apart (`added-dvs`).
+  */
+enum Content:
+  case Data, PositionDeletes, DeletionVector, EqualityDeletes
+
+  def isDelete: Boolean = this != Data
+
+  /** As the snapshot history tags them: `dv`, `pos`, `eq`. */
+  def tag: String = this match
+    case Data => "data"
+    case PositionDeletes => "pos"
+    case DeletionVector => "dv"
+    case EqualityDeletes => "eq"
+
+  def label: String = this match
+    case Data => "data"
+    case PositionDeletes => "position deletes"
+    case DeletionVector => "deletion vector"
+    case EqualityDeletes => "equality deletes"
+
+/** Which partition a content file belongs to.
+  *
+  * The spec is part of the key. After partition evolution a table holds files under several
+  * specs at once, and the same tuple under two specs is two partitions, not one. The path is
+  * Iceberg's `PartitionSpec.partitionToPath` — escaped, so two tuples never share one — and is
+  * empty for an unpartitioned spec.
+  */
+final case class PartitionKey(specId: Int, path: String):
+  def isUnpartitioned: Boolean = path.isEmpty
+
+/** One field of a partition tuple: `event_ts_day` from `day(event_ts)` is `2026-09-06`. */
+final case class PartitionValue(field: String, transform: String, source: String, value: String)
+
+/** Iceberg's metrics for one column of one file, as its manifest entry keeps them.
+  *
+  * Every metric is optional: the table's metrics mode decides which were written — `none`,
+  * `counts`, `truncate(16)` (the default, which also shortens string bounds) or `full`. The
+  * bounds are rendered by Iceberg itself, so a timestamp reads as a timestamp.
+  */
+final case class ColumnMetrics(
+    fieldId: Int,
+    /** The column's name now. A column dropped since the file was written keeps its old name. */
+    name: String,
+    typeName: String,
+    dropped: Boolean,
+    columnSize: Option[Long],
+    valueCount: Option[Long],
+    nullValueCount: Option[Long],
+    nanValueCount: Option[Long],
+    lowerBound: Option[String],
+    upperBound: Option[String]
+)
+
+/** A live content file of the current snapshot (R6): one row of Iceberg's `files` metadata
+  * table, with the field names of that table's columns.
+  */
+final case class FileRow(
+    content: Content,
+    path: String,
+    /** A name, not a closed set: Iceberg's file formats are pluggable since 1.11. */
+    format: String,
+    partition: PartitionKey,
+    partitionValues: List[PartitionValue],
+    recordCount: Long,
+    fileSizeInBytes: Long,
+    columns: List[ColumnMetrics],
+    /** `key_metadata` is set: the file is encrypted. */
+    encrypted: Boolean,
+    splitOffsets: List[Long],
+    equalityIds: List[Int],
+    sortOrderId: Option[Int],
+    dataSequenceNumber: Option[Long],
+    fileSequenceNumber: Option[Long],
+    /** v3 row lineage: the id of the file's first row. */
+    firstRowId: Option[Long],
+    /** A deletion vector names the one data file it deletes from; so may a position-delete file. */
+    referencedDataFile: Option[String],
+    contentOffset: Option[Long],
+    contentSizeInBytes: Option[Long]
+):
+  def name: String = path.substring(path.lastIndexOf('/') + 1)
+
+/** A partition (R7): what the live files that share one tuple under one spec add up to.
+  *
+  * Partitions are not stored anywhere in Iceberg — this is the grouping its `partitions`
+  * metadata table performs, done over [[TableFiles]] instead of a second scan. Deletion vectors
+  * are counted apart from position-delete files, as the snapshot summary counts them.
+  */
+final case class PartitionSummary(
+    key: PartitionKey,
+    values: List[PartitionValue],
+    dataFiles: Int,
+    recordCount: Long,
+    dataSizeInBytes: Long,
+    positionDeleteFiles: Int,
+    deletionVectors: Int,
+    equalityDeleteFiles: Int,
+    /** Rows deleted by position, through files and deletion vectors alike. */
+    positionDeletes: Long,
+    /** Predicates, not rows: the records of the equality-delete files. */
+    equalityDeletes: Long
+)
+
+/** Every live content file of the current snapshot, read once per table (R6, R7).
+  *
+  * Data files come from scan planning, which also says which delete files apply to each — the
+  * answer to "what does a reader of this file have to merge". Delete files come from the delete
+  * manifests directly, so a delete file that no longer applies to anything is still listed.
+  */
+final case class TableFiles(
+    snapshotId: Option[Long],
+    /** Every spec the table has had, by id: `day(event_ts), identity(country)`. */
+    specs: Map[Int, String],
+    files: Vector[FileRow],
+    /** Data file path → the delete files a reader merges into it, as planning matched them. */
+    deletesOf: Map[String, List[String]]
+):
+
+  lazy val byPath: Map[String, FileRow] = files.map(file => file.path -> file).toMap
+
+  /** Data files first, then delete files, each by path: the order the tree lists them in. */
+  lazy val byPartition: Map[PartitionKey, Vector[FileRow]] =
+    files.groupBy(_.partition).view.mapValues(_.sortBy(file => (file.content.isDelete, file.path))).toMap
+
+  /** Delete file path → the data files it applies to: [[deletesOf]] turned around. */
+  lazy val appliesTo: Map[String, List[String]] =
+    deletesOf.toList
+      .flatMap((data, deletes) => deletes.map(_ -> data))
+      .groupMap(_._1)(_._2)
+      .view
+      .mapValues(_.sorted)
+      .toMap
+
+  /** One per partition with live files, by spec and then by path. */
+  lazy val partitions: List[PartitionSummary] =
+    byPartition.toList
+      .sortBy((key, _) => (key.specId, key.path))
+      .map { (key, files) =>
+        def of(content: Content) = files.filter(_.content == content)
+        val data = of(Content.Data)
+        val positional = of(Content.PositionDeletes) ++ of(Content.DeletionVector)
+        PartitionSummary(
+          key = key,
+          values = files.head.partitionValues,
+          dataFiles = data.size,
+          recordCount = data.map(_.recordCount).sum,
+          dataSizeInBytes = data.map(_.fileSizeInBytes).sum,
+          positionDeleteFiles = of(Content.PositionDeletes).size,
+          deletionVectors = of(Content.DeletionVector).size,
+          equalityDeleteFiles = of(Content.EqualityDeletes).size,
+          positionDeletes = positional.map(_.recordCount).sum,
+          equalityDeletes = of(Content.EqualityDeletes).map(_.recordCount).sum
+        )
+      }
+
+  /** More than one spec has live files, so a partition's path alone does not say which. */
+  def isEvolved: Boolean = files.map(_.partition.specId).distinct.size > 1

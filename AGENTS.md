@@ -18,17 +18,23 @@ the root package was `io.github.visorgood.icebergdoctor`.
 
 **Current status: a working read path, and a TUI over it.** Four commands are implemented —
 `ls` (`R1`/`R2`), `describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) — over `HadoopCatalog`
-and REST catalogs, and `explore` walks the same reads interactively. 115 tests.
-Source lives in nine files under `src/main/scala/io/github/visorgood/txd/`:
-`Iceberg.scala` is the only place that calls the Iceberg Java API, `Model.scala` holds the
-domain types, `Cli.scala` parses, `Render.scala` prints, `Failure.scala` translates exceptions,
-`Main.scala` glues them. `explore` adds three: `Explorer.scala` (its state and `update`, pure),
-`Explore.scala` (the loop and the loads, on Cats Effect and fs2) and `Tui.scala`, the only place
-that imports TamboUI. Everything else in `README.md` is still unbuilt — check before referring
-to a module.
+and REST catalogs. `explore` walks the same reads interactively, and goes below `metadata.json`
+where no command does yet: the live files of the current snapshot with their metrics and the
+deletes that apply to them (`R6`), grouped into partitions (`R7`), and a Parquet file's footer —
+row groups and column chunks — which is part of `R15`, planned for v0.3. 173 tests.
+Source lives in thirteen files under `src/main/scala/io/github/visorgood/txd/`:
+`Iceberg.scala` is the only place that calls the Iceberg Java API, `Parquet.scala` the only one
+that calls parquet-hadoop, `Model.scala` holds the domain types, `Cli.scala` parses,
+`Render.scala` prints, `Failure.scala` translates exceptions, `Main.scala` glues them. `explore`
+adds five: `Explorer.scala` (its state and `update`, pure), `Panels.scala` (what each node's
+panel holds, pure), `View.scala` (panels as values and their layout, pure), `Explore.scala` (the
+loop and the loads, on Cats Effect and fs2) and `Tui.scala`, the only place that imports TamboUI.
+Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **A production catalog is one step away: credentials.** A REST catalog that asks for none —
-Lakekeeper in its default setup — works end to end. Hosted catalogs ask for an OAuth2 or bearer
+Lakekeeper in its default setup — works end to end for everything that reads `metadata.json`.
+Files and footers also need the storage itself: `s3://` needs `iceberg-aws` and credentials,
+vended by the catalog or taken from the environment. Hosted catalogs ask for an OAuth2 or bearer
 token (Polaris, Unity) or an AWS SigV4 signature (Glue, S3 Tables), and the tool cannot send
 either yet. Without a catalog, `HadoopCatalog` still needs `version-hint.text`, which tables
 managed by REST or Glue do not have; `R13` (reading a `metadata.json` by path) is that way in.
@@ -37,8 +43,8 @@ managed by REST or Glue do not have; `R13` (reading a `metadata.json` by path) i
 
 | | Version | Pinned in |
 |---|---|---|
-| Scala | 3.10.0 | `build.sbt` |
-| sbt | 2.0.11 | `project/build.properties` |
+| Scala | 3.10.1 | `build.sbt` |
+| sbt | 2.1.2 | `project/build.properties` |
 | JDK | 21 | `.java-version` (jenv) |
 
 **Scala is on the `Next` line, not LTS, and that is deliberate.** The LTS line is 3.3 (nine
@@ -75,7 +81,7 @@ sbt scalafmtCheckAll   # fail instead of rewriting — for CI
 - `docs/cli.md` — the `v0.1` command surface and output shapes. Read commands are named after
   Iceberg's metadata tables; write commands after Iceberg's operations.
 - `docs/tui.md` — `explore`: why a TUI, why TamboUI and only its immediate mode, the libraries
-  that were weighed, and the rules the event loop keeps.
+  that were weighed, the rules the event loop keeps, how loads are keyed and panels are built.
 
 ## Intended architecture
 
@@ -185,7 +191,7 @@ When referring to functionality, use the use-case IDs from `README.md` (`R1`–`
 Things that have already cost time, or will.
 
 - **sbt 2 changed the output layout.** Compiled classes land in
-  `target/out/jvm/scala-3.9.0/<project>/classes/`, not sbt 1's `target/scala-3.9.0/classes/`.
+  `target/out/jvm/scala-<version>/<project>/classes/`, not sbt 1's `target/scala-<version>/classes/`.
   Recipes found online that reference the old path are for sbt 1.
 - **`sbt test` does not run every test.** In sbt 2 it delegates to `testQuick`, which runs only
   what changed since the last run, and its record lives in the shared cache under
@@ -233,18 +239,36 @@ Things that have already cost time, or will.
   `HISTORY`, `SNAPSHOTS` and `REFS` are available the same way — which is also why the read
   commands are named after those tables. Scanning them with `IcebergGenerics` needs the
   `iceberg-data` module; `DataTask.rows()` works with `iceberg-core` alone.
+  For the *current* snapshot's files the status is not needed: `ManifestReader`'s iterator
+  yields live entries only (`liveEntries()` in its source), and scan planning yields live data
+  files with the delete files that apply to each. `Iceberg.files` uses the second for data files
+  and reads the delete manifests directly, since planning omits a delete file that applies to
+  nothing.
 - **A REST catalog sends table metadata inline.** `loadTable` returns the whole
   `TableMetadata` in its response, so every command that reads only `metadata.json` — `describe`,
   `snapshots`, `refs` — needs no storage access over REST. The test server `RestCatalog` proves
   it: it hands the client `NoStorage`, a FileIO that throws on any file, and `RestSuite` checks
-  that reading a manifest list does throw. `R6` is the first command that will need a real
-  FileIO, and with it object-store support and credential vending. `RestCatalog` serves only
+  that reading a manifest list does throw. `explore`'s files and footers are the first reads that
+  need a real FileIO, and with it object-store support and credential vending; `ExploreSuite`
+  checks that over `RestCatalog` they fail with that error in the panel. `RestCatalog` serves only
   the routes the CLI calls and answers 501 to the rest, so a new command that needs a new route
   fails there until the route is added.
 - **sbt 2's thin client joins quoted commands into one.** `sbt "run ls …" "run describe …"`
   passes everything after the first `run` as arguments to it. Run one command per `sbt` call,
   or build the launcher once with `sbt stage` and call
   `target/out/jvm/scala-<version>/txd/universal/stage/bin/txd` directly.
+- **An enum case cannot have a field called `ordinal`.** Every Scala 3 enum case already has
+  `ordinal`, its position in the enum, and the compiler reports "conflicting definitions". The
+  row-group index in `Node.RowGroup` is `group` for that reason.
+- **parquet-mr writes no bloom filter for a chunk whose data pages are all dictionary-encoded**
+  (`ParquetFileWriter`, 1.17.1): the dictionary already answers membership exactly. A column
+  with a bloom filter enabled can therefore show none. And without an expected NDV
+  (`write.parquet.bloom-filter-ndv.column.<name>`), a filter is allocated at
+  `write.parquet.bloom-filter-max-bytes` — 1 MiB by default — per column, per row group: on
+  small files that is most of the file. The fixture sets the NDV for that reason.
+- **The fixture writes real Parquet only for `staging.pageviews`.** `iceberg-data` and
+  `iceberg-parquet` are test dependencies for that alone; the main code reads footers with
+  parquet-hadoop directly. Every other fixture table points at files that do not exist.
 - **TamboUI's Panama backend is compiled for Java 22** (class version 66) and fails to load on
   JDK 21. Everything else in TamboUI targets Java 8. Use `tamboui-jline3-backend`.
 - **`iceberg-arrow` constrains the JDK.** It pulls in Arrow's Netty and unsafe allocators, which

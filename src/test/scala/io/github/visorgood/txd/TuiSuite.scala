@@ -11,12 +11,12 @@ class TuiSuite extends munit.FunSuite:
 
   private val catalog = CatalogRef("http://localhost:8181/catalog", Some("demo"))
 
-  private def listed(state: Explorer, node: Node, names: (String, Kind)*): Explorer =
-    Explorer.update(state, Msg.Listed(node, Right(names.toList.map(CatalogEntry(_, _)))))._1
+  private def listed(state: Explorer, namespace: Option[String], names: (String, Kind)*): Explorer =
+    Explorer.update(state, Msg.Loaded(Source.Listing(namespace), Right(names.toList.map(CatalogEntry(_, _)))))._1
 
   private val opened: Explorer =
     val (start, _) = Explorer.start(catalog)
-    listed(start, Node.Warehouse, "prod" -> Kind.Namespace, "orders" -> Kind.Table)
+    listed(start, None, "prod" -> Kind.Namespace, "orders" -> Kind.Table)
 
   // -- keys ------------------------------------------------------------------
 
@@ -36,46 +36,104 @@ class TuiSuite extends munit.FunSuite:
     assertEquals(Tui.keyOf(KeyEvent.ofChar('x')), None)
   }
 
+  test("Tab moves to the next tab and Shift-Tab to the previous one") {
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.TAB)), Some(Key.NextTab))
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.TAB, KeyModifiers.SHIFT)), Some(Key.PreviousTab))
+  }
+
   // -- frames ----------------------------------------------------------------
 
   test("the tree on the left, the selected node's panel on the right, the keys at the bottom") {
-    // A table is foldable too — it opens onto its history and refs — so it gets ▸ like a namespace.
+    // A table is foldable too — it opens onto its partitions, history and refs.
     assertEquals(
-      Tui.snapshot(opened, width = 60, height = 6),
+      Tui.snapshot(opened, width = 60, height = 7),
       List(
-        "╭ catalog ───────╮╭ http://localhost:8181/catalog --warehou╮",
-        "│▾ demo          ││prod    namespace                       │",
-        "│  ▸ prod        ││orders  table                           │",
-        "│  ▸ orders      ││                                        │",
-        "╰────────────────╯╰────────────────────────────────────────╯",
-        " ↑↓ move  → open  ← back  PgUp PgDn scroll  q quit"
+        "╭ catalog ──────────╮╭ http://localhost:8181/catalog --ware╮",
+        "│▾ demo             ││CONTENTS  1 namespaces, 1 tables     │",
+        "│  ▸ prod           ││  NAME    KIND                       │",
+        "│  ▸ orders         ││  prod    namespace                  │",
+        "│                   ││  orders  table                      │",
+        "╰───────────────────╯╰─────────────────────────────────────╯",
+        " ↑↓ move  → open  ← back  Tab view  PgUp PgDn scroll  q quit"
       )
     )
   }
 
   test("a node waiting for its load is marked, and the status line says something is loading") {
     val waiting = Explorer.update(opened, Msg.Pressed(Key.Down))._1 // prod: now being listed
-    val frame = Tui.snapshot(waiting, width = 70, height = 6)
+    val frame = Tui.snapshot(waiting, width = 80, height = 6)
     assert(frame(2).contains("▸ prod …"), frame.mkString("\n"))
     assert(frame.last.endsWith("loading…"), frame.mkString("\n"))
   }
 
   test("a failed load is marked in the tree and its failure fills the panel") {
     val waiting = Explorer.update(opened, Msg.Pressed(Key.Down))._1
-    val broken =
-      Explorer.update(waiting, Msg.Listed(Node.Namespace("prod"), Left(List("error: cannot reach the catalog"))))._1
-    val frame = Tui.snapshot(broken, width = 70, height = 6)
+    val broken = Explorer
+      .update(waiting, Msg.Loaded(Source.Listing(Some("prod")), Left(List("error: cannot reach the catalog"))))
+      ._1
+    val frame = Tui.snapshot(broken, width = 80, height = 6)
     assert(frame.exists(_.contains("▸ prod ✗")), frame.mkString("\n"))
     assert(frame.exists(_.contains("error: cannot reach the catalog")), frame.mkString("\n"))
   }
 
-  test("a panel wider than its pane is clipped, not wrapped") {
-    val wide = Explorer
-      .update(
-        Explorer.update(opened, Msg.Pressed(Key.End))._1,
-        Msg.Loaded(Node.Table("orders"), Right(List("x" * 200, "second line")))
-      )
+  test("a panel with several tabs shows them in a bar above the current one") {
+    val table = Explorer.update(opened, Msg.Pressed(Key.End))._1
+    val described = Explorer
+      .update(table, Msg.Loaded(Source.Description("orders"), Left(List("error: table not found: orders"))))
       ._1
-    val frame = Tui.snapshot(wide, width = 60, height = 6)
-    assert(frame(2).contains("second line"), frame.mkString("\n"))
+    // A failure is one view, so no bar: the tab bar is for a node that has loaded.
+    assert(!Tui.snapshot(described, 100, 8).exists(_.contains("Overview")))
+    val file = TuiSuite.fileState(catalog)
+    val frame = Tui.snapshot(file, width = 120, height = 12)
+    assert(frame(1).contains("File │ Columns │ Deletes │ Row groups │ Footer"), frame.mkString("\n"))
+    assert(frame(2).contains("FILE"), frame.mkString("\n"))
   }
+
+  test("a long file name is cut in the middle, keeping both ends") {
+    assertEquals(Tui.middle("00000-3-8b4c2d1e-aaaa-bbbb-cccc-0123456789ab-00001.parquet", 21), "00000-3-8b…01.parquet")
+    assertEquals(Tui.middle("short.parquet", 21), "short.parquet")
+  }
+
+  test("rows wider than the panel are clipped, not wrapped") {
+    val wide = listed(opened, None, ("x" * 200) -> Kind.Table, "second" -> Kind.Table)
+    val frame = Tui.snapshot(wide, width = 60, height = 7)
+    assert(frame(4).contains("second"), frame.mkString("\n"))
+  }
+
+object TuiSuite:
+
+  /** A Parquet data file selected, its footer read: a panel with every tab. */
+  def fileState(catalog: CatalogRef): Explorer =
+    val table = "staging.pageviews"
+    val path = "s3://lake/pageviews/data/de.parquet"
+    val key = PartitionKey(0, "")
+    val row = FileRow(
+      Content.Data,
+      path,
+      "parquet",
+      key,
+      Nil,
+      10,
+      100,
+      Nil,
+      false,
+      Nil,
+      Nil,
+      None,
+      Some(1),
+      Some(1),
+      None,
+      None,
+      None,
+      None
+    )
+    val footer = ParquetFooter(100, 20, None, "unencrypted", Nil, Nil, Vector.empty)
+    val loads = Loads.empty
+      .updated(Source.Listing(None), Loadable.Loaded(List(CatalogEntry(table, Kind.Table))))
+      .updated(
+        Source.Files(table),
+        Loadable.Loaded(TableFiles(Some(1), Map(0 -> "unpartitioned"), Vector(row), Map.empty))
+      )
+      .updated(Source.Footer(table, path), Loadable.Loaded(footer))
+    val open = Set(Node.Warehouse, Node.Table(table), Node.Partitions(table), Node.Partition(table, key))
+    Explorer(catalog, loads, open, Node.File(table, path), None, 0, running = true)

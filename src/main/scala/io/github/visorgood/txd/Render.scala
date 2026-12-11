@@ -55,14 +55,14 @@ object Render:
   private val timestamp =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss'Z'").withZone(ZoneOffset.UTC)
 
-  private def at(epochMs: Long): String = timestamp.format(Instant.ofEpochMilli(epochMs))
+  private[txd] def at(epochMs: Long): String = timestamp.format(Instant.ofEpochMilli(epochMs))
 
-  private def count(value: Long): String = f"$value%,d".replace(',', ' ')
+  private[txd] def count(value: Long): String = f"$value%,d".replace(',', ' ')
 
-  private val dash = "\u2014"
+  private[txd] val dash = "\u2014"
 
   /** Milliseconds as the coarsest whole unit that divides them: `7d`, `12h`, `90s`. */
-  private def duration(ms: Long): String =
+  private[txd] def duration(ms: Long): String =
     List("d" -> 86400000L, "h" -> 3600000L, "m" -> 60000L, "s" -> 1000L)
       .collectFirst { case (unit, size) if ms >= size && ms % size == 0 => s"${ms / size}$unit" }
       .getOrElse(s"${ms}ms")
@@ -71,7 +71,7 @@ object Render:
   private def delta(added: Option[Long], removed: Option[Long]): String =
     signed(Change(added, removed)).getOrElse(dash)
 
-  private def signed(change: Change): Option[String] =
+  private[txd] def signed(change: Change): Option[String] =
     val parts = List(
       change.added.filter(_ > 0).map(value => s"+${count(value)}"),
       change.removed.filter(_ > 0).map(value => s"-${count(value)}")
@@ -87,7 +87,7 @@ object Render:
     Option.when(parts.nonEmpty)(parts.mkString(", "))
 
   /** Binary units, because that is what Iceberg's own size properties are counted in. */
-  private def bytes(value: Long): String =
+  private[txd] def bytes(value: Long): String =
     val units = List("B", "KiB", "MiB", "GiB", "TiB", "PiB")
     val scale = math.min(if value <= 0 then 0 else (math.log(value.toDouble) / math.log(1024)).toInt, units.size - 1)
     if scale == 0 then s"$value B"
@@ -201,7 +201,7 @@ object Render:
   /** Delete files by kind. A writer that sets only the all-kinds key still gets its count shown,
     * untagged, rather than a dash that would claim the commit added none.
     */
-  private def deleteFilesCell(deletes: DeleteChanges): String =
+  private[txd] def deleteFilesCell(deletes: DeleteChanges): String =
     byKind(
       List(
         "dv" -> deletes.deletionVectors,
@@ -211,7 +211,7 @@ object Render:
     ).orElse(signed(deletes.deleteFiles)).getOrElse(dash)
 
   /** Deleted rows for `pos`, delete predicates for `eq` — which is why they are never summed. */
-  private def deletesCell(deletes: DeleteChanges): String =
+  private[txd] def deletesCell(deletes: DeleteChanges): String =
     byKind(List("pos" -> deletes.positionDeletes, "eq" -> deletes.equalityDeletes)).getOrElse(dash)
 
   // Anonymous givens are named after the type constructor, so two Render[List[?]]
@@ -293,7 +293,7 @@ object Render:
     else
       val fields = spec.fields.asScala.toList.map { field =>
         val source = schema.findColumnName(field.sourceId)
-        List(field.fieldId.toString, field.name, s"${field.transform}($source)")
+        List(field.fieldId.toString, field.name, s"${field.transform.toString}($source)")
       }
       s"PARTITION SPEC  default-spec-id ${spec.specId}" :: indent(columns(fields))
 
@@ -302,7 +302,7 @@ object Render:
     else
       val fields = order.fields.asScala.toList.map { field =>
         val source = schema.findColumnName(field.sourceId)
-        val term = if field.transform.isIdentity then source else s"${field.transform}($source)"
+        val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
         // NullOrder renders as "NULLS FIRST" / "NULLS LAST" — Iceberg's own spelling, kept.
         List(term, field.direction.toString.toLowerCase, field.nullOrder.toString.toLowerCase)
       }

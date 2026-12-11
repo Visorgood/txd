@@ -7,10 +7,25 @@ import org.apache.hadoop.conf.Configuration
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.rest.RESTCatalog
-import org.apache.iceberg.{HasTableOperations, SnapshotRef, Table}
+import org.apache.iceberg.transforms.{Transform, Transforms}
+import org.apache.iceberg.types.{Conversions, Type, TypeUtil}
+import org.apache.iceberg.util.ContentFileUtil
+import org.apache.iceberg.{
+  ContentFile,
+  DeleteFile,
+  FileContent,
+  HasTableOperations,
+  ManifestFiles,
+  PartitionSpec,
+  SnapshotRef,
+  StructLike,
+  Table
+}
 
+import java.nio.ByteBuffer
 import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
+import scala.util.{Try, Using}
 
 /** The boundary with the Iceberg Java API.
   *
@@ -196,3 +211,155 @@ object Iceberg:
       }
       .sortBy(row => (row.timestampMs, row.sequenceNumber))
       .reverse
+
+  // ------------------------------------------------------ R6 + R7: files, partitions
+
+  /** Every live content file of the current snapshot, with its metrics.
+    *
+    * Two reads. Scan planning yields each data file with the delete files that apply to it —
+    * Iceberg's own matching, by partition, sequence number and referenced file, which is not
+    * worth re-deriving. The delete manifests are then read on their own, because planning only
+    * mentions a delete file that applies to something, and one that applies to nothing is
+    * exactly what a reader of this table should see.
+    *
+    * Everything is held in memory, column metrics included: fine for thousands of files, not
+    * for millions. Reading manifest by manifest, on demand, is the fix when it is needed.
+    */
+  def files(catalog: Catalog, id: TableIdentifier): TableFiles =
+    val table = catalog.loadTable(id)
+    val columns = ColumnIndex(table)
+    val specs = table.specs.asScala.toMap.map((specId, spec) => specId.intValue -> specText(spec, columns))
+    Option(table.currentSnapshot) match
+      case None => TableFiles(None, specs, Vector.empty, Map.empty)
+      case Some(snapshot) =>
+        val planned = Using.resource(table.newScan().includeColumnStats().planFiles()) { tasks =>
+          // Converted while iterating: what a reader yields is only guaranteed until the next
+          // element, and our own values hold no reference back into Iceberg.
+          tasks.asScala.toVector.map(task =>
+            fileRow(table, columns, task.file) -> task.deletes.asScala.toList.map(_.location)
+          )
+        }
+        val deletes = snapshot.deleteManifests(table.io).asScala.toVector.flatMap { manifest =>
+          Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs)) {
+            _.asScala.toVector.map(fileRow(table, columns, _))
+          }
+        }
+        TableFiles(
+          snapshotId = Some(snapshot.snapshotId),
+          specs = specs,
+          files = planned.map(_._1) ++ deletes,
+          deletesOf = planned.collect { case (file, applied) if applied.nonEmpty => file.path -> applied }.toMap
+        )
+
+  /** `day(event_ts), identity(country)`, as `describe` prints a spec's fields. */
+  private def specText(spec: PartitionSpec, columns: ColumnIndex): String =
+    if spec.isUnpartitioned then "unpartitioned"
+    else
+      spec.fields.asScala.map(field => s"${field.transform.toString}(${columns.name(field.sourceId)})").mkString(", ")
+
+  private def fileRow(table: Table, columns: ColumnIndex, file: ContentFile[?]): FileRow =
+    val spec = table.specs.get(file.specId)
+    val (key, values) = partitionOf(spec, file.partition, columns)
+    val delete = file match
+      case deleteFile: DeleteFile => Some(deleteFile)
+      case _ => None
+    FileRow(
+      content = file.content match
+        case FileContent.DATA => Content.Data
+        case FileContent.EQUALITY_DELETES => Content.EqualityDeletes
+        case FileContent.POSITION_DELETES =>
+          if delete.exists(ContentFileUtil.isDV) then Content.DeletionVector else Content.PositionDeletes
+        // The enum also names manifests (`DATA_MANIFEST`, `DELETE_MANIFEST`); no scan yields one.
+        case other => throw IllegalStateException(s"not a content file: ${other.name}")
+      ,
+      path = file.location,
+      format = file.format.toString.toLowerCase,
+      partition = key,
+      partitionValues = values,
+      recordCount = file.recordCount,
+      fileSizeInBytes = file.fileSizeInBytes,
+      columns = metricsOf(file, columns),
+      encrypted = file.keyMetadata != null,
+      splitOffsets = Option(file.splitOffsets).map(_.asScala.toList.map(_.longValue)).getOrElse(Nil),
+      equalityIds = Option(file.equalityFieldIds).map(_.asScala.toList.map(_.intValue)).getOrElse(Nil),
+      sortOrderId = Option(file.sortOrderId).map(_.intValue),
+      dataSequenceNumber = Option(file.dataSequenceNumber).map(_.longValue),
+      fileSequenceNumber = Option(file.fileSequenceNumber).map(_.longValue),
+      firstRowId = Option(file.firstRowId).map(_.longValue),
+      referencedDataFile = delete.flatMap(file => Option(file.referencedDataFile)),
+      contentOffset = delete.flatMap(file => Option(file.contentOffset)).map(_.longValue),
+      contentSizeInBytes = delete.flatMap(file => Option(file.contentSizeInBytes)).map(_.longValue)
+    )
+
+  /** The partition tuple, keyed by Iceberg's path and spelled out field by field. */
+  private def partitionOf(spec: PartitionSpec, tuple: StructLike, columns: ColumnIndex) =
+    val types = spec.partitionType.fields.asScala
+    val classes = spec.javaClasses
+    val values = spec.fields.asScala.toList.zipWithIndex.map { (field, i) =>
+      // A Transform's value type is only known at runtime; `partitionToPath` does the same cast.
+      val transform = field.transform.asInstanceOf[Transform[Any, Any]]
+      val value = tuple.get(i, classes(i).asInstanceOf[Class[Any]])
+      PartitionValue(
+        field.name,
+        field.transform.toString,
+        columns.name(field.sourceId),
+        transform.toHumanString(types(i).`type`, value)
+      )
+    }
+    PartitionKey(spec.specId, spec.partitionToPath(tuple)) -> values
+
+  /** One entry per column the file has any metric for, in field-id order. */
+  private def metricsOf(file: ContentFile[?], columns: ColumnIndex): List[ColumnMetrics] =
+    def map[V](metrics: java.util.Map[Integer, V]): Map[Int, V] =
+      Option(metrics).map(_.asScala.toMap.map((id, value) => id.intValue -> value)).getOrElse(Map.empty)
+    val sizes = map(file.columnSizes)
+    val values = map(file.valueCounts)
+    val nulls = map(file.nullValueCounts)
+    val nans = map(file.nanValueCounts)
+    val lower = map(file.lowerBounds)
+    val upper = map(file.upperBounds)
+    val ids =
+      (sizes.keySet ++ values.keySet ++ nulls.keySet ++ nans.keySet ++ lower.keySet ++ upper.keySet).toList.sorted
+    ids.map { fieldId =>
+      val fieldType = columns.typeOf(fieldId)
+      def bound(buffer: ByteBuffer) = fieldType.fold(s"${buffer.remaining} bytes")(human(_, buffer))
+      ColumnMetrics(
+        fieldId = fieldId,
+        name = columns.name(fieldId),
+        typeName = fieldType.fold("?")(_.toString),
+        dropped = columns.isDropped(fieldId),
+        columnSize = sizes.get(fieldId).map(_.longValue),
+        valueCount = values.get(fieldId).map(_.longValue),
+        nullValueCount = nulls.get(fieldId).map(_.longValue),
+        nanValueCount = nans.get(fieldId).map(_.longValue),
+        lowerBound = lower.get(fieldId).map(bound),
+        upperBound = upper.get(fieldId).map(bound)
+      )
+    }
+
+  /** A bound as Iceberg prints a value of its type: timestamps as timestamps, binary as base64.
+    *
+    * Falls back to the size for a type whose bounds are not single values — a `variant`'s are a
+    * serialized map of its own — rather than failing the whole file over one cell.
+    */
+  private def human(fieldType: Type, buffer: ByteBuffer): String =
+    Try(
+      Transforms.identity[Any]().toHumanString(fieldType, Conversions.fromByteBuffer[Any](fieldType, buffer.duplicate))
+    )
+      .getOrElse(s"${buffer.remaining} bytes")
+
+  /** Names and types by field id, across every schema the table has had.
+    *
+    * A file keeps the field ids it was written with, so a column renamed since is found under
+    * its new name and one dropped since is found in an older schema — which is why the lookup
+    * is by id and never by name.
+    */
+  private final class ColumnIndex(table: Table):
+    private val schemas = table.schemas.asScala.values.toList.sortBy(_.schemaId) :+ table.schema
+    private val fields = schemas.flatMap(schema => TypeUtil.indexById(schema.asStruct).asScala).toMap
+    private val names = schemas.flatMap(schema => TypeUtil.indexNameById(schema.asStruct).asScala).toMap
+    private val current = table.schema
+
+    def name(fieldId: Int): String = names.getOrElse(Integer.valueOf(fieldId), s"#$fieldId")
+    def typeOf(fieldId: Int): Option[Type] = fields.get(Integer.valueOf(fieldId)).map(_.`type`)
+    def isDropped(fieldId: Int): Boolean = current.findField(fieldId) == null

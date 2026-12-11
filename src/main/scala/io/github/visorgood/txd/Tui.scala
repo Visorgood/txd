@@ -15,6 +15,7 @@ import dev.tamboui.tui.event.{EventParser, KeyCode, KeyEvent}
 import dev.tamboui.widgets.block.{Block, BorderType, Borders}
 import dev.tamboui.widgets.list.{ListItem, ListState, ListWidget}
 import dev.tamboui.widgets.paragraph.Paragraph
+import dev.tamboui.widgets.tabs.{Tabs, TabsState}
 import fs2.Stream
 
 import scala.jdk.CollectionConverters.*
@@ -84,9 +85,12 @@ object Tui:
 
   // ---------------------------------------------------------------- input
 
-  /** Arrows, plus the vi keys for the same moves; Enter opens like →. */
+  /** Arrows, plus the vi keys for the same moves; Enter opens like →; Tab and Shift-Tab switch tabs. */
   private[txd] def keyOf(event: KeyEvent): Option[Key] =
     event.code match
+      // Shift-Tab arrives as TAB with the shift modifier: the terminal sends `ESC [ Z`, and
+      // TamboUI's parser decodes it that way rather than as a key code of its own.
+      case KeyCode.TAB => Some(if event.hasShift then Key.PreviousTab else Key.NextTab)
       case KeyCode.UP => Some(Key.Up)
       case KeyCode.DOWN => Some(Key.Down)
       case KeyCode.LEFT => Some(Key.Left)
@@ -107,11 +111,13 @@ object Tui:
   /** One frame: the tree on the left, the selected node's panel on the right, keys at the bottom. */
   private[txd] def render(frame: Frame, state: Explorer, tree: ListState): Unit =
     val screen = Layout.vertical().constraints(Constraint.fill(), Constraint.length(1)).split(frame.area)
-    val panes = Layout.horizontal().constraints(Constraint.percentage(30), Constraint.fill()).split(screen.get(0))
+    // Wider than a plain file tree needs: a column chunk sits eight levels deep.
+    val panes = Layout.horizontal().constraints(Constraint.percentage(35), Constraint.fill()).split(screen.get(0))
     val rows = state.rows
     tree.select(Integer.valueOf(rows.indexWhere(_.node == state.selected).max(0)))
-    frame.renderStatefulWidget(treeWidget(state, rows), panes.get(0), tree)
-    frame.renderWidget(panelWidget(state.panel, state.scroll, panes.get(1)), panes.get(1))
+    val treeWidth = (panes.get(0).width - 2).max(0)
+    frame.renderStatefulWidget(treeWidget(state, rows, treeWidth), panes.get(0), tree)
+    renderPanel(frame, state, panes.get(1))
     frame.renderWidget(statusWidget(state), screen.get(1))
 
   /** The frame as plain text, one string per row: what a test compares against. */
@@ -120,55 +126,105 @@ object Tui:
     render(Frame.forTesting(buffer), state, new ListState())
     List.tabulate(height)(y => (0 until width).map(x => buffer.get(x, y).symbol).mkString.stripTrailing)
 
-  private def treeWidget(state: Explorer, rows: Vector[Row]): ListWidget =
+  private def treeWidget(state: Explorer, rows: Vector[Row], width: Int): ListWidget =
     ListWidget
       .builder()
-      .items(rows.map(row => ListItem.from(rowLine(state, row)))*)
+      .items(rows.map(row => ListItem.from(rowLine(state, row, width)))*)
       .block(pane("catalog"))
       .highlightStyle(Style.EMPTY.reversed())
       .highlightSymbol("")
       .build()
 
-  private def rowLine(state: Explorer, row: Row): Line =
+  private def rowLine(state: Explorer, row: Row, width: Int): Line =
     val node = row.node
     val fold =
-      if !node.isExpandable then "  "
+      if !state.isExpandable(node) then "  "
       else if state.expanded(node) then "▾ "
       else "▸ "
-    val status = state.loading(node) match
+    val status = state.status(node) match
       case Some(Loadable.Loading) => " …"
       case Some(Loadable.Failed(_)) => " ✗"
       case _ => ""
+    val hint = state.hint(node).fold("")(text => s"  $text")
+    val indent = "  " * row.depth + fold
+    val room = width - indent.length - hint.length - status.length
     Line.from(
-      Span.raw("  " * row.depth + fold),
-      Span.styled(node.label(state.catalog), styleOf(node)),
+      Span.raw(indent),
+      Span.styled(middle(state.label(node), room), styleOf(state, node)),
+      Span.styled(hint, Style.EMPTY.dim()),
       Span.styled(status, Style.EMPTY.dim())
     )
 
-  private def styleOf(node: Node): Style = node match
+  /** Cut from the middle: Iceberg's file names differ in the middle, and both ends say something. */
+  private[txd] def middle(text: String, width: Int): String =
+    if text.length <= width || width < 5 then text
+    else
+      val tail = (width - 1) / 2
+      text.take(width - 1 - tail) + "…" + text.takeRight(tail)
+
+  private def styleOf(state: Explorer, node: Node): Style = node match
     case Node.Warehouse => Style.EMPTY.bold()
     case Node.Namespace(_) => Style.EMPTY.fg(Color.LIGHT_BLUE).bold()
     case Node.Table(_) => Style.EMPTY
-    case Node.Snapshots(_) | Node.Refs(_) => Style.EMPTY.fg(Color.YELLOW)
+    case Node.Partitions(_) | Node.Snapshots(_) | Node.Refs(_) => Style.EMPTY.fg(Color.YELLOW)
+    case Node.Partition(_, _) => Style.EMPTY.fg(Color.CYAN)
+    case Node.File(table, path) =>
+      if state.fileRow(table, path).exists(_.content.isDelete) then Style.EMPTY.fg(Color.LIGHT_RED) else Style.EMPTY
+    case Node.RowGroup(_, _, _) => Style.EMPTY
+    case Node.ColumnChunk(_, _, _, _) => Style.EMPTY.fg(Color.MAGENTA)
 
-  private def panelWidget(panel: Panel, scroll: Int, area: Rect): Paragraph =
-    val (lines, style) = panel.body match
-      case Loadable.Loading => (List("loading…"), Style.EMPTY.dim())
-      case Loadable.Loaded(lines) => (lines, Style.EMPTY)
-      case Loadable.Failed(lines) => (lines, Style.EMPTY.fg(Color.LIGHT_RED))
-    // The explorer keeps scroll within the content; only the frame knows how much of it fits.
-    val visible = (area.height - 2).max(0)
-    Paragraph
-      .builder()
-      .text(Text.from(lines.map(Line.styled(_, style)).asJava))
-      .block(pane(panel.title))
-      // Clipped, never wrapped: the panels are tables, and a wrapped table is unreadable.
-      .overflow(Overflow.CLIP)
-      .scroll(scroll.min((lines.size - visible).max(0)))
-      .build()
+  /** The panel's frame, its tab bar when it has more than one tab, and the current tab below. */
+  private def renderPanel(frame: Frame, state: Explorer, area: Rect): Unit =
+    val panel = state.panel
+    val block = pane(panel.title)
+    frame.renderWidget(block, area)
+    val inner = block.inner(area)
+    val current = state.currentTab
+    val body =
+      if panel.tabs.size < 2 then inner
+      else
+        val parts = Layout.vertical().constraints(Constraint.length(1), Constraint.fill()).split(inner)
+        val tabs = Tabs
+          .builder()
+          .titles(panel.tabs.map(tab => Line.from(Span.raw(tab.name)))*)
+          .highlightStyle(Style.EMPTY.fg(Color.CYAN).bold().underlined())
+          .divider(Span.styled("│", Style.EMPTY.dim()))
+          .padding(" ", " ")
+          .build()
+        frame.renderStatefulWidget(tabs, parts.get(0), new TabsState(current))
+        parts.get(1)
+    panel.tabs.lift(current).foreach { tab =>
+      val lines = View.lines(tab, body.width)
+      // The explorer keeps scroll within the content; only the frame knows how much of it fits.
+      val scroll = state.scroll.min((lines.size - body.height).max(0))
+      val paragraph = Paragraph
+        .builder()
+        .text(Text.from(lines.map(line => Line.from(line.map(span)*)).asJava))
+        // Clipped, never wrapped: the panels are tables, and a wrapped table is unreadable.
+        .overflow(Overflow.CLIP)
+        .scroll(scroll)
+        .build()
+      frame.renderWidget(paragraph, body)
+    }
+
+  private def span(cell: Cell): Span = Span.styled(cell.text, styleOf(cell.tone))
+
+  /** The palette: the one place a tone becomes a colour. */
+  private def styleOf(tone: Tone): Style = tone match
+    case Tone.Plain => Style.EMPTY
+    case Tone.Dim => Style.EMPTY.dim()
+    case Tone.Heading => Style.EMPTY.fg(Color.CYAN).bold()
+    case Tone.Name => Style.EMPTY.bold()
+    case Tone.Number => Style.EMPTY
+    case Tone.Type => Style.EMPTY.fg(Color.MAGENTA)
+    case Tone.Path => Style.EMPTY.fg(Color.LIGHT_BLUE)
+    case Tone.Accent => Style.EMPTY.fg(Color.YELLOW)
+    case Tone.Good => Style.EMPTY.fg(Color.GREEN)
+    case Tone.Warn => Style.EMPTY.fg(Color.LIGHT_YELLOW)
+    case Tone.Bad => Style.EMPTY.fg(Color.LIGHT_RED)
 
   private def statusWidget(state: Explorer): Paragraph =
-    val keys = Span.styled(" ↑↓ move  → open  ← back  PgUp PgDn scroll  q quit", Style.EMPTY.dim())
+    val keys = Span.styled(" ↑↓ move  → open  ← back  Tab view  PgUp PgDn scroll  q quit", Style.EMPTY.dim())
     val busy = Span.styled(if state.isLoading then "   loading…" else "", Style.EMPTY.fg(Color.YELLOW))
     Paragraph.builder().text(Text.from(Line.from(keys, busy))).build()
 

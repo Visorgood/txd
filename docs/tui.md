@@ -1,8 +1,17 @@
 # TUI
 
 `txd explore <catalog>` opens a catalog as a tree you walk with the keyboard, and shows
-the selected node — a namespace, a table, its history, its refs — in a panel beside it. This note
-records why it is built the way it is, so the next change can be checked against the reasons.
+the selected node in a panel beside it. The tree goes from the catalog down to a single column of
+a single row group:
+
+```
+warehouse ▸ namespace ▸ table ▸ partitions ▸ partition ▸ file ▸ row group ▸ column chunk
+                              ▸ snapshots
+                              ▸ refs
+```
+
+This note records why it is built the way it is, so the next change can be checked against the
+reasons.
 
 ## Decision
 
@@ -44,9 +53,9 @@ Known costs:
 - **The API is declared unstable.** Pin the version; keep every `dev.tamboui` import in `Tui.scala`.
 - **The Panama backend is compiled for Java 22** (class version 66) and does not load on the JDK 21
   this project pins. The JLine 3 backend is used instead.
-- **Widget state is mutable** (`ListState`, `TreeState`). Only the tree's scroll offset is kept
-  in one, inside `Tui`, because it depends on the pane's height; everything else is recomputed
-  from the immutable `Explorer` every frame.
+- **Widget state is mutable** (`ListState`, `TabsState`). Only the tree's scroll offset is kept
+  in one across frames, inside `Tui`, because it depends on the pane's height; everything else is
+  recomputed from the immutable `Explorer` every frame.
 
 ## Architecture
 
@@ -60,9 +69,33 @@ Known costs:
 
 | File | Role | Depends on |
 |---|---|---|
-| `Explorer.scala` | state, `Msg`, `Cmd`, `update`, the tree as rows — pure | `Model`, `Render` |
-| `Explore.scala` | the loop, and the loads `Cmd` asks for | Cats Effect, fs2, `Iceberg` |
-| `Tui.scala` | keys in, frames out | TamboUI |
+| `Explorer.scala` | state, `Source`, `Loads`, `Msg`, `Cmd`, `update`, the tree as rows — pure | `Model`, `Panels` |
+| `Panels.scala` | what each node's panel holds: tabs of sections of cells — pure | `Model`, `View`, `Render` |
+| `View.scala` | the panel as values, and its layout at a given width — pure | nothing |
+| `Explore.scala` | the loop, and the loads `Cmd` asks for | Cats Effect, fs2, `Iceberg`, `Parquet` |
+| `Tui.scala` | keys in, frames out; the one palette | TamboUI |
+
+**Loads are keyed by where they come from.** `Source[A]` is a GADT: `Source.Files(table)` is a
+`Source[TableFiles]`, `Source.Footer(table, path)` a `Source[ParquetFooter]`. The state keeps one
+map from source to `Loadable[A]` (`Loads`), and several nodes read the same entry: every
+partition, file, row group and column chunk of a table draws from that table's one `Files` load,
+and a file's row groups and column chunks from its one `Footer` load. A node does not own a load;
+it names the sources it `needs` for its panel and the one that `feeds` its children.
+
+| Source | Read | Cost |
+|---|---|---|
+| `Listing` | `listNamespaces`, `listTables` | one catalog call each |
+| `Description`, `History`, `Refs` | `loadTable` | `metadata.json` only — inline over REST |
+| `Files` | scan planning with column stats, plus the delete manifests | every manifest of the current snapshot |
+| `Footer` | the last bytes of one Parquet file | two reads of the file, through the table's `FileIO` |
+
+**Panels are values.** `Panels` turns the loaded values into `Panel(title, tabs)`; a tab is a
+list of sections — facts, grids, plain text — and every cell carries a `Tone` (heading, type,
+path, bad, …) instead of a colour. `View.lines(tab, width)` lays a tab out as lines of toned runs:
+grid columns sized to their content, then shrunk from the widest shrinkable column down when the
+pane is too narrow (a path keeps its end, a value its start, a number never shrinks). `Tui` maps
+tones to styles in one function, so the palette is in one place and every panel is tested as
+plain text.
 
 Rules the loop keeps:
 
@@ -70,8 +103,10 @@ Rules the loop keeps:
   never touches the state: it offers a message, and `update` decides what the answer means.
 - **Loads are described, not run, by `update`.** It returns `Cmd` values, which is what makes it
   testable without a catalog or a thread.
-- **Moving off a node cancels its detail load.** Listings are not cancelled: they also build the
-  tree, so a half-finished one is still worth finishing.
+- **Moving the selection cancels every load nothing still needs.** A load is needed while the
+  selected node draws from it or an open node lists its children from it, so opening a file and
+  walking past it keeps its footer coming, and walking past a closed one stops it. Listings are
+  never cancelled: they are one cheap call each, and a half-finished one is still worth finishing.
 - **Everything runs under a `Supervisor`.** Leaving `explore` cancels whatever is still in flight
   before the catalog it reads from is closed.
 - **Cancellation interrupts the thread** (`IO.interruptible`). A local file read stops; a socket
@@ -80,25 +115,55 @@ Rules the loop keeps:
 
 ## Tests
 
-- `ExplorerSuite` — `update` alone: navigation, which loads are asked for, which are cancelled.
+- `ExplorerSuite` — `update` alone: navigation, which loads are asked for, which are cancelled,
+  tabs; files and footers are made-up values, so no file is read.
+- `ViewSuite` — layout: column widths, shrinking, cutting, heights.
+- `PanelsSuite` — what panels say, built from the fixture's real files.
+- `FilesSuite`, `ParquetSuite` — the two new reads, `Iceberg.files` and `Parquet.footer`.
 - `TuiSuite` — keys, and whole frames drawn into a TamboUI `Buffer` and compared as text.
-- `ExploreSuite` — the real loop driven by a scripted screen, against a `HadoopCatalog`, against
-  `RestCatalog`, and against a catalog that hangs until interrupted — which proves `Cancel` does
-  the interrupting, not the shutdown.
+- `ExploreSuite` — the real loop driven by a scripted screen: against a `HadoopCatalog`, from the
+  warehouse down to one column chunk of a real Parquet file; against `RestCatalog`, where the
+  files fail as they should, because its `FileIO` refuses all storage; and against a catalog that
+  hangs until interrupted — which proves `Cancel` does the interrupting, not the shutdown.
 
-To see it by hand:
+`staging.pageviews` in the fixture is the table with real files: Parquet written by Iceberg's own
+writer, small row groups and pages, a partition-spec change, one equality-delete and one
+position-delete file. Every other fixture table has metadata for files that do not exist.
+
+To see it by hand — `staging.pageviews` is the table to open below its partitions:
 
 ```bash
 sbt stage "Test/runMain io.github.visorgood.txd.Warehouse /tmp/wh"
 target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 ```
 
+## Keys
+
+| Key | Does |
+|---|---|
+| ↑ ↓ `j` `k`, Home, End | move |
+| → `l` Enter | open; on an open node, step into its first child |
+| ← `h` | close; on a closed node, go to the parent |
+| Tab, Shift-Tab | next and previous tab of the panel |
+| Page Up, Page Down | scroll the panel |
+| `q`, Esc, Ctrl-C | quit |
+
 ## Not yet
 
-- **Wide panels are clipped.** The `snapshots` table is wider than most panes; it needs horizontal
-  scrolling or a column-aware table widget.
-- **Nothing below `metadata.json`.** Manifests, data files and Parquet footers need a real FileIO
-  (`iceberg-aws`) and `R6`/`R15`; they are the next levels of the tree.
+- **Object storage.** Partitions, files and footers are read through the table's `FileIO`.
+  Local paths work; `s3://` needs `iceberg-aws` and credentials — from the catalog
+  (vended) or from the environment. Until then a REST catalog shows the storage error in the panel.
+- **Everything below a table is held in memory.** One `Files` load keeps every live file with
+  its column metrics: fine for thousands of files, not for millions. Reading manifest by manifest,
+  on demand, is the fix when it is needed.
+- **Only the current snapshot.** A snapshot in the history does not open onto its own files yet.
+- **Pages are not read.** A column chunk shows where its page index and bloom filter are and how
+  big; the per-page minimums, maximums and offsets inside them are the next level.
+- **Parquet only.** ORC and Avro files have no row groups shown; a deletion vector's Puffin blob
+  is described by its manifest entry, not opened.
+- **`loadTable` on every footer.** Each file's footer load fetches the table again for its
+  `FileIO`. Cheap against a local or REST catalog; a cache of open tables would remove it.
 - **No search or filter** (`/`), no mouse, no focus switching between panes.
 - **No debounce.** Holding ↓ starts and cancels a load per row passed; harmless with cancellation,
   wasteful against a slow catalog.
+- **A grid wider than the pane even at its narrowest is clipped** at the right edge.

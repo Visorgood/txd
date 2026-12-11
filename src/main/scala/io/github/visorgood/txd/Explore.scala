@@ -44,17 +44,17 @@ object Explore:
     Supervisor[IO](await = false).use { supervisor =>
       for
         results <- Queue.unbounded[IO, Msg]
-        inFlight <- Ref.of[IO, Map[Node, (Unique.Token, Fiber[IO, Throwable, Unit])]](Map.empty)
-        loads = Loads(ref, catalog, results, supervisor, inFlight)
+        inFlight <- Ref.of[IO, Map[Source[?], (Unique.Token, Fiber[IO, Throwable, Unit])]](Map.empty)
+        loader = Loader(ref, catalog, results, supervisor, inFlight)
         (initial, cmds) = Explorer.start(ref)
         _ <- screen.draw(initial)
-        _ <- cmds.traverse_(loads.run)
+        _ <- cmds.traverse_(loader.run)
         last <- Stream
           .fromQueueUnterminated(results)
           .merge(screen.messages)
           .evalScan(initial) { (state, msg) =>
             val (next, cmds) = Explorer.update(state, msg)
-            cmds.traverse_(loads.run) *> screen.draw(next).as(next)
+            cmds.traverse_(loader.run) *> screen.draw(next).as(next)
           }
           .takeThrough(_.running)
           .compile
@@ -63,63 +63,67 @@ object Explore:
     }
 
   /** Runs the [[Cmd]] values `update` asks for. Each load ends by offering a message. */
-  private final class Loads(
+  private final class Loader(
       ref: CatalogRef,
       catalog: Catalog & SupportsNamespaces,
       results: Queue[IO, Msg],
       supervisor: Supervisor[IO],
-      inFlight: Ref[IO, Map[Node, (Unique.Token, Fiber[IO, Throwable, Unit])]]
+      inFlight: Ref[IO, Map[Source[?], (Unique.Token, Fiber[IO, Throwable, Unit])]]
   ):
 
     def run(cmd: Cmd): IO[Unit] = cmd match
-      case Cmd.LoadListing(node) =>
-        val listing = IO.blocking(Iceberg.list(catalog, namespaceOf(node))).attempt
-        supervisor
-          .supervise(listing.flatMap(result => results.offer(Msg.Listed(node, result.left.map(failure(node))))))
-          .void
-
-      case Cmd.LoadDetails(node) =>
-        // Interruptible, not blocking: cancelling interrupts the thread, which stops a read from
-        // local files at once. A socket read inside Iceberg's HTTP client ignores the interrupt
-        // and finishes; its answer is then dropped by the cancelled fiber, never shown.
-        val details = IO.interruptible(detailsOf(node)).attempt
-        val load = details.flatMap(result => results.offer(Msg.Loaded(node, result.left.map(failure(node)))))
-        for
-          token <- IO.unique
-          // Removes its own entry only. A cancelled load can finish after a newer load of the
-          // same node has registered, and must not unregister that one.
-          fiber <- supervisor.supervise(load.guarantee(inFlight.update(forget(node, token))))
-          _ <- inFlight.update(_.updated(node, token -> fiber))
-        yield ()
-
-      case Cmd.Cancel(node) =>
+      case Cmd.Load(source) => load(source)
+      case Cmd.Cancel(source) =>
         // The cancel itself runs in the background: it waits for the load to stop, and the loop
         // must not wait with it.
         inFlight
-          .modify(running => (running - node, running.get(node)))
+          .modify(running => (running - source, running.get(source)))
           .flatMap(_.traverse_((_, fiber) => supervisor.supervise(fiber.cancel)))
 
-    private def forget(node: Node, token: Unique.Token)(
-        running: Map[Node, (Unique.Token, Fiber[IO, Throwable, Unit])]
+    /** Typed by the source: `A` is whatever this source yields, and so is the message's answer.
+      *
+      * Interruptible, not blocking: cancelling interrupts the thread, which stops a read from
+      * local files at once. A socket read inside Iceberg's HTTP client ignores the interrupt and
+      * finishes; its answer is then dropped by the cancelled fiber, never shown.
+      */
+    private def load[A](source: Source[A]): IO[Unit] =
+      val answer = IO.interruptible(fetch(source)).attempt
+      val offer = answer.flatMap(result => results.offer(Msg.Loaded(source, result.left.map(failure(source)))))
+      for
+        token <- IO.unique
+        // Removes its own entry only. A cancelled load can finish after a newer load of the
+        // same source has registered, and must not unregister that one.
+        fiber <- supervisor.supervise(offer.guarantee(inFlight.update(forget(source, token))))
+        _ <- inFlight.update(_.updated(source, token -> fiber))
+      yield ()
+
+    private def forget(source: Source[?], token: Unique.Token)(
+        running: Map[Source[?], (Unique.Token, Fiber[IO, Throwable, Unit])]
     ) =
-      if running.get(node).exists(_._1 == token) then running - node else running
+      if running.get(source).exists(_._1 == token) then running - source else running
 
-    private def detailsOf(node: Node): List[String] = node match
-      case Node.Table(name) => Iceberg.describe(catalog, TableIdentifier.parse(name)).lines
-      case Node.Snapshots(table) => Iceberg.snapshots(catalog, TableIdentifier.parse(table)).lines
-      case Node.Refs(table) => Iceberg.refs(catalog, TableIdentifier.parse(table)).lines
-      case Node.Warehouse | Node.Namespace(_) => Nil // listed, never loaded as details
+    /** The read behind each source. In each branch the compiler knows `A` from the case — that
+      * `Files` yields `TableFiles` — so no branch needs a cast and none can return the wrong thing.
+      */
+    private def fetch[A](source: Source[A]): A = source match
+      case Source.Listing(namespace) => Iceberg.list(catalog, namespace.fold(Namespace.empty)(Main.parseNamespace))
+      case Source.Description(table) => Iceberg.describe(catalog, TableIdentifier.parse(table))
+      case Source.History(table) => Iceberg.snapshots(catalog, TableIdentifier.parse(table))
+      case Source.Refs(table) => Iceberg.refs(catalog, TableIdentifier.parse(table))
+      case Source.Files(table) => Iceberg.files(catalog, TableIdentifier.parse(table))
+      case Source.Footer(table, path) => Parquet.footer(catalog.loadTable(TableIdentifier.parse(table)).io, path)
 
-    /** The failure as the equivalent CLI command would report it — same words, same advice. */
-    private def failure(node: Node)(error: Throwable): List[String] =
-      val invocation = node match
-        case Node.Warehouse => Invocation.Ls(ref, None, 0)
-        case Node.Namespace(name) => Invocation.Ls(ref, Some(name), 0)
-        case Node.Table(name) => Invocation.Describe(ref, name)
-        case Node.Snapshots(table) => Invocation.Snapshots(ref, table, 0)
-        case Node.Refs(table) => Invocation.Refs(ref, table, 0)
+    /** The failure as the equivalent CLI command would report it — same words, same advice.
+      *
+      * Files and footers have no command of their own yet; `describe` names the table the same
+      * way, so a missing table or unreadable storage is reported as it would be there.
+      */
+    private def failure(source: Source[?])(error: Throwable): List[String] =
+      val invocation = source match
+        case Source.Listing(namespace) => Invocation.Ls(ref, namespace, 0)
+        case Source.Description(table) => Invocation.Describe(ref, table)
+        case Source.History(table) => Invocation.Snapshots(ref, table, 0)
+        case Source.Refs(table) => Invocation.Refs(ref, table, 0)
+        case Source.Files(table) => Invocation.Describe(ref, table)
+        case Source.Footer(table, _) => Invocation.Describe(ref, table)
       Failure.from(error, invocation).lines
-
-  private def namespaceOf(node: Node): Namespace = node match
-    case Node.Namespace(name) => Main.parseNamespace(name)
-    case _ => Namespace.empty
