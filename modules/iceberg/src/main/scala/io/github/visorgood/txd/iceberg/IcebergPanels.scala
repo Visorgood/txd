@@ -1,0 +1,454 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
+package io.github.visorgood.txd.iceberg
+
+import io.github.visorgood.txd.*
+import io.github.visorgood.txd.Panels.{gridOr, left, num, opt, right, single, text}
+import io.github.visorgood.txd.Section.{Facts, Grid}
+import org.apache.iceberg.types.Types
+
+import scala.jdk.CollectionConverters.*
+
+/** What each Iceberg node's panel holds: the domain values, arranged as tabs, sections and cells.
+  *
+  * Iceberg's vocabulary throughout — the headings and labels are the names of fields in its
+  * metadata and of columns in its metadata tables — and no judgement: a bar shows how big
+  * something is next to its neighbours, never whether that is too big. Thresholds belong to
+  * `diagnose`, and come from the table's own properties.
+  */
+object IcebergPanels:
+
+  /** Coloured by what the commit did: appends add, deletes remove, overwrites do both. */
+  private def operation(name: String): Cell = Cell(
+    name,
+    name match
+      case "append" => Tone.Good
+      case "delete" => Tone.Bad
+      case "overwrite" => Tone.Warn
+      case _ => Tone.Accent
+  )
+
+  private def content(value: Content): Cell = Cell(value.label, if value.isDelete then Tone.Bad else Tone.Plain)
+
+  // ---------------------------------------------------------------- table
+
+  def table(description: TableDescription): List[Tab] =
+    val layout = description.layout
+    val spec = description.spec
+    val order = description.sortOrder
+    val schema = description.schema
+    val overview = Facts(
+      "TABLE",
+      "",
+      List(
+        Fact("format version", Cell(layout.formatVersion.toString, Tone.Number)),
+        Fact("location", Cell(layout.location, Tone.Path)),
+        Fact("uuid", Cell.dim(layout.uuid)),
+        Fact("last updated", Cell(Render.at(layout.lastUpdatedMs))),
+        Fact(
+          "partitioned by",
+          if spec.isUnpartitioned then Cell.dim("unpartitioned") else Cell(specFields(description))
+        ),
+        Fact("sorted by", if order.isUnsorted then Cell.dim("unsorted") else Cell(sortFields(description))),
+        Fact("snapshots", num(layout.snapshotCount)),
+        Fact("refs", if layout.refs.isEmpty then Cell.dim("none") else Cell(layout.refs.mkString(", "), Tone.Accent))
+      ) ::: layout.nextRowId.map(id => Fact("next-row-id", num(id))).toList
+    )
+    val current = layout.current match
+      case None =>
+        Section.text(Cell("CURRENT SNAPSHOT", Tone.Heading), Cell.dim("  none — the table has never been written to"))
+      case Some(snapshot) =>
+        def row(label: String, value: Option[Long], cell: Long => Cell = num) =
+          value.map(v => Fact(label, cell(v))).toList
+        Facts(
+          "CURRENT SNAPSHOT",
+          snapshot.id.toString,
+          List(
+            Fact("committed", Cell(Render.at(snapshot.timestampMs))),
+            Fact("operation", operation(snapshot.operation))
+          )
+            ::: row("data files", snapshot.dataFiles)
+            ::: row("delete files", snapshot.deleteFiles)
+            ::: row("records", snapshot.records)
+            // Right under records: under merge-on-read the rows they delete are still counted there.
+            ::: row("position deletes", snapshot.positionDeletes)
+            ::: row("equality deletes", snapshot.equalityDeletes)
+            ::: row("total size", snapshot.sizeInBytes, Cell.bytes)
+        )
+
+    val identifiers = schema.identifierFieldNames.asScala.toList.sorted
+    val schemaTab = List(
+      Grid(
+        "SCHEMA",
+        s"schema-id ${schema.schemaId}" + (if identifiers.isEmpty then ""
+                                           else s", identifier ${identifiers.mkString(", ")}"),
+        List(right("ID"), left("NAME"), left("TYPE"), left("NULLABILITY"), Column("DOC", shrink = Shrink.KeepStart)),
+        schema.columns.asScala.toList.flatMap(fieldRows(_, 0))
+      )
+    )
+
+    val partitioning = List(
+      if spec.isUnpartitioned then Section.text(Cell("PARTITION SPEC", Tone.Heading), Cell.dim("  unpartitioned"))
+      else
+        Grid(
+          "PARTITION SPEC",
+          s"spec-id ${spec.specId}",
+          List(right("FIELD ID"), left("NAME"), left("TRANSFORM"), left("SOURCE")),
+          spec.fields.asScala.toList.map { field =>
+            List(
+              Cell(field.fieldId.toString, Tone.Number),
+              Cell(field.name, Tone.Name),
+              Cell(field.transform.toString, Tone.Type),
+              Cell(schema.findColumnName(field.sourceId))
+            )
+          }
+        )
+      ,
+      if order.isUnsorted then Section.text(Cell("SORT ORDER", Tone.Heading), Cell.dim("  unsorted"))
+      else
+        Grid(
+          "SORT ORDER",
+          s"order-id ${order.orderId}",
+          List(left("TERM"), left("DIRECTION"), left("NULLS")),
+          order.fields.asScala.toList.map { field =>
+            val source = schema.findColumnName(field.sourceId)
+            val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
+            List(
+              Cell(term, Tone.Name),
+              Cell(field.direction.toString.toLowerCase),
+              Cell(field.nullOrder.toString.toLowerCase)
+            )
+          }
+        )
+    )
+
+    val properties = gridOr("none set")(
+      "PROPERTIES",
+      "",
+      List(left("KEY"), Column("VALUE", shrink = Shrink.KeepStart)),
+      description.properties.toList.sorted.map((key, value) => List(Cell(key, Tone.Name), Cell(value)))
+    )
+
+    List(
+      Tab("Overview", List(overview, current)),
+      Tab("Schema", schemaTab),
+      Tab("Partitioning", partitioning),
+      Tab("Properties", List(properties))
+    )
+
+  /** A field and, indented under it, the fields of a struct, list or map it holds. */
+  private def fieldRows(field: Types.NestedField, depth: Int): List[List[Cell]] =
+    val fieldType = field.`type`
+    val row = List(
+      Cell(field.fieldId.toString, Tone.Number),
+      Cell("  " * depth + field.name, Tone.Name),
+      Cell(if fieldType.isPrimitiveType then fieldType.toString else fieldType.typeId.toString.toLowerCase, Tone.Type),
+      if field.isRequired then Cell("required") else Cell.dim("optional"),
+      Cell.dim(Option(field.doc).getOrElse(""))
+    )
+    val nested = if fieldType.isNestedType then fieldType.asNestedType.fields.asScala.toList else Nil
+    row :: nested.flatMap(fieldRows(_, depth + 1))
+
+  private def specFields(description: TableDescription): String =
+    description.spec.fields.asScala
+      .map(field => s"${field.transform.toString}(${description.schema.findColumnName(field.sourceId)})")
+      .mkString(", ")
+
+  private def sortFields(description: TableDescription): String =
+    description.sortOrder.fields.asScala
+      .map { field =>
+        val source = description.schema.findColumnName(field.sourceId)
+        val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
+        s"$term ${field.direction.toString.toLowerCase}"
+      }
+      .mkString(", ")
+
+  // ---------------------------------------------------------------- history
+
+  def history(rows: List[SnapshotRow]): List[Tab] =
+    val columns = List(
+      left("SNAPSHOT ID"),
+      // Ids differ at the end, so a narrowed parent keeps its last digits.
+      Column("PARENT", shrink = Shrink.KeepEnd),
+      left("COMMITTED"),
+      left("OPERATION"),
+      right("SEQ"),
+      right("DATA FILES"),
+      right("RECORDS"),
+      left("DELETE FILES"),
+      left("DELETES"),
+      Column("ENGINE", shrink = Shrink.KeepStart),
+      Column("REFS", shrink = Shrink.KeepStart)
+    )
+    val cells = rows.map { row =>
+      List(
+        Cell(row.id.toString),
+        row.parentId.fold(Cell.Dash)(id => Cell.dim(id.toString)),
+        Cell(Render.at(row.timestampMs)),
+        operation(row.operation),
+        Cell(row.sequenceNumber.toString, Tone.Number),
+        text(IcebergRender.signed(Change(row.addedFiles, row.removedFiles)), Tone.Number),
+        text(IcebergRender.signed(Change(row.addedRecords, row.removedRecords)), Tone.Number),
+        deletes(IcebergRender.deleteFilesCell(row.deletes)),
+        deletes(IcebergRender.deletesCell(row.deletes)),
+        text(row.engine, Tone.Dim),
+        Cell(row.refs.mkString(", "), Tone.Accent)
+      )
+    }
+    single(
+      gridOr("none — the table has never been written to")("SNAPSHOTS", s"${rows.size}, newest first", columns, cells)
+    )
+
+  private def deletes(value: String): Cell = if value == Render.dash then Cell.Dash else Cell(value, Tone.Bad)
+
+  def refs(rows: List[RefRow]): List[Tab] =
+    val columns =
+      List(
+        left("NAME"),
+        left("TYPE"),
+        left("SNAPSHOT ID"),
+        right("MIN SNAPSHOTS"),
+        right("MAX SNAPSHOT AGE"),
+        right("MAX REF AGE")
+      )
+    val cells = rows.map { row =>
+      List(
+        Cell(row.name, Tone.Accent),
+        Cell.dim(row.kind.toString.toLowerCase),
+        Cell(row.snapshotId.toString),
+        // Unset means the table's history.expire.* property applies instead.
+        row.minSnapshotsToKeep.fold(Cell.Dash)(n => Cell(n.toString, Tone.Number)),
+        row.maxSnapshotAgeMs.fold(Cell.Dash)(ms => Cell(Render.duration(ms), Tone.Number)),
+        row.maxRefAgeMs.fold(Cell.Dash)(ms => Cell(Render.duration(ms), Tone.Number))
+      )
+    }
+    single(gridOr("none")("REFS", "", columns, cells))
+
+  // ---------------------------------------------------------------- partitions
+
+  def partitions(files: TableFiles): List[Tab] =
+    files.snapshotId match
+      case None => single(Section.text(Cell.dim("no snapshot — the table has never been written to")))
+      case Some(snapshot) =>
+        val all = files.partitions
+        val data = files.files.filter(_.content == Content.Data)
+        val summary = Facts(
+          "FILES",
+          s"snapshot $snapshot",
+          List(
+            Fact("partitions", num(all.size)),
+            Fact("data files", num(data.size)),
+            Fact("records", num(data.map(_.recordCount).sum)),
+            Fact("data size", Cell.bytes(data.map(_.fileSizeInBytes).sum)),
+            Fact("delete files", deleteFiles(files.files.filter(_.content.isDelete))),
+            Fact("deleted", deletedRows(files.files.filter(_.content.isDelete)))
+          ) ::: files.specs.toList.sorted.map((id, fields) =>
+            Fact(
+              s"spec $id",
+              Cell(fields, if files.files.exists(_.partition.specId == id) then Tone.Plain else Tone.Dim)
+            )
+          )
+        )
+        val largest = all.map(_.dataSizeInBytes).maxOption.getOrElse(0L)
+        val evolved = files.isEvolved
+        val columns = List(Column("PARTITION", shrink = Shrink.KeepStart)) :::
+          (if evolved then List(right("SPEC")) else Nil) :::
+          List(right("DATA FILES"), right("RECORDS"), right("SIZE"), left(""), left("DELETE FILES"), left("DELETED"))
+        val rows = all.map { partition =>
+          val values =
+            if partition.key.isUnpartitioned then Cell.dim("unpartitioned")
+            else Cell(partition.values.map(value => s"${value.field}=${value.value}").mkString("/"), Tone.Accent)
+          List(values) :::
+            (if evolved then List(Cell(partition.key.specId.toString, Tone.Number)) else Nil) :::
+            List(
+              num(partition.dataFiles),
+              num(partition.recordCount),
+              Cell.bytes(partition.dataSizeInBytes),
+              Cell.bar(partition.dataSizeInBytes, largest),
+              tagged(
+                List(
+                  "pos" -> partition.positionDeleteFiles,
+                  "dv" -> partition.deletionVectors,
+                  "eq" -> partition.equalityDeleteFiles
+                )
+              ),
+              tagged(List("pos" -> partition.positionDeletes, "eq" -> partition.equalityDeletes))
+            )
+        }
+        single(summary, gridOr("no live files")("PARTITIONS", "by spec, then by value", columns, rows))
+
+  /** `3 pos, 1 eq` — kinds are never summed: an equality delete is a predicate, not a row. */
+  private def tagged(counts: List[(String, Long)]): Cell =
+    val parts = counts.collect { case (tag, n) if n > 0 => s"${Render.count(n)} $tag" }
+    if parts.isEmpty then Cell.Dash else Cell(parts.mkString(", "), Tone.Bad)
+
+  private def deleteFiles(files: Vector[FileRow]): Cell =
+    tagged(
+      List(Content.PositionDeletes, Content.DeletionVector, Content.EqualityDeletes).map(c =>
+        c.tag -> files.count(_.content == c).toLong
+      )
+    )
+
+  private def deletedRows(files: Vector[FileRow]): Cell =
+    val positional = files.filter(f => f.content == Content.PositionDeletes || f.content == Content.DeletionVector)
+    val equality = files.filter(_.content == Content.EqualityDeletes)
+    tagged(List("pos" -> positional.map(_.recordCount).sum, "eq" -> equality.map(_.recordCount).sum))
+
+  def partition(files: TableFiles, key: PartitionKey): List[Tab] =
+    val in = files.byPartition.getOrElse(key, Vector.empty)
+    val summary = files.partitions.find(_.key == key)
+    val values = in.headOption.fold(Nil)(_.partitionValues).map { value =>
+      Fact(value.field, Cell(value.value, Tone.Accent), Cell.dim(s"  ${value.transform}(${value.source})"))
+    }
+    val facts = Facts(
+      "PARTITION",
+      "",
+      Fact("spec", Cell(key.specId.toString, Tone.Number), Cell.dim(s"  ${files.specs.getOrElse(key.specId, "")}")) ::
+        values :::
+        summary.toList.flatMap { s =>
+          List(
+            Fact("data files", num(s.dataFiles)),
+            Fact("records", num(s.recordCount)),
+            Fact("data size", Cell.bytes(s.dataSizeInBytes)),
+            Fact("delete files", deleteFiles(in.filter(_.content.isDelete))),
+            Fact("deleted", deletedRows(in.filter(_.content.isDelete)))
+          )
+        }
+    )
+    val largest = in.map(_.fileSizeInBytes).maxOption.getOrElse(0L)
+    val columns = List(
+      Column("FILE", shrink = Shrink.KeepEnd),
+      left("CONTENT"),
+      left("FORMAT"),
+      right("RECORDS"),
+      right("SIZE"),
+      left(""),
+      right("DELETES"),
+      right("APPLIES TO")
+    )
+    val rows = in.toList.map { file =>
+      List(
+        Cell(file.name, if file.content.isDelete then Tone.Bad else Tone.Plain),
+        content(file.content),
+        Cell.dim(file.format),
+        num(file.recordCount),
+        Cell.bytes(file.fileSizeInBytes),
+        Cell.bar(file.fileSizeInBytes, largest),
+        if file.content.isDelete then Cell("")
+        else files.deletesOf.get(file.path).fold(Cell.Dash)(d => Cell(d.size.toString, Tone.Bad)),
+        if !file.content.isDelete then Cell("")
+        else files.appliesTo.get(file.path).fold(Cell("0", Tone.Warn))(d => Cell(d.size.toString, Tone.Number))
+      )
+    }
+    single(facts, gridOr("no live files")("FILES", "data files first", columns, rows))
+
+  // ---------------------------------------------------------------- one file
+
+  /** Iceberg's three tabs for a file, then the ones its format adds — `formatTabs`. */
+  def file(files: TableFiles, path: String, formatTabs: List[Tab]): List[Tab] =
+    files.byPath.get(path) match
+      case None => single(Section.text(Cell("no longer a live file of the current snapshot", Tone.Warn)))
+      case Some(row) =>
+        List(Tab("File", fileFacts(row)), Tab("Columns", List(columnMetrics(row))), linked(files, row)) ::: formatTabs
+
+  private def fileFacts(row: FileRow): List[Section] =
+    val partitionText =
+      if row.partition.isUnpartitioned then Cell.dim("unpartitioned")
+      else Cell(row.partitionValues.map(v => s"${v.field}=${v.value}").mkString("/"), Tone.Accent)
+    val identity = List(
+      Fact("path", Cell(row.path, Tone.Path)),
+      Fact("content", content(row.content)),
+      Fact("format", Cell(row.format)),
+      Fact("partition", partitionText, Cell.dim(s"  spec ${row.partition.specId}")),
+      Fact("records", num(row.recordCount)),
+      // Exact bytes beside the rounded size, once rounding has hidden them.
+      Fact(
+        "size",
+        Cell.bytes(row.fileSizeInBytes) :: (if row.fileSizeInBytes < 1024 then Nil
+                                            else List(Cell.dim(s"  ${Render.count(row.fileSizeInBytes)} B")))*
+      )
+    )
+    val lineage = List(
+      Fact("data sequence", opt(row.dataSequenceNumber)),
+      Fact("file sequence", opt(row.fileSequenceNumber))
+    ) ::: row.firstRowId.map(id => Fact("first-row-id", num(id))).toList
+    // Order id 0 is reserved for "unsorted" by the spec, so it is said rather than left as a bare 0.
+    val layout = row.sortOrderId.map { id =>
+      Fact("sort order", Cell(id.toString, Tone.Number) :: (if id == 0 then List(Cell.dim("  unsorted")) else Nil))
+    }.toList :::
+      (if row.splitOffsets.isEmpty then Nil
+       else List(Fact("split offsets", Cell(row.splitOffsets.map(Render.count).mkString(", "), Tone.Number)))) :::
+      (if row.encrypted then List(Fact("encryption", Cell("key metadata set", Tone.Warn))) else Nil)
+    val names = row.columns.map(c => c.fieldId -> c.name).toMap
+    val delete =
+      (if row.equalityIds.isEmpty then Nil
+       else
+         List(
+           Fact(
+             "equality ids",
+             Cell(row.equalityIds.map(id => names.get(id).fold(s"#$id")(n => s"$n ($id)")).mkString(", "))
+           )
+         )
+      ) :::
+        row.referencedDataFile.map(path => Fact("referenced file", Cell(path, Tone.Path))).toList :::
+        row.contentOffset.map(offset => Fact("content offset", num(offset))).toList :::
+        row.contentSizeInBytes.map(size => Fact("content size", Cell.bytes(size))).toList
+    List(
+      Some(Facts("FILE", "", identity ::: layout)),
+      Some(Facts("SEQUENCE", "", lineage)),
+      Option.when(delete.nonEmpty)(Facts("DELETES", "", delete))
+    ).flatten
+
+  private def columnMetrics(row: FileRow): Section =
+    val columns = List(
+      right("ID"),
+      left("COLUMN"),
+      left("TYPE"),
+      right("SIZE"),
+      right("VALUES"),
+      right("NULLS"),
+      right("NaN"),
+      Column("LOWER", shrink = Shrink.KeepStart),
+      Column("UPPER", shrink = Shrink.KeepStart)
+    )
+    val rows = row.columns.map { metrics =>
+      List(
+        Cell(metrics.fieldId.toString, Tone.Number),
+        if metrics.dropped then Cell.dim(s"${metrics.name} (dropped)") else Cell(metrics.name, Tone.Name),
+        Cell(metrics.typeName, Tone.Type),
+        metrics.columnSize.fold(Cell.Dash)(Cell.bytes),
+        opt(metrics.valueCount),
+        opt(metrics.nullValueCount),
+        opt(metrics.nanValueCount),
+        text(metrics.lowerBound),
+        text(metrics.upperBound)
+      )
+    }
+    gridOr("none — the table's metrics mode is none")("COLUMN METRICS", "as the manifest records them", columns, rows)
+
+  /** For a data file, the delete files merged into it on read; for a delete file, the reverse. */
+  private def linked(files: TableFiles, row: FileRow): Tab =
+    val columns = List(left("CONTENT"), right("RECORDS"), right("SIZE"), Column("FILE", shrink = Shrink.KeepEnd))
+    def rows(paths: List[String]) = paths.flatMap(files.byPath.get).map { other =>
+      List(content(other.content), num(other.recordCount), Cell.bytes(other.fileSizeInBytes), Cell(other.name))
+    }
+    if row.content.isDelete then
+      val targets = files.appliesTo.getOrElse(row.path, Nil)
+      val empty = Section.text(Cell("DATA FILES", Tone.Heading), Cell("  applies to no live data file", Tone.Warn))
+      Tab(
+        "Applies to",
+        List(if targets.isEmpty then empty else Grid("DATA FILES", "this file deletes from", columns, rows(targets)))
+      )
+    else
+      Tab(
+        "Deletes",
+        List(
+          gridOr("none apply to this file")(
+            "DELETE FILES",
+            "merged into this file on read",
+            columns,
+            rows(files.deletesOf.getOrElse(row.path, Nil))
+          )
+        )
+      )

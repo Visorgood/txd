@@ -67,31 +67,44 @@ Known costs:
         └──────────────── fiber per load ◀─── Loads.run(cmd)      Tui.draw(state')
 ```
 
-| File | Role | Depends on |
+| File | Module | Role |
 |---|---|---|
-| `Explorer.scala` | state, `Source`, `Loads`, `Msg`, `Cmd`, `update`, the tree as rows — pure | `Model`, `Panels` |
-| `Panels.scala` | what each node's panel holds: tabs of sections of cells — pure | `Model`, `View`, `Render` |
-| `View.scala` | the panel as values, and its layout at a given width — pure | nothing |
-| `Explore.scala` | the loop, and the loads `Cmd` asks for | Cats Effect, fs2, `Iceberg`, `Parquet` |
-| `Tui.scala` | keys in, frames out; the one palette | TamboUI |
+| `Navigation.scala` | `core` | the protocol: `Node`, `Source`, `Loads`, `Loadable`; the catalog's own nodes and sources |
+| `Explorer.scala` | `core` | state, `Msg`, `Cmd`, `update`, the tree as rows — pure, and generic over `Node` |
+| `Explore.scala` | `core` | the loop, and the loads `Cmd` asks for: it runs any `Source` it is given |
+| `View.scala`, `Panels.scala` | `core` | the panel as values and its layout; the pieces every format's panels share — pure |
+| `IcebergTree.scala`, `IcebergPanels.scala` | `iceberg` | Iceberg's nodes and sources, and what their panels hold |
+| `ParquetTree.scala`, `ParquetPanels.scala` | `parquet` | a Parquet file's nodes and its footer load, and their panels |
+| `Tui.scala` | `app` | keys in, frames out; the one palette — TamboUI |
+| `Main.scala` | `app` | `explore` itself: opens the catalog, then the screen, then the loop at the catalog's root |
 
-**Loads are keyed by where they come from.** `Source[A]` is a GADT: `Source.Files(table)` is a
-`Source[TableFiles]`, `Source.Footer(table, path)` a `Source[ParquetFooter]`. The state keeps one
-map from source to `Loadable[A]` (`Loads`), and several nodes read the same entry: every
-partition, file, row group and column chunk of a table draws from that table's one `Files` load,
-and a file's row groups and column chunks from its one `Footer` load. A node does not own a load;
-it names the sources it `needs` for its panel and the one that `feeds` its children.
+The explorer knows no format: it asks the selected node for its title and tabs, each row's node
+for its label, hint, tone and children, and runs whatever sources they name. A table is opened by
+the format its catalog says it is in, and from there down every node belongs to that format —
+and below a file, to the file's format.
 
-| Source | Read | Cost |
-|---|---|---|
-| `Listing` | `listNamespaces`, `listTables` | one catalog call each |
-| `Description`, `History`, `Refs` | `loadTable` | `metadata.json` only — inline over REST |
-| `Files` | scan planning with column stats, plus the delete manifests | every manifest of the current snapshot |
-| `Footer` | the last bytes of one Parquet file | two reads of the file, through the table's `FileIO` |
+**Loads are keyed by where they come from.** A `Source[A]` is a read described as a value — a
+Command: it is the key its answer is filed under, and `fetch()` performs it. Its type parameter
+is what it yields: `IcebergSource.Files(table)` is a `Source[TableFiles]`, `FooterSource(file)` a
+`Source[ParquetFooter]`. The state keeps one map from source to `Loadable[A]` (`Loads`), and
+several nodes read the same entry: every partition, file, row group and column chunk of a table
+draws from that table's one `Files` load, and a file's row groups and column chunks from its one
+footer load. A node does not own a load; it names the sources it `needs` for its panel and the
+one that `feeds` its children.
 
-**Panels are values.** `Panels` turns the loaded values into `Panel(title, tabs)`; a tab is a
-list of sections — facts, grids, plain text — and every cell carries a `Tone` (heading, type,
-path, bad, …) instead of a colour. `View.lines(tab, width)` lays a tab out as lines of toned runs:
+| Source | Module | Read | Cost |
+|---|---|---|---|
+| `Listing` | `core` | `listNamespaces`, `listTables` | one catalog call each |
+| `Opened` | `core` | `loadTable`, then the table's format opens it | `metadata.json` only — inline over REST |
+| `Description`, `History`, `Refs` | `iceberg` | the opened table, in memory | none |
+| `Files` | `iceberg` | scan planning with column stats, plus the delete manifests | every manifest of the current snapshot |
+| `FooterSource` | `parquet` | the last bytes of one Parquet file | a length and two reads, through the table's `FileIO` |
+
+**Panels are values.** Each node turns its loaded values into tabs — through its format's
+panels object, `IcebergPanels` or `ParquetPanels` — and the explorer titles them into
+`Panel(title, tabs)`. A tab is a list of sections — facts, grids, plain text — and every cell
+carries a `Tone` (heading, type, path, bad, …) instead of a colour; so does every node, for its
+row in the tree. `View.lines(tab, width)` lays a tab out as lines of toned runs:
 grid columns sized to their content, then shrunk from the widest shrinkable column down when the
 pane is too narrow (a path keeps its end, a value its start, a number never shrinks). `Tui` maps
 tones to styles in one function, so the palette is in one place and every panel is tested as
@@ -105,8 +118,12 @@ Rules the loop keeps:
   testable without a catalog or a thread.
 - **Moving the selection cancels every load nothing still needs.** A load is needed while the
   selected node draws from it or an open node lists its children from it, so opening a file and
-  walking past it keeps its footer coming, and walking past a closed one stops it. Listings are
-  never cancelled: they are one cheap call each, and a half-finished one is still worth finishing.
+  walking past it keeps its footer coming, and walking past a closed one stops it. A source can
+  ask not to be cancelled: a catalog's listing does, since it is one cheap call and also builds
+  the tree.
+- **An answer can reveal more needs.** A table is opened first; only then does its format say
+  what its panel reads. So when a load lands, `update` asks for whatever the selected node and
+  the open nodes now need — the same rule as when the selection moves.
 - **Everything runs under a `Supervisor`.** Leaving `explore` cancels whatever is still in flight
   before the catalog it reads from is closed.
 - **Cancellation interrupts the thread** (`IO.interruptible`). A local file read stops; a socket
@@ -115,18 +132,27 @@ Rules the loop keeps:
 
 ## Tests
 
-- `ExplorerSuite` — `update` alone: navigation, which loads are asked for, which are cancelled,
-  tabs; files and footers are made-up values, so no file is read.
-- `ViewSuite` — layout: column widths, shrinking, cutting, heights.
-- `PanelsSuite` — what panels say, built from the fixture's real files.
-- `FilesSuite`, `ParquetSuite` — the two new reads, `Iceberg.files` and `Parquet.footer`.
-- `StorageSuite` — the same reads from S3: a REST catalog vending keys, `S3FileIO` reading over
-  HTTP from a test S3 endpoint that checks which keys it was sent.
-- `TuiSuite` — keys, and whole frames drawn into a TamboUI `Buffer` and compared as text.
-- `ExploreSuite` — the real loop driven by a scripted screen: against a `HadoopCatalog`, from the
-  warehouse down to one column chunk of a real Parquet file; against `RestCatalog`, where the
-  files fail as they should, because its `FileIO` refuses all storage; and against a catalog that
-  hangs until interrupted — which proves `Cancel` does the interrupting, not the shutdown.
+- `ExplorerSuite` (`core`) — `update` alone, over `Toy`: a catalog, a table format and a file
+  format with no library behind them. Navigation, which loads are asked for, which are
+  cancelled, tabs; every answer is a message, so nothing is read.
+- `ViewSuite` (`core`) — layout: column widths, shrinking, cutting, heights.
+- `IcebergTreeSuite` (`iceberg`) — Iceberg's nodes over made-up files, with a stand-in file
+  format: partitions, labels, tags, and the handover of a file to its format.
+- `ParquetTreeSuite` (`parquet`) — a Parquet file's row groups and column chunks over a made-up
+  footer, and its tabs before, after and instead of the footer.
+- `PanelsSuite` (`iceberg`) — what Iceberg's panels say, built from the fixture's real files.
+- `FilesSuite` (`iceberg`), `ParquetSuite` (`parquet`) — the two reads below a table,
+  `Iceberg.files` and `Parquet.footer`; the second on a file parquet-hadoop writes there.
+- `IcebergParquetSuite` (`app`) — Iceberg's files read as Parquet: what the manifests record
+  agrees with what the footers say.
+- `StorageSuite` (`app`) — the same reads from S3: a REST catalog vending keys, `S3FileIO`
+  reading over HTTP from a test S3 endpoint that checks which keys it was sent.
+- `TuiSuite` (`app`) — keys, and whole frames drawn into a TamboUI `Buffer` and compared as text.
+- `ExploreSuite` (`app`) — the real loop, every real module, driven by a scripted screen: against
+  a `HadoopCatalog`, from the warehouse down to one column chunk of a real Parquet file; against
+  `RestCatalog`, where the files fail as they should, because its `FileIO` refuses all storage;
+  and against a catalog that hangs until interrupted — which proves `Cancel` does the
+  interrupting, not the shutdown.
 
 `staging.pageviews` in the fixture is the table with real files: Parquet written by Iceberg's own
 writer, small row groups and pages, a partition-spec change, one equality-delete and one
@@ -135,7 +161,7 @@ position-delete file. Every other fixture table has metadata for files that do n
 To see it by hand — `staging.pageviews` is the table to open below its partitions:
 
 ```bash
-sbt stage "Test/runMain io.github.visorgood.txd.Warehouse /tmp/wh"
+sbt stage "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"
 target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 ```
 
@@ -165,8 +191,6 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
   big; the per-page minimums, maximums and offsets inside them are the next level.
 - **Parquet only.** ORC and Avro files have no row groups shown; a deletion vector's Puffin blob
   is described by its manifest entry, not opened.
-- **`loadTable` on every footer.** Each file's footer load fetches the table again for its
-  `FileIO`. Cheap against a local or REST catalog; a cache of open tables would remove it.
 - **No search or filter** (`/`), no mouse, no focus switching between panes.
 - **No debounce.** Holding ↓ starts and cancels a load per row passed; harmless with cancellation,
   wasteful against a slow catalog.

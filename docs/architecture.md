@@ -8,6 +8,11 @@ Iceberg, a REST catalog (Lakekeeper), Parquet, S3.
 author. Each decision records the options, the outcome and the reason. Library facts were checked
 on that date against Maven Central and the libraries' sources, and say so.
 
+**The skeleton is built** (steps 1, 2, 5 and 6 of the order of work, at the end): five sbt
+modules, the axis traits in `core`, Iceberg, Parquet and the AWS failures behind them, the
+explorer generic over the navigation protocol, and toy implementations in the tests. Where the
+built code refines a decision, the decision says so under **Built**.
+
 Read with [model.md](model.md), whose "two planes and one seam" this generalises, and
 [tui.md](tui.md), whose loop and panels stay as they are.
 
@@ -27,8 +32,10 @@ tool, not tables. (Decision 1.)
 
 **Open where it grows, closed where it does not.** An axis gains cases — a new format, a new
 store — so it is a trait with one implementation per case, and adding one changes no existing code.
-A set that is fixed but gains operations — the explorer's messages, a format's own node kinds — is
-an enum matched exhaustively. (Decision 2.)
+A set that is fixed but gains operations — the explorer's messages, its keys — is an enum matched
+exhaustively. A format's own node kinds are neither: the navigation protocol fixes their
+operations, so each kind is a case class that answers for itself, and nothing matches on the kind.
+(Decision 2.)
 
 **The seams are enforced by the build.** A module cannot import what it does not depend on, so the
 core that knows no format cannot come to know one by accident. (Decision 9.)
@@ -56,11 +63,11 @@ They are independent in practice, not only in principle:
   Iceberg tables — but a path needs no catalog at all, and some catalogs serve more than one
   format.
 
-Today the code welds the axes together: the explorer's `Node` names Iceberg's and Parquet's
-concepts (`Partitions`, `Snapshots`, `Refs`, `RowGroup`, `ColumnChunk`), its `Source` names
-Iceberg's reads, and `Panels` reads Iceberg and Parquet types directly. That was right for one
-format. The work this document plans turns each axis into a seam with the current code as its
-first case — and leaves the MVP's behaviour exactly as it is while doing so.
+Until the skeleton, the code welded the axes together: the explorer's `Node` named Iceberg's and
+Parquet's concepts (`Partitions`, `Snapshots`, `Refs`, `RowGroup`, `ColumnChunk`), its `Source`
+named Iceberg's reads, and `Panels` read Iceberg and Parquet types directly. That was right for one
+format. The skeleton turned each axis into a seam with that code as its first case, and left the
+MVP's behaviour as it was.
 
 ## The axes together
 
@@ -76,7 +83,7 @@ flowchart TB
     CC["CatalogConnector"] -- authenticates with --> CA["CatalogAuth"]
   end
 
-  TH(["<b>TableHandle</b><br/>format · location · storage"])
+  TH(["<b>TableHandle</b><br/>name · format · location"])
 
   subgraph TF["table format axis"]
     direction LR
@@ -104,8 +111,7 @@ flowchart TB
   REG -.-> ST
   CAT -- resolves a name to --> TH
   TH -- names its format --> TF
-  TH -- carries a Storage --> ST
-  TF -- hands each file of a table to --> FF
+  TF -- hands each file, and the Storage to read it with, to --> FF
   TF -- reads through --> ST
   FF -- reads through --> ST
   TF -- opens tables as Trees --> CORE
@@ -114,16 +120,20 @@ flowchart TB
 
 - **Registry** — the composition root in `app` builds one value holding every implementation this
   build includes, and hands each axis its own (decision 2).
-- **Catalog** — a `CatalogConnector`, authenticated by a `CatalogAuth`, resolves a name — or, for
-  the path connector, a location — to a **`TableHandle`**: which format, where, and the `Storage`
-  to read it with.
+- **Catalog** — the first `CatalogConnector` that accepts the reference opens an `OpenCatalog`,
+  authenticated by a `CatalogAuth`. It lists, and it resolves a name — or, for the path connector,
+  a location — to a **`TableHandle`**: which format, and where.
 - **Table format** — the `TableFormat` the handle names opens it into an `OpenTable`: the format's
-  own model and commands, exposed to the rest of the tool as a `Tree`.
+  own model and reads, exposed to the rest of the tool as the root `Node` of its subtree.
 - **File format** — each file of a table goes to the `FileFormat` its table names (`parquet`,
-  `orc`, …), which opens it into an `OpenFile`: the file's parts, as a `Tree` too.
-- **Storage** — a `StorageProvider`, chosen by the location's scheme, opens a `Storage` with the
-  credentials a `StorageAccess` arranges. Every byte any stage reads goes through one.
-- **Core** — the explorer, the view and the CLI walk `Tree`s and know nothing else.
+  `orc`, …), with the `Storage` to read it through and what the table knows of its columns
+  (`FileHints`). It opens into an `OpenFile`: the file's loads, parts and tabs.
+- **Storage** — every byte any stage reads goes through a `Storage`. A table format supplies one
+  for its files — Iceberg wraps the table's own `FileIO`, keys and all. A `StorageProvider`,
+  chosen by the location's scheme with the credentials a `StorageAccess` arranges, is for reads
+  that have no table to supply one: a table by path.
+- **Core** — the explorer, the view and the CLI walk `Node`s and run `Source`s, and know nothing
+  else. A **`Session`** — the opened catalog and the registry — is what every load reads through.
 
 `model.md` put the seam between the catalog plane and the table plane at "a table identifier
 resolves to a `TableMetadata`". With several formats it moves one step out, to the `TableHandle`:
@@ -143,9 +153,15 @@ classDiagram
   direction LR
   class CatalogConnector {
     <<trait>>
+    accepts(ref) Boolean
+    open(ref) OpenCatalog
+  }
+  class OpenCatalog {
+    <<trait>>
     list(namespace) entries
     resolve(name) TableHandle
   }
+  OpenCatalog <.. CatalogConnector : creates
   class CatalogAuth {
     <<trait>>
     properties
@@ -153,10 +169,10 @@ classDiagram
   CatalogConnector --> CatalogAuth : authenticates with
 
   class HadoopDir["Hadoop directory"] {
-    HadoopCatalog
+    HadoopConnector · HadoopCatalog
   }
   class IcebergRest["Iceberg REST"] {
-    RESTCatalog
+    RestConnector · RESTCatalog
   }
   class PathOnly["a path, no catalog"] {
     format detected by layout
@@ -178,7 +194,7 @@ classDiagram
   Unity ..|> CatalogConnector
 
   class NoAuth["none"] {
-    rest.auth.type none
+    Anonymous
   }
   class Basic["basic"] {
     rest.auth.type basic
@@ -202,6 +218,7 @@ classDiagram
   CatalogAuth <|.. SigV4
   CatalogAuth <|.. Google
 
+  style PathOnly fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style HiveMetastore fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Glue fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Unity fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
@@ -215,8 +232,12 @@ classDiagram
 Two strategies on one axis: where the tables are (`CatalogConnector`), and how the catalog lets
 the tool in (`CatalogAuth`). Each implementation is a thin wrapper over a mature client — Iceberg's
 `HadoopCatalog`, `RESTCatalog`, `HiveCatalog`, `GlueCatalog` — and each auth strategy only names
-the `rest.auth.type` properties Iceberg already implements (decision 4). `resolve` is the factory
-method that makes the `TableHandle`.
+the `rest.auth.type` properties Iceberg already implements (decision 4). `open` is the factory
+method for an `OpenCatalog`, and `resolve` the one for a `TableHandle`. Iceberg's two connectors
+differ only in how they build Iceberg's client; listing and resolving are shared.
+
+The path connector is dashed: it was planned for the skeleton phase and moves to step 4, with the
+`StorageProvider`s it is the first to need.
 
 ### Table format
 
@@ -226,13 +247,12 @@ classDiagram
   class TableFormat {
     <<trait>>
     name
-    detect(storage, location) Boolean
-    open(handle) OpenTable
+    open(handle, session) OpenTable
   }
   class OpenTable {
     <<trait>>
-    is a Tree of the format's own nodes
-    the format's own model and commands
+    handle
+    root Node
   }
   TableFormat ..> OpenTable : creates
 
@@ -241,9 +261,11 @@ classDiagram
   }
   class IcebergTable["Iceberg table"] {
     partitions · snapshots · refs
+    storage: the table's FileIO
   }
   class IcebergNode["Iceberg's nodes"] {
-    <<enum>>
+    <<sealed>>
+    Table
     Partitions
     Partition
     File
@@ -280,8 +302,10 @@ classDiagram
 ```
 
 Each format is a factory for its own table object, with its own model and its own node kinds
-(decision 1). Inside a format the node kinds are a closed enum, matched exhaustively; across
-formats the only shared contract is `OpenTable` being a `Tree` (decisions 2 and 5).
+(decision 1). The node kinds are a sealed family of case classes, each implementing `Node` for
+itself; across formats the only shared contract is `OpenTable.root` being a `Node` (decisions 2
+and 5). Detecting a format from a table's layout — `detect(storage, location)` — arrives with the
+table by path (step 4).
 
 ### File format
 
@@ -291,12 +315,13 @@ classDiagram
   class FileFormat {
     <<trait>>
     name
-    open(storage, path) OpenFile
+    open(storage, path, hints, session) OpenFile
   }
   class OpenFile {
     <<trait>>
-    is a Tree of the file's parts
-    the format's own panels
+    needs · feeds
+    parts: the file's own nodes
+    tabs: its panels
   }
   FileFormat ..> OpenFile : creates
 
@@ -350,7 +375,9 @@ classDiagram
 
 Each format reads through its own project's library, given bytes by an adapter over `Storage`, and
 lays out its own parts: row groups for Parquet, stripes for ORC, blocks for Avro, blobs for Puffin
-(decision 5).
+(decision 5). `open` reads nothing — the file is a value, and its loads run when the explorer asks
+— and `hints` carry what the table knows of the file's columns by field id, so a file format can
+show a column under the name the table gives it now without knowing which table format that is.
 
 ### Storage
 
@@ -365,7 +392,7 @@ classDiagram
   class Storage {
     <<trait>>
     length(path)
-    read(path, range)
+    open(path) SeekableInput
     list(prefix)
   }
   class StorageAccess {
@@ -374,7 +401,6 @@ classDiagram
   }
   class FileIOStorage["FileIO storage"] {
     wraps an Iceberg FileIO
-    counts requests and bytes
   }
   StorageProvider ..> Storage : creates
   StorageProvider --> StorageAccess : credentials from
@@ -435,6 +461,8 @@ classDiagram
   Storage <-- DeltaIO : adapts
   Storage <-- HudiIO : adapts
 
+  style Local fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
+  style S3 fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Hdfs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Gcs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Adls fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
@@ -448,9 +476,12 @@ classDiagram
 
 `Storage` is the one interface every other axis reads through; the adapters on its right are what
 the libraries see (decision 3). A provider is chosen by the location's scheme. A table loaded
-through a REST catalog is the exception that proves the design: its FileIO arrives from the
-catalog already configured with the keys it vended, so its `Storage` wraps that FileIO instead of
-one a provider opens — the strategy is the same, only who supplies it differs.
+through a catalog supplies its own: its FileIO arrives already configured — for a REST catalog,
+with the keys it vended — so its `Storage` wraps that FileIO instead of one a provider opens. The
+strategy is the same, only who supplies it differs.
+
+Local and S3 are read that way today, through `FileIOStorage`, and the providers are dashed: no
+read needs one until a table is opened by path, with no catalog to configure a FileIO (step 4).
 
 ---
 
@@ -502,6 +533,8 @@ a shared projection, it is added for that use case, with the format's own terms 
 | **Factory method** | `CatalogConnector.resolve` makes a `TableHandle`; `TableFormat.open` makes an `OpenTable`; `FileFormat.open` makes an `OpenFile`; `StorageProvider.open` makes a `Storage`. Callers never name a concrete class. |
 | **Adapter** | `Storage` is adapted to each library's own I/O interface: Parquet's `InputFile`, ORC's Hadoop `FileSystem`, Avro's `SeekableInput`, Delta Kernel's `FileIO`, Hudi's `HoodieStorage` (decision 3). |
 | **Composition root** | `app` builds the registry of concrete strategies once, by hand, and passes it down. Dependency injection without a framework. |
+| **Command** | A `Source` is a read described as a value: a key the loads are filed under, and `fetch()` to perform it. The loop runs any source without knowing its axis. |
+| **Chain of responsibility** | Each module's `FailureTranslation` turns its own library's exceptions into the user's terms; the registry tries them in order, the JDK's last. |
 
 And SOLID, concretely: a new format is a new class plus one registry line, editing nothing else
 (open/closed); `core` depends on the traits and the modules depend on `core`, never the reverse
@@ -513,13 +546,20 @@ each trait in the tests proves `core` relies on nothing a real implementation wo
 **Where a `match` stays.** The trade-off between the two is the expression problem: an enum makes
 a new *operation* cheap and a new *case* expensive; a trait the reverse. Axes grow by cases, so
 they are traits. Closed sets that grow by operations stay enums with exhaustive matches — `Msg`,
-`Key`, `Loadable`, and each format's own node kinds inside that format, which no other format ever
-extends.
+`Key`, `Loadable`.
 
 One existing piece changes by this rule: `StorageAccess` is an enum matched in
 `Iceberg.storageProperties`. It becomes a strategy whose implementations live where the property
 names they produce are known — next to Iceberg's REST client — so `core` never spells an Iceberg
 property.
+
+**Built.** `StorageAccess` is a trait in `core`, and `VendedCredentials` its one implementation, in
+`iceberg`. A format's node kinds turned out not to be a set that grows by operations: the
+navigation protocol fixes the operations, so each kind is a case class implementing `Node`, and
+the explorer and the TUI match on no kind at all. Two downcasts remain, both at a seam where a
+value comes back from the generic side: `IcebergFormat.open` takes a `TableHandle` and expects
+its own, and the CLI's `describe`, `snapshots` and `refs` expect an Iceberg table (decision 8
+decides what they become for other formats).
 
 Service loading stays possible later, behind the same traits, if third-party plugins become a goal.
 
@@ -539,11 +579,13 @@ Hudi's `HoodieStorage` in `hudi-io` (1.2.1). Parquet wants an `InputFile`, ORC a
 **Outcome: C.** `Storage` is a strategy, opened by a `StorageProvider` chosen from the registry by
 the location's scheme, and it is the target of the adapters in decision 2. Its first
 implementation wraps Iceberg's `FileIO`, so S3, GCS, ADLS and Hadoop come from mature code and
-vended credentials keep working. `Parquet.ParquetInput` is already this pattern in miniature.
+vended credentials keep working. `Parquet.ParquetInput` is the first adapter: Parquet's
+`InputFile` over a `Storage`.
 
 One layer that sees every read is also where an **I/O meter** belongs: requests and bytes per
 load, shown beside the answer. The documents describe cost as depth — `metadata` → `manifests` →
-`data` — and the meter makes it a number.
+`data` — and the meter makes it a number. Not built yet: Iceberg's own manifest reads go through
+its `FileIO` directly, not through `Storage`, so a meter there has to wrap the `FileIO` too.
 
 ### 4. Catalogs and access: connection strategies — **Proposed**
 
@@ -565,6 +607,10 @@ library expects:
   connector, location, auth and storage strategy. Secrets come from the environment or a
   credentials file, never from the command line.
 
+**Built in the skeleton:** both traits, in `core`; `VendedCredentials` and `Anonymous`, in
+`iceberg`, as `RestConnector`'s defaults. The other strategies, capabilities and profiles are
+step 3.
+
 "Any REST catalog" then means: the protocol is shared, and what differs — authentication, what
 `warehouse` and `prefix` mean, which access delegation is supported, which optional routes are
 served — is covered by these strategies and by capabilities. It is proven per catalog, by a
@@ -572,12 +618,13 @@ compatibility table filled in against the real thing.
 
 ### 5. The navigation protocol: trees contributed by formats — **Proposed**
 
-Today `Node` is one enum holding every kind of place, Iceberg's and Parquet's alike, and `Source`
-one GADT holding every read. With a model per format (decision 1) both become open: **each format
-contributes its own subtree.**
+Before the skeleton, `Node` was one enum holding every kind of place, Iceberg's and Parquet's
+alike, and `Source` one GADT holding every read. With a model per format (decision 1) both become
+open: **each format contributes its own subtree.**
 
-- The protocol is `Tree`: a root, and for each node its children, the loads it needs and its
-  panel. A table format's `OpenTable` is one; a file format's `OpenFile` is another.
+- The protocol is `Node`: for each node its children, the loads it needs and its panel. A table
+  format's `OpenTable` hands over the root of its subtree; a file format's `OpenFile` the parts
+  below a file and the tabs it adds to the file's panel.
 - A table format answers, for a node of its own: its children, the loads it needs, its panel.
   Iceberg's nodes are partitions, snapshots, refs; Delta's would be versions and checkpoints;
   Hudi's the timeline and file groups.
@@ -593,7 +640,18 @@ contributes its own subtree.**
 
 - The explorer keeps what it has now — keys, loads keyed by source, cancellation, tabs, scroll —
   and stops knowing what any node means. In the terms of decision 2: the protocol is a trait that
-  every format implements, and inside a format its node kinds stay a closed enum.
+  every format implements.
+
+**Built in the skeleton, as proposed**, with three things learned on the way:
+
+- `Node` and `Source` are traits in `core`; a format's node kinds and reads are sealed families
+  of case classes. Nodes and sources are values, compared as keys: they hold names, and objects
+  whose identity is stable for a session — the `Session`, an opened table.
+- An answer can reveal more needs. A table is opened by its format first; only then does it say
+  what its panel reads. So when a load lands, the explorer asks for whatever the selected node
+  and the open nodes now need, as it does when the selection moves.
+- A source says whether it may be cancelled. A catalog's listing also builds the tree, so it is
+  never cancelled; the explorer no longer knows which source that is.
 
 Reading goes through `Storage`, with one small adapter per library: Parquet's exists; Iceberg's
 iceberg-orc has an ORC one (`FileIOFSUtil`, a Hadoop `FileSystem` over an Iceberg `InputFile`),
@@ -665,21 +723,25 @@ depends on another axis's implementation: `iceberg` reads its tables' Parquet fi
 
 ## Order of work
 
-The skeleton phase changes structure, not behaviour. The 177 tests are the proof: they must pass
-unchanged, or with mechanical renames only, after every step.
+The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
+them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
+cover the seams — 197 in all.
 
-1. **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
+1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableHandle`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The
    explorer becomes generic over it.
-2. **The current code behind them:** Iceberg as the first table format — its model as it is now,
+2. ✅ **The current code behind them:** Iceberg as the first table format — its model as it is now,
    moved, not translated — Hadoop and REST as its catalogs, Parquet as the first file format,
-   local and S3 as the first stores, `StorageAccess` as a strategy.
+   `StorageAccess` as a strategy. Local and S3 are read through the table's FileIO; their
+   providers move to step 4.
 3. **`CatalogAuth`** beside `StorageAccess`; profiles in a config file.
 4. **A table by path** (`R13`), with the format detected from the layout; Iceberg the only format
-   that answers.
-5. **Seams kept honest:** a toy table format and a toy file format in the tests, each a second
-   implementation that nothing in `core` may special-case.
-6. **sbt modules**, which turns every remaining stray import into a compile error.
+   that answers. The first `StorageProvider`s — local and S3 — come with it.
+5. ✅ **Seams kept honest:** a toy catalog, table format and file format in `core`'s tests, and a
+   stand-in file format in `iceberg`'s, each a second implementation that nothing may
+   special-case.
+6. ✅ **sbt modules**, which turns every remaining stray import into a compile error. Done first,
+   not last: moving the files is what showed where the seams had to go.
 
 Then back to the MVP — Iceberg, Lakekeeper, Parquet, S3 — on the new structure, with the
 streaming of decision 6 where the MVP needs it first: the files of a large table.

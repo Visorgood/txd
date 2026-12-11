@@ -1,0 +1,72 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
+package io.github.visorgood.txd.parquet
+
+import io.github.visorgood.txd.*
+
+/** Parquet behind the file format axis. */
+object ParquetFormat extends FileFormat:
+  val name = "parquet"
+
+  def open(storage: Storage, path: String, hints: FileHints, session: Session): OpenFile =
+    ParquetFile(storage, path, hints, session)
+
+/** A Parquet file: its footer, read once, and the row groups and column chunks below it.
+  *
+  * A value: equal to any other made with the same arguments, so the footer it reads is a key the
+  * explorer finds again from one frame to the next.
+  */
+final case class ParquetFile(storage: Storage, path: String, hints: FileHints, session: Session) extends OpenFile:
+
+  def footer: FooterSource = FooterSource(this)
+  def name: String = path.substring(path.lastIndexOf('/') + 1)
+
+  def needs(loads: Loads): List[Source[?]] = List(footer)
+  def feeds(loads: Loads): Option[Source[?]] = Some(footer)
+
+  def parts(loads: Loads): List[Node] =
+    loads.loaded(footer).fold(Nil)(_.rowGroups.toList.map(group => ParquetNode.RowGroup(this, group.ordinal)))
+
+  /** The Parquet tabs are there from the start, so the tab bar does not jump when the footer
+    * arrives; until then they say it is on its way, or why it never came.
+    */
+  def tabs(loads: Loads): List[Tab] = loads(footer) match
+    case Some(Loadable.Loaded(read)) => ParquetPanels.file(read, hints)
+    case pending => ParquetPanels.FileTabs.map(Tab(_, Panels.pending(pending)))
+
+/** One Parquet file's footer: shared by the file, its row groups and their column chunks. */
+final case class FooterSource(file: ParquetFile) extends Source[ParquetFooter]:
+  def fetch(): ParquetFooter = Parquet.footer(file.storage, file.path)
+  def failure(error: Throwable): List[String] = file.session.failure(error, file.path)
+
+/** A place inside a Parquet file. Everything here is drawn from the one footer. */
+sealed trait ParquetNode extends Node:
+  def file: ParquetFile
+  def needs(loads: Loads): List[Source[?]] = List(file.footer)
+
+object ParquetNode:
+
+  /** A row group: Parquet's unit of parallelism and of skipping by statistics. */
+  final case class RowGroup(file: ParquetFile, group: Int) extends ParquetNode:
+    def label(loads: Loads): String = s"row group ${group.toString}"
+    def title(loads: Loads): String = s"${file.name} · ${label(loads)}"
+    override def feeds(loads: Loads): Option[Source[?]] = Some(file.footer)
+    override def isExpandable(loads: Loads): Boolean = true
+
+    override def children(loads: Loads): List[Node] =
+      loads
+        .loaded(file.footer)
+        .flatMap(_.rowGroups.lift(group))
+        .fold(Nil)(_.columns.toList.map(chunk => ColumnChunk(file, group, chunk.path)))
+
+    def tabs(loads: Loads): List[Tab] = Panels.from(loads, file.footer)(ParquetPanels.rowGroup(_, group))
+
+  /** One column of one row group: Parquet's unit of I/O. */
+  final case class ColumnChunk(file: ParquetFile, group: Int, column: String) extends ParquetNode:
+    def label(loads: Loads): String = column
+    def title(loads: Loads): String = s"${file.name} · row group ${group.toString} · $column"
+    override def tone(loads: Loads): Tone = Tone.Type
+
+    def tabs(loads: Loads): List[Tab] =
+      Panels.from(loads, file.footer)(ParquetPanels.columnChunk(_, group, column, file.hints))

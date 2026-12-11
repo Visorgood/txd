@@ -1,0 +1,64 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
+package io.github.visorgood.txd
+
+import io.github.visorgood.txd.Section.{Grid, Text}
+
+/** What every format's panels are built from: loads that have not answered, failures, grids that
+  * may be empty, and the formatting of numbers.
+  *
+  * The panels themselves live with their format; only the shared pieces are here.
+  */
+object Panels:
+
+  /** The tabs of a load's answer, or a single tab saying it is on its way or why it never came. */
+  def from[A](loads: Loads, source: Source[A])(build: A => List[Tab]): List[Tab] =
+    loads(source).fold(waiting)(answered(_)(build))
+
+  def answered[A](load: Loadable[A])(build: A => List[Tab]): List[Tab] = load match
+    case Loadable.Loaded(value) => build(value)
+    case Loadable.Loading => waiting
+    case Loadable.Failed(lines) => List(Tab("", List(failed(lines))))
+
+  /** The sections of a pending load, for a tab that keeps its place while it waits. */
+  def pending(load: Option[Loadable[?]]): List[Section] = load match
+    case Some(Loadable.Failed(lines)) => List(failed(lines))
+    case _ => List(Section.text(Cell.dim("loading…")))
+
+  val waiting: List[Tab] = List(Tab("", List(Section.text(Cell.dim("loading…")))))
+
+  def failed(lines: List[String]): Section = Text(lines.map(line => List(Cell(line, Tone.Bad))))
+
+  def single(sections: Section*): List[Tab] = List(Tab("", sections.toList))
+
+  /** A grid, or a line saying there is nothing to put in one. */
+  def gridOr(empty: String)(title: String, note: String, columns: List[Column], rows: List[List[Cell]]): Section =
+    if rows.isEmpty then Section.text(Cell(title, Tone.Heading), Cell.dim(s"  $empty"))
+    else Grid(title, note, columns, rows)
+
+  def opt(value: Option[Long]): Cell = value.fold(Cell.Dash)(Cell.number)
+  def text(value: Option[String], tone: Tone = Tone.Plain): Cell = value.fold(Cell.Dash)(Cell(_, tone))
+  def num(value: Long): Cell = Cell.number(value)
+
+  def right(header: String): Column = Column(header, Align.Right)
+  def left(header: String): Column = Column(header)
+
+  /** `1.6x`: how much a codec saved. */
+  def ratio(uncompressed: Long, compressed: Long): Cell =
+    if compressed <= 0 then Cell.Dash else Cell(f"${uncompressed.toDouble / compressed}%.1fx", Tone.Number)
+
+  def share(part: Long, whole: Long): Cell =
+    if whole <= 0 then Cell.Dash else Cell.dim(f"${100.0 * part / whole}%.1f%%")
+
+  /** A catalog's listing: namespaces and tables, by full name. */
+  def listing(entries: List[CatalogEntry]): List[Tab] =
+    val namespaces = entries.count(_.kind == CatalogEntry.Kind.Namespace)
+    val tables = entries.size - namespaces
+    val rows = entries.map { entry =>
+      val namespace = entry.kind == CatalogEntry.Kind.Namespace
+      List(Cell(entry.name, if namespace then Tone.Accent else Tone.Name), Cell.dim(entry.kind.toString.toLowerCase))
+    }
+    single(
+      gridOr("empty")("CONTENTS", s"$namespaces namespaces, $tables tables", List(left("NAME"), left("KIND")), rows)
+    )

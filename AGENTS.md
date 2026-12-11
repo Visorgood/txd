@@ -21,25 +21,29 @@ the root package was `io.github.visorgood.icebergdoctor`.
 and REST catalogs. `explore` walks the same reads interactively, and goes below `metadata.json`
 where no command does yet: the live files of the current snapshot with their metrics and the
 deletes that apply to them (`R6`), grouped into partitions (`R7`), and a Parquet file's footer —
-row groups and column chunks — which is part of `R15`, planned for v0.3. 177 tests.
-Source lives in thirteen files under `src/main/scala/io/github/visorgood/txd/`:
-`Iceberg.scala` is the only place that calls the Iceberg Java API, `Parquet.scala` the only one
-that calls parquet-hadoop, `Model.scala` holds the domain types, `Cli.scala` parses,
-`Render.scala` prints, `Failure.scala` translates exceptions, `Main.scala` glues them. `explore`
-adds five: `Explorer.scala` (its state and `update`, pure), `Panels.scala` (what each node's
-panel holds, pure), `View.scala` (panels as values and their layout, pure), `Explore.scala` (the
-loop and the loads, on Cats Effect and fs2) and `Tui.scala`, the only place that imports TamboUI.
+row groups and column chunks — which is part of `R15`, planned for v0.3. 197 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
+
+**The source is five sbt modules, one per family of dependencies** (`docs/architecture.md`,
+decision 9), under `modules/<name>/src/`. Dependencies point one way: `core` ← the
+implementations ← `app`, and no implementation depends on another.
+
+| Module | Package | What lives there |
+|---|---|---|
+| `core` | `io.github.visorgood.txd` | `Axes.scala`: one trait per axis — catalog, table format, file format, storage — with the `Registry` and the `Session`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (panels as values, pure), `Panels.scala` (shared panel pieces), `Render.scala` (CLI text), `Failure.scala` (exceptions in the user's terms, translated by each module). No format, no cloud. |
+| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala`, `IcebergRender.scala`, `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`). |
+| `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
+| `aws` | `….txd.aws` | `AwsFailures.scala`; the AWS SDK and iceberg-aws, for `S3FileIO`. |
+| `app` | `….txd.app` | `Main.scala`, `Cli.scala`, `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
 
 **A production catalog is one step away: credentials.** A REST catalog that asks for none —
 Lakekeeper in its default setup — works end to end. Files and footers in `s3://` are read with
-`S3FileIO` (iceberg-aws) and the keys the catalog vends with each table: `StorageAccess` in
-`Model.scala` is the strategy, and vended credentials are the one built. Still to come: the two
-other strategies — remote signing, and keys from the client's environment — and authentication
-to the catalog itself, which hosted catalogs require: an OAuth2 or bearer token (Polaris, Unity)
-or an AWS SigV4 signature (Glue, S3 Tables). Hosted catalogs ask for an OAuth2 or bearer
-token (Polaris, Unity) or an AWS SigV4 signature (Glue, S3 Tables), and the tool cannot send
-either yet. Without a catalog, `HadoopCatalog` still needs `version-hint.text`, which tables
+`S3FileIO` (iceberg-aws) and the keys the catalog vends with each table: `StorageAccess` (a trait
+in `core`) is the strategy, and `VendedCredentials` (in `iceberg`) the one built. Still to come:
+the two other strategies — remote signing, and keys from the client's environment — and
+authentication to the catalog itself, which hosted catalogs require: an OAuth2 or bearer token
+(Polaris, Unity) or an AWS SigV4 signature (Glue, S3 Tables). `CatalogAuth` is the trait for it;
+`Anonymous` is the only implementation yet. Without a catalog, `HadoopCatalog` still needs `version-hint.text`, which tables
 managed by REST or Glue do not have; `R13` (reading a `metadata.json` by path) is that way in.
 
 ## Toolchain
@@ -56,7 +60,8 @@ dropping to 3.3.x. Do keep up with `Next`: 3.9 was abandoned after 3.9.0 with no
 so standing still on a `Next` minor means standing on an unmaintained one.
 
 - Organisation / groupId: `io.github.visorgood`
-- Root package: `io.github.visorgood.txd`
+- Root package: `io.github.visorgood.txd`, which is `core`'s; every other module has a
+  subpackage of its own name
 - Licence: Apache 2.0
 
 **Do not bump the JDK.** 21 is deliberate: Apache Iceberg targets 11/17/21, and the Hadoop client
@@ -66,13 +71,17 @@ development machine and must not be selected.
 ## Commands
 
 ```bash
-sbt compile            # compile
+sbt compile            # compile every module
+sbt core/compile       # one module: core, iceberg, parquet, aws, app
 sbt test               # run AFFECTED tests only — sbt 2 delegates this to testQuick
-sbt "testOnly *"       # run every test
-sbt run                # run the application
-sbt console            # REPL with the project on the classpath
+sbt "testOnly *"       # run every test, in every module
+sbt "iceberg/testOnly *"  # every test of one module
+sbt "run ls /tmp/wh"   # run the application (the root delegates to app/run)
+sbt stage              # the launcher: target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd
+sbt app/console        # REPL with the whole application on the classpath
+sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"  # the fixture warehouse, on disk
 sbt dependencyUpdates  # dependency versions vs the repositories — plugins are NOT covered
-sbt scalafmtAll        # format every source under src/ (build.sbt is excluded on purpose)
+sbt scalafmtAll        # format every module's sources (build.sbt is excluded on purpose)
 sbt scalafmtCheckAll   # fail instead of rewriting — for CI
 ```
 
@@ -117,11 +126,11 @@ Decided in principle, not yet implemented. Treat as direction, not as fact on di
 
 ### Design constraints
 
-**Being generalised to every table format** (`docs/architecture.md`, decided 2026-12-11): each
-format is modelled, shown and named in its own terms — nothing is translated into another
-format's — and the axes (catalog, table format, file format, storage) become traits with one
-implementation per case. Until that skeleton lands, the constraints below describe Iceberg, the
-one format implemented; read "Iceberg" in them as "the format at hand".
+**Generalised to every table format** (`docs/architecture.md`, decided 2026-12-11): each format
+is modelled, shown and named in its own terms — nothing is translated into another format's —
+and the axes (catalog, table format, file format, storage) are traits with one implementation per
+case, wired in `app`'s `Modules`. The skeleton landed the same day. The constraints below describe
+Iceberg, the one format implemented; read "Iceberg" in them as "the format at hand".
 
 - **Command names are Iceberg names, spelled exactly.** Read commands take the names of Iceberg's
   metadata tables (`snapshots`, `manifests`, `files`, `partitions`, `refs`, `history`,
@@ -147,7 +156,8 @@ now and prevent a refactor later.
 
 - **`FileFormat` is an open set**, never a closed `parquet | orc | avro`. Iceberg 1.11.0 shipped
   the File Format API, which makes formats pluggable — Vortex and Lance are queued behind it.
-  Keep format-specific work (`R15`) in a plugin, not a branch in the core.
+  Keep format-specific work (`R15`) in a module of its own, not a branch in the core: `FileFormat`
+  is the trait, and `parquet` the first module behind it.
 - **Output format is a pluggable codec**, not a `--json` flag branching inside each command.
   NDJSON ships first; Parquet and Arrow IPC become leaves added later.
 - **Catalogs are modelled by capability, not assumed uniform.** The REST spec standardises the
@@ -178,6 +188,12 @@ Not yet established. To be filled in as decisions are made:
 
 - Test framework – **`munit` 1.3.6**, plain `FunSuite` and `FunFixture`; `munit-cats-effect`
   2.2.1 (`CatsEffectSuite`, `ResourceFunFixture`) for tests that run the `explore` loop.
+- Tests live in the module that owns what they test. `core`'s use `Toy`: a catalog, a table
+  format and a file format with no library behind them, so the explorer is tested on the seams
+  alone. `iceberg`'s build the fixture warehouse (`Warehouse`) and serve it over HTTP
+  (`RestCatalog`); `parquet`'s write their own file with parquet-hadoop. What needs two modules —
+  Iceberg's files read as Parquet, the whole CLI, `explore` end to end, S3 — is tested in `app`,
+  which sees every module's tests through `test->test`.
 - Code style / formatting – **`scalafmt`**, configured in `.scalafmt.conf`: `maxColumn = 120`,
   `align.preset = none`, scaladoc never re-wrapped, and `.sbt` files excluded so `build.sbt`
   keeps its hand-aligned dependency columns. Run `sbt scalafmtAll` before committing.
@@ -272,7 +288,19 @@ Things that have already cost time, or will.
   `target/out/jvm/scala-<version>/txd/universal/stage/bin/txd` directly.
 - **An enum case cannot have a field called `ordinal`.** Every Scala 3 enum case already has
   `ordinal`, its position in the enum, and the compiler reports "conflicting definitions". The
-  row-group index in `Node.RowGroup` is `group` for that reason.
+  row-group index was named `group` for that reason when nodes were one enum, and
+  `ParquetNode.RowGroup` keeps the name.
+- **`dependsOn(m % "compile->compile")` leaves `m`'s runtime-only dependencies out of the
+  distribution.** `iceberg` and `parquet` declare `hadoop-client-runtime % Runtime`; mapped
+  `compile->compile`, `app`'s staged `lib/` lacked it, and the first `HadoopCatalog` failed with
+  `NoClassDefFoundError: org/apache/hadoop/shaded/com/ctc/wstx/…`. Every test passed meanwhile,
+  because `test->test` does bring the runtime dependencies in. `app` therefore depends on the
+  modules with `"compile;test->test"`: plain `compile` means `compile->default(compile)`, and
+  `default` includes runtime.
+- **Hadoop prints an `IllegalAccessError` or `NoClassDefFoundError` for `ShutdownHookManager$2`
+  after `sbt run` and `sbt test`.** Harmless, and older than the modules: Hadoop registers a JVM
+  shutdown hook from a class loader that sbt has closed by the time the hook runs. The staged
+  launcher does not do it.
 - **parquet-mr writes no bloom filter for a chunk whose data pages are all dictionary-encoded**
   (`ParquetFileWriter`, 1.17.1): the dictionary already answers membership exactly. A column
   with a bloom filter enabled can therefore show none. And without an expected NDV
@@ -291,7 +319,7 @@ Things that have already cost time, or will.
   by default too. `iceberg-aws-bundle` would bring everything, at 69 MB.
 - **Iceberg's Java REST client asks for no access delegation unless told to.** A catalog property
   named `header.<Name>` becomes an HTTP header on every request, which is how
-  `StorageAccess.VendedCredentials` sends `X-Iceberg-Access-Delegation: vended-credentials`.
+  `VendedCredentials` (in `Catalogs.scala`) sends `X-Iceberg-Access-Delegation: vended-credentials`.
   Lakekeeper 0.14.1 decides for a client that sends nothing — vended credentials when the
   warehouse has STS enabled, remote signing otherwise — and falls back the same way when the
   method asked for is disabled (`generate_table_config` in its `service/storage/s3.rs`). The keys

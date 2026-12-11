@@ -1,0 +1,82 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
+package io.github.visorgood.txd
+
+import java.io.{IOException, UncheckedIOException}
+import java.net.{ConnectException, SocketTimeoutException, UnknownHostException}
+
+/** Something the user has to fix, stated in their terms rather than a library's.
+  *
+  * Every failure here ends the run, so these are values only at the edge: libraries throw as
+  * they do and the translations below turn what they threw into one of these, once. A check that
+  * fails without ending the run — which `diagnose` will have — is a different thing and belongs
+  * in the answer, not here.
+  */
+enum Failure:
+  case TableNotFound(table: String, catalog: CatalogRef)
+  case NamespaceNotFound(namespace: String, catalog: CatalogRef)
+
+  /** One case for both kinds: a directory that is not there, and a name the catalog rejects.
+    * They are the same mistake — the warehouse named does not exist — and only the wording of
+    * the advice differs, which is `Render`'s job, not this enum's.
+    */
+  case WarehouseNotFound(catalog: CatalogRef)
+  case CatalogUnreachable(catalog: String, detail: String)
+  case StorageUnreadable(detail: String)
+  case Unexpected(kind: String, detail: String)
+
+/** What a failure is reported against: the name the user asked for, in the catalog they named. */
+final case class FailureContext(subject: String, catalog: CatalogRef)
+
+/** One module's knowledge of what its library throws.
+  *
+  * The Chain of Responsibility: each module adds a translation for its own library's exceptions
+  * — Iceberg's, the AWS SDK's — and the registry tries them in order. The core knows only the
+  * JDK's ([[JvmFailures]]), because the core depends on no other library.
+  */
+trait FailureTranslation:
+  def recognise(context: FailureContext): PartialFunction[Throwable, Failure]
+
+object Failure:
+
+  /** Classifies whatever was thrown with the first translation that recognises it.
+    *
+    * The whole cause chain is searched, outermost first, not just the outermost throwable: Hadoop,
+    * HTTP clients and thread pools all wrap, and a wrapped "no such table" is still a missing table.
+    */
+  def from(error: Throwable, context: FailureContext, translations: List[FailureTranslation]): Failure =
+    val recognised =
+      translations.map(_.recognise(context)).foldLeft(PartialFunction.empty[Throwable, Failure])(_ orElse _)
+    chain(error)
+      .collectFirst(recognised)
+      .getOrElse(Unexpected(error.getClass.getSimpleName, describe(error)))
+
+  /** An exception and everything it wraps, outermost first.
+    *
+    * Lazy and bounded because a cause chain is allowed to be cyclic; nothing sane is this deep.
+    */
+  private def chain(error: Throwable): LazyList[Throwable] =
+    LazyList
+      .unfold(Option(error))(_.map(current => (current, Option(current.getCause))))
+      .take(16)
+
+  /** `getMessage` is a nullable Java getter, so it needs lifting before it can be trusted. */
+  private[txd] def describe(error: Throwable): String =
+    Option(error.getMessage).filter(_.nonEmpty).getOrElse(error.getClass.getName)
+
+  /** The namespace a table lives in — where `ls` should be pointed to find the right name. */
+  private[txd] def parentOf(table: String): String =
+    table.split('.').dropRight(1).mkString(".")
+
+/** The JDK's own exceptions: a catalog that never answered, and storage that could not be read. */
+object JvmFailures extends FailureTranslation:
+  def recognise(context: FailureContext): PartialFunction[Throwable, Failure] =
+    // Before the IOException cases below, which these extend. A catalog that never answered
+    // is not unreadable storage: with REST, no storage was touched at all.
+    case failed: ConnectException => Failure.CatalogUnreachable(context.catalog.location, Failure.describe(failed))
+    case failed: UnknownHostException => Failure.CatalogUnreachable(context.catalog.location, Failure.describe(failed))
+    case failed: SocketTimeoutException =>
+      Failure.CatalogUnreachable(context.catalog.location, Failure.describe(failed))
+    case failed: UncheckedIOException => Failure.StorageUnreadable(Failure.describe(failed))
+    case failed: IOException => Failure.StorageUnreadable(Failure.describe(failed))

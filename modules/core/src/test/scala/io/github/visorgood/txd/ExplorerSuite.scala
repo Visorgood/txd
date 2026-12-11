@@ -1,0 +1,340 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
+package io.github.visorgood.txd
+
+import io.github.visorgood.txd.CatalogEntry.Kind
+
+/** `Explorer.update`, with no terminal, no catalog and no threads: messages in, state and loads out.
+  *
+  * Over the toy catalog and formats in [[Toy]]: what is tested here is the walk, which knows no
+  * format. What Iceberg's and Parquet's nodes say is tested in their own modules.
+  */
+class ExplorerSuite extends munit.FunSuite:
+
+  private val session = Toy.session()
+  private val root = CatalogRoot(session)
+
+  private val prod = NamespaceNode(session, "prod")
+  private val events = NamespaceNode(session, "prod.events")
+  private val clicksName = "prod.events.clicks"
+  private val clicks = TableNode(session, clicksName)
+  private val impressions = TableNode(session, "prod.events.impressions")
+
+  private def opened(name: String) = Opened(session, name)
+  private val clicksTable = Toy.Table(clicksName, session)
+
+  private def listed(namespace: Option[String], names: (String, Kind)*): Msg =
+    Msg.Loaded(Listing(session, namespace), Right(names.toList.map(CatalogEntry(_, _))))
+
+  /** Applies messages in order, keeping every load asked for along the way. */
+  private def run(state: Explorer, msgs: Msg*): (Explorer, List[Cmd]) =
+    msgs.foldLeft((state, List.empty[Cmd])) { case ((current, asked), msg) =>
+      val (next, cmds) = Explorer.update(current, msg)
+      (next, asked ::: cmds)
+    }
+
+  private def press(keys: Key*): Seq[Msg] = keys.map(Msg.Pressed(_))
+
+  private def lines(panel: Panel, tab: Int = 0): List[String] =
+    View.lines(panel.tabs(tab), 200).toList.map(View.plain)
+
+  /** The warehouse with `prod.events` listed and expanded, and the selection on `events`. */
+  private val atEvents: Explorer =
+    val (start, _) = Explorer.start(root)
+    run(
+      start,
+      Seq(listed(None, "prod" -> Kind.Namespace, "staging" -> Kind.Namespace)) ++
+        press(Key.Down, Key.Right) ++
+        Seq(listed(Some("prod"), "prod.events" -> Kind.Namespace)) ++
+        press(Key.Down, Key.Right) ++
+        Seq(listed(Some("prod.events"), "prod.events.clicks" -> Kind.Table, "prod.events.impressions" -> Kind.Table))*
+    )._1
+
+  /** On `clicks`, opened by its format and expanded. */
+  private val atClicks: Explorer =
+    run(atEvents, Msg.Pressed(Key.Down), Msg.Loaded(opened(clicksName), Right(clicksTable)), Msg.Pressed(Key.Right))._1
+
+  // -- below a table: made-up files, so nothing is read ----------------------
+
+  private val files = Toy.FilesNode(clicksTable)
+  private val log = Toy.LogNode(clicksTable)
+  private def file(path: String) = Toy.FileNode(clicksTable, path)
+  private val blocks = Toy.BlockFile("a.blk", session)
+
+  /** The table's files listed and opened, the selection on them. */
+  private val atFiles: Explorer =
+    val listing = List("a.blk" -> "blocks", "b.blk" -> "blocks", "c.puffin" -> "puffin")
+    run(atClicks, Msg.Pressed(Key.Right), Msg.Loaded(Toy.Files(clicksTable), Right(listing)), Msg.Pressed(Key.Right))._1
+
+  private def select(node: Node, from: Explorer): (Explorer, List[Cmd]) =
+    val rows = from.rows.map(_.node)
+    val steps = rows.indexOf(node) - rows.indexOf(from.selected)
+    assert(rows.contains(node), s"${node.toString} is not in the tree:\n${rows.mkString("\n")}")
+    run(from, Seq.fill(steps.abs)(Msg.Pressed(if steps > 0 then Key.Down else Key.Up))*)
+
+  /** On `a.blk`, with its index read: three blocks. */
+  private val onFile: Explorer =
+    val (state, _) = select(file("a.blk"), atFiles)
+    Explorer.update(state, Msg.Loaded(blocks.index, Right(List(10L, 20L, 30L))))._1
+
+  private val long: Explorer =
+    val (start, _) = Explorer.start(root)
+    run(start, listed(None, (1 to 25).map(i => s"ns$i" -> Kind.Namespace)*))._1
+
+  // -- starting and listing --------------------------------------------------
+
+  test("it starts on the warehouse, open, with its listing on the way") {
+    val (state, cmds) = Explorer.start(root)
+    assertEquals(state.selected, root)
+    assertEquals(state.rows, Vector(Row(root, 0)))
+    assertEquals(cmds, List(Cmd.Load(Listing(session, None))))
+    assertEquals(state.panel.title, "http://localhost:8181/catalog --warehouse demo")
+    assertEquals(state.label(root), "demo")
+    assertEquals(lines(state.panel), List("loading…"))
+  }
+
+  test("a listing that arrives becomes children in the tree and the panel's contents") {
+    val (start, _) = Explorer.start(root)
+    val (state, cmds) = run(start, listed(None, "prod" -> Kind.Namespace))
+    assertEquals(state.rows, Vector(Row(root, 0), Row(prod, 1)))
+    assertEquals(lines(state.panel), List("CONTENTS  1 namespaces, 0 tables", "  NAME  KIND", "  prod  namespace"))
+    assertEquals(cmds, Nil)
+  }
+
+  test("selecting a namespace lists it, so its panel has something to show before it is opened") {
+    val (start, _) = Explorer.start(root)
+    val (state, cmds) = run(start, listed(None, "prod" -> Kind.Namespace), Msg.Pressed(Key.Down))
+    assertEquals(state.selected, prod)
+    assertEquals(state.expanded(prod), false)
+    assertEquals(cmds, List(Cmd.Load(Listing(session, Some("prod")))))
+  }
+
+  test("opening a namespace already being listed does not list it twice") {
+    val (start, _) = Explorer.start(root)
+    val (_, cmds) = run(start, Seq(listed(None, "prod" -> Kind.Namespace)) ++ press(Key.Down, Key.Right)*)
+    assertEquals(cmds, List(Cmd.Load(Listing(session, Some("prod")))))
+  }
+
+  test("nested namespaces and tables are indented under what contains them") {
+    assertEquals(
+      atEvents.rows.map(row => (row.node, row.depth)),
+      Vector(root -> 0, prod -> 1, events -> 2, clicks -> 3, impressions -> 3, NamespaceNode(session, "staging") -> 1)
+    )
+    assertEquals(atEvents.rows.map(row => atEvents.label(row.node)).drop(3).take(2), Vector("clicks", "impressions"))
+  }
+
+  test("a failed listing shows the failure in the panel, and marks the node") {
+    val failure = List("error: namespace not found: prod.events")
+    val failed = Explorer.update(atEvents, Msg.Loaded(Listing(session, Some("prod.events")), Left(failure)))._1
+    assertEquals(lines(failed.panel), failure)
+    assertEquals(failed.panel.tabs.head.sections, List(Section.Text(List(List(Cell(failure.head, Tone.Bad))))))
+    assertEquals(failed.children(events), Nil)
+    assertEquals(failed.status(events), Some(Loadable.Failed(failure)))
+  }
+
+  test("a listing is never cancelled: it also builds the tree") {
+    val (start, _) = Explorer.start(root)
+    val (state, cmds) = run(start, Seq(listed(None, "prod" -> Kind.Namespace)) ++ press(Key.Down, Key.Up)*)
+    assertEquals(cmds, List(Cmd.Load(Listing(session, Some("prod")))))
+    assertEquals(state.loads(Listing(session, Some("prod"))), Some(Loadable.Loading))
+  }
+
+  // -- tables: opened by their format ----------------------------------------
+
+  test("selecting a table opens it, and once open, loads what its format's panel shows") {
+    val (state, cmds) = run(atEvents, Msg.Pressed(Key.Down))
+    assertEquals(state.selected, clicks)
+    assertEquals(cmds, List(Cmd.Load(opened(clicksName))))
+    assertEquals(state.panel.title, "prod.events.clicks")
+    assertEquals(state.status(clicks), Some(Loadable.Loading))
+    val (open, more) = run(state, Msg.Loaded(opened(clicksName), Right(clicksTable)))
+    assertEquals(more, List(Cmd.Load(Toy.Summary(clicksTable))))
+    assertEquals(open.status(clicks), Some(Loadable.Loading))
+    val described = run(open, Msg.Loaded(Toy.Summary(clicksTable), Right("a toy")))._1
+    assertEquals(lines(described.panel), List("a toy"))
+    assertEquals(described.status(clicks), None)
+  }
+
+  test("a table that cannot be opened says why, in its panel and in the tree") {
+    val failure = List("error: table not found: prod.events.clicks")
+    val (state, _) = run(atEvents, Msg.Pressed(Key.Down), Msg.Loaded(opened(clicksName), Left(failure)))
+    assertEquals(lines(state.panel), failure)
+    assertEquals(state.status(clicks), Some(Loadable.Failed(failure)))
+  }
+
+  test("moving off a table still opening cancels that load and forgets it") {
+    val (state, cmds) = run(atEvents, press(Key.Down, Key.Down)*)
+    assertEquals(
+      cmds,
+      List(
+        Cmd.Load(opened(clicksName)),
+        Cmd.Cancel(opened(clicksName)),
+        Cmd.Load(opened("prod.events.impressions"))
+      )
+    )
+    assertEquals(state.loads(opened(clicksName)), None)
+  }
+
+  test("coming back to a cancelled table opens it again") {
+    val (_, cmds) = run(atEvents, press(Key.Down, Key.Down, Key.Up)*)
+    assertEquals(cmds.count(_ == Cmd.Load(opened(clicksName))), 2)
+  }
+
+  test("an answer that lands after its cancellation is kept, and asks for nothing more") {
+    val (moved, _) = run(atEvents, press(Key.Down, Key.Down)*)
+    val (state, cmds) = run(moved, Msg.Loaded(opened(clicksName), Right(clicksTable)))
+    assertEquals(state.loads(opened(clicksName)), Some(Loadable.Loaded(clicksTable)))
+    assertEquals(cmds, Nil, "nobody is looking at clicks")
+  }
+
+  test("a table opens onto what its format puts below it, without loading any of it yet") {
+    assertEquals(atClicks.children(clicks), List(files, log))
+    assertEquals(atClicks.rows.map(_.node).filter(node => node == files || node == log), Vector(files, log))
+    assertEquals(atClicks.loads(Toy.Files(clicksTable)), None)
+  }
+
+  test("a table expanded before it has opened shows its children once it has") {
+    val (early, _) = run(atEvents, press(Key.Down, Key.Right)*)
+    assertEquals(early.children(clicks), Nil)
+    assert(early.expanded(clicks))
+    val (open, _) = run(early, Msg.Loaded(opened(clicksName), Right(clicksTable)))
+    assertEquals(open.children(clicks), List(files, log))
+  }
+
+  test("→ on an open node steps into its first child, which loads what it shows") {
+    val (state, cmds) = run(atClicks, Msg.Pressed(Key.Right))
+    assertEquals(state.selected, files)
+    // The table's own summary had not answered, and nothing on screen needs it any more.
+    assertEquals(cmds, List(Cmd.Cancel(Toy.Summary(clicksTable)), Cmd.Load(Toy.Files(clicksTable))))
+  }
+
+  test("a leaf ignores →") {
+    val (onLog, _) = run(atClicks, press(Key.Right, Key.Down)*)
+    assertEquals(onLog.selected, log)
+    assertEquals(Explorer.update(onLog, Msg.Pressed(Key.Right)), (onLog, Nil))
+  }
+
+  // -- moving back -----------------------------------------------------------
+
+  test("← on a closed node goes to its parent") {
+    assertEquals(run(atEvents, press(Key.Down, Key.Left)*)._1.selected, events)
+  }
+
+  test("← on an open node closes it and stays") {
+    val (state, _) = run(atEvents, Msg.Pressed(Key.Left))
+    assertEquals(state.selected, events)
+    assertEquals(state.expanded(events), false)
+    assert(!state.rows.exists(_.node == clicks))
+  }
+
+  test("the warehouse cannot be closed, and has no parent to go to") {
+    val (state, _) = run(atEvents, press(Key.Home, Key.Left)*)
+    assertEquals(state.selected, root)
+    assert(state.expanded(root))
+  }
+
+  test("the selection stops at the first and the last row") {
+    assertEquals(run(atEvents, press(Key.Home, Key.Up)*)._1.selected, root)
+    assertEquals(run(atEvents, press(Key.End, Key.Down)*)._1.selected, NamespaceNode(session, "staging"))
+  }
+
+  // -- files: handed to their format ------------------------------------------
+
+  test(
+    "a file in a format this build reads asks for what the format needs when selected; one it cannot read is a leaf"
+  ) {
+    val (onBlocks, cmds) = select(file("a.blk"), atFiles)
+    assertEquals(cmds, List(Cmd.Load(blocks.index)))
+    assert(onBlocks.isExpandable(file("a.blk")))
+    val (onPuffin, more) = select(file("c.puffin"), onBlocks)
+    val passing = Toy.BlockFile("b.blk", session).index
+    assertEquals(more, List(Cmd.Cancel(blocks.index), Cmd.Load(passing), Cmd.Cancel(passing)))
+    assert(!onPuffin.isExpandable(file("c.puffin")))
+    assertEquals(onPuffin.panel.tabs.map(_.name), List("File"))
+  }
+
+  test("an opened file keeps its format's load when the selection moves on") {
+    val (onBlocks, _) = select(file("a.blk"), atFiles)
+    val (expanded, _) = run(onBlocks, Msg.Pressed(Key.Right))
+    val (moved, cmds) = run(expanded, Msg.Pressed(Key.Down))
+    assertEquals(moved.selected, file("b.blk"))
+    assertEquals(cmds, List(Cmd.Load(Toy.BlockFile("b.blk", session).index)))
+    assertEquals(moved.loads(blocks.index), Some(Loadable.Loading))
+  }
+
+  test("an open node keeps the load its children come from after the selection leaves it") {
+    val loading = atFiles.copy(loads = atFiles.loads.removed(Toy.Files(clicksTable)).started(Toy.Files(clicksTable)))
+    val (moved, cmds) = run(loading, Msg.Pressed(Key.Down))
+    assertEquals(moved.selected, log)
+    assertEquals(cmds, List(Cmd.Load(Toy.Log(clicksTable))))
+    val closed = loading.copy(expanded = loading.expanded - files)
+    assertEquals(run(closed, Msg.Pressed(Key.Down))._2.head, Cmd.Cancel(Toy.Files(clicksTable)))
+  }
+
+  test("a file opens onto the parts its format finds in it, which here are leaves") {
+    val (open, _) = run(onFile, press(Key.Right, Key.Right)*)
+    assertEquals(open.children(file("a.blk")), List(0, 1, 2).map(Toy.Block(blocks, _)))
+    assertEquals(open.selected, Toy.Block(blocks, 0))
+    assert(!open.isExpandable(Toy.Block(blocks, 0)))
+    assertEquals(open.title(Toy.Block(blocks, 2)), "a.blk · block 2")
+    assertEquals(lines(run(open, press(Key.Down, Key.Down)*)._1.panel), List("30 bytes"))
+  }
+
+  test("a file its format cannot read is marked, and only the format's tabs say why") {
+    val failure = List("error: cannot read from storage")
+    val (onBlocks, _) = select(file("a.blk"), atFiles)
+    val (broken, _) = run(onBlocks, Msg.Loaded(blocks.index, Left(failure)))
+    assertEquals(broken.status(file("a.blk")), Some(Loadable.Failed(failure)))
+    assertEquals(broken.panel.tabs.map(_.name), List("File", "Blocks", "Index"))
+    assertEquals(lines(broken.panel, 1), failure)
+    assertEquals(lines(broken.panel, 0), List("a.blk"))
+  }
+
+  test("a format's tabs are there before its load answers, so the tab bar does not jump") {
+    val (onBlocks, _) = select(file("a.blk"), atFiles)
+    assertEquals(onBlocks.panel.tabs.map(_.name), List("File", "Blocks", "Index"))
+    assertEquals(lines(onBlocks.panel, 2), List("loading…"))
+  }
+
+  // -- tabs --------------------------------------------------------------------
+
+  test("Tab and Shift-Tab cycle through a panel's tabs") {
+    assertEquals(onFile.panel.tabs.map(_.name), List("File", "Blocks", "Index"))
+    assertEquals(run(onFile, press(Key.NextTab, Key.NextTab)*)._1.currentTab, 2)
+    assertEquals(run(onFile, Msg.Pressed(Key.PreviousTab))._1.currentTab, 2)
+    assertEquals(run(onFile, press(Key.NextTab, Key.NextTab, Key.NextTab)*)._1.currentTab, 0)
+  }
+
+  test("the chosen tab stays chosen on the next file, and falls back to the first where it is missing") {
+    val onIndex = run(onFile, press(Key.PreviousTab)*)._1
+    val (next, _) = run(onIndex, Msg.Pressed(Key.Down))
+    assertEquals(next.selected, file("b.blk"))
+    assertEquals(next.panel.tabs(next.currentTab).name, "Index")
+    val (onPuffin, _) = run(next, Msg.Pressed(Key.Down))
+    assertEquals(onPuffin.currentTab, 0)
+    assertEquals(onPuffin.tab, Some("Index"), "still the choice for the next file that has it")
+  }
+
+  test("switching tabs resets the scroll; a panel with one tab ignores Tab") {
+    val scrolled = onFile.copy(scroll = 3)
+    assertEquals(run(scrolled, Msg.Pressed(Key.NextTab))._1.scroll, 0)
+    assertEquals(run(atFiles, Msg.Pressed(Key.NextTab))._1, atFiles)
+  }
+
+  // -- scrolling and quitting ------------------------------------------------
+
+  test("Page Down stops at the last line of the tab, Page Up at the first") {
+    // A heading, a header row and 25 rows.
+    assertEquals(long.panel.tabs.head.height, 27)
+    assertEquals(run(long, press(Key.PageDown, Key.PageDown, Key.PageDown, Key.PageDown)*)._1.scroll, 26)
+    assertEquals(run(long, press(Key.PageDown, Key.PageUp, Key.PageUp)*)._1.scroll, 0)
+  }
+
+  test("moving the selection resets the scroll") {
+    assertEquals(run(long, press(Key.PageDown, Key.Down)*)._1.scroll, 0)
+  }
+
+  test("q stops the loop") {
+    assertEquals(run(atEvents, Msg.Pressed(Key.Quit))._1.running, false)
+  }

@@ -1,0 +1,211 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
+package io.github.visorgood.txd.iceberg
+
+import io.github.visorgood.txd.*
+import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
+import org.apache.iceberg.inmemory.InMemoryCatalog
+import org.apache.iceberg.types.Types
+import org.apache.iceberg.{PartitionSpec, Schema}
+
+import scala.jdk.CollectionConverters.*
+
+/** Iceberg's nodes in the tree: what each lists, is called and asks for — over made-up files, so
+  * nothing is read.
+  *
+  * The table is a real Iceberg table, in memory, because a node holds one; its files are not, so
+  * every case can be laid out exactly. The only file format registered is a stand-in named
+  * `parquet`: what is tested here is the handover to a file format, not Parquet, which its own
+  * module tests.
+  */
+class IcebergTreeSuite extends munit.FunSuite:
+
+  private val tableName = "staging.pageviews"
+
+  private val memory =
+    val catalog = InMemoryCatalog()
+    catalog.initialize("memory", Map.empty[String, String].asJava)
+    catalog.createNamespace(Namespace.of("staging"))
+    catalog
+
+  private val loaded =
+    val schema = Schema(Types.NestedField.required(1, "id", Types.LongType.get))
+    memory.createTable(TableIdentifier.parse(tableName), schema, PartitionSpec.unpartitioned)
+
+  private val registry =
+    Registry(List(HadoopConnector), List(IcebergFormat), List(StandIn), Nil, List(IcebergFailures, JvmFailures))
+  private val session = Session(IcebergCatalog(CatalogRef("memory", None), memory), registry)
+  private val table = IcebergTable(IcebergHandle(tableName, loaded), session)
+  private val root = table.root
+
+  /** Stands in for Parquet: two tabs, drawn from one load, and nothing below the file. */
+  private object StandIn extends FileFormat:
+    val name = "parquet"
+    def open(storage: Storage, path: String, hints: FileHints, session: Session): OpenFile = StandInFile(path, hints)
+
+  private final case class StandInFile(path: String, hints: FileHints) extends OpenFile:
+    def footer: StandInFooter = StandInFooter(path)
+    def needs(loads: Loads): List[Source[?]] = List(footer)
+    def feeds(loads: Loads): Option[Source[?]] = Some(footer)
+    def parts(loads: Loads): List[Node] = Nil
+    def tabs(loads: Loads): List[Tab] = List("Row groups", "Footer").map(Tab(_, Panels.pending(loads(footer))))
+
+  private final case class StandInFooter(path: String) extends Source[Int]:
+    def fetch(): Int = 0
+    def failure(error: Throwable): List[String] = List(error.getMessage)
+
+  // -- made-up files ---------------------------------------------------------
+
+  private val de = PartitionKey(0, "country=DE")
+  private val us = PartitionKey(1, "country=US/event_ts_day=2026-09-07")
+  private val dePath = "s3://lake/pageviews/data/country=DE/de.parquet"
+  private val usPath = "s3://lake/pageviews/data/country=US/event_ts_day=2026-09-07/us.parquet"
+  private val eqPath = "s3://lake/pageviews/data/country=DE/eq-deletes.parquet"
+  private val dvPath = "s3://lake/pageviews/data/country=DE/dv.puffin"
+
+  private def file(path: String, key: PartitionKey, content: Content = Content.Data, format: String = "parquet") =
+    FileRow(
+      content = content,
+      path = path,
+      format = format,
+      partition = key,
+      partitionValues =
+        if key == de then List(PartitionValue("country", "identity", "country", "DE"))
+        else
+          List(
+            PartitionValue("country", "identity", "country", "US"),
+            PartitionValue("event_ts_day", "day", "event_ts", "2026-09-07")
+          )
+      ,
+      recordCount = 100,
+      fileSizeInBytes = 1000,
+      columns = List(ColumnMetrics(1, "id", "long", false, Some(10), Some(100), Some(0), None, Some("1"), Some("100"))),
+      encrypted = false,
+      splitOffsets = Nil,
+      equalityIds = Nil,
+      sortOrderId = None,
+      dataSequenceNumber = Some(1),
+      fileSequenceNumber = Some(1),
+      firstRowId = None,
+      referencedDataFile = None,
+      contentOffset = None,
+      contentSizeInBytes = None
+    )
+
+  private val files = TableFiles(
+    snapshotId = Some(7),
+    specs = Map(0 -> "identity(country)", 1 -> "identity(country), day(event_ts)"),
+    // Out of order on purpose: the tree sorts.
+    files = Vector(
+      file(usPath, us),
+      file(eqPath, de, Content.EqualityDeletes),
+      file(dvPath, de, Content.DeletionVector, "puffin"),
+      file(dePath, de)
+    ),
+    deletesOf = Map(dePath -> List(eqPath, dvPath))
+  )
+
+  private val partitions = IcebergNode.Partitions(table)
+  private def partition(key: PartitionKey) = IcebergNode.Partition(table, key)
+  private def at(path: String) = IcebergNode.File(table, path)
+
+  /** Rooted at the table — any node can be a root — with its files read and the DE partition open. */
+  private val opened: Explorer =
+    val loads = Loads.empty.updated(IcebergSource.Files(table), Loadable.Loaded(files))
+    Explorer(root, loads, Set(root, partitions, partition(de)), partitions, None, 0, running = true)
+
+  private def select(node: Node, from: Explorer = opened): (Explorer, List[Cmd]) =
+    val rows = from.rows.map(_.node)
+    val steps = rows.indexOf(node) - rows.indexOf(from.selected)
+    assert(rows.contains(node), s"${node.toString} is not in the tree:\n${rows.mkString("\n")}")
+    Seq.fill(steps.abs)(Msg.Pressed(if steps > 0 then Key.Down else Key.Up)).foldLeft((from, List.empty[Cmd])) {
+      case ((state, asked), msg) =>
+        val (next, cmds) = Explorer.update(state, msg)
+        (next, asked ::: cmds)
+    }
+
+  private def lines(panel: Panel, tab: Int): List[String] =
+    View.lines(panel.tabs(tab), 200).toList.map(View.plain)
+
+  override def afterAll(): Unit = session.catalog.close()
+
+  // -- the table and its partitions ------------------------------------------
+
+  test("a table opens onto its partitions, history and refs, and its own panel is its description") {
+    assertEquals(
+      opened.children(root),
+      List(partitions, IcebergNode.Snapshots(table), IcebergNode.Refs(table))
+    )
+    assertEquals(opened.needs(root), List(IcebergSource.Description(table)))
+    assertEquals(opened.children(root).map(opened.label), List("partitions", "snapshots", "refs"))
+  }
+
+  test("partitions are listed by spec, then by value, each once however many files it has") {
+    assertEquals(opened.children(partitions), List(partition(de), partition(us)))
+  }
+
+  test("a partition lists its data files first, then its delete files, each by path") {
+    assertEquals(opened.children(partition(de)), List(dePath, dvPath, eqPath).map(at))
+  }
+
+  test("a partition is labelled by its values, unescaped, with the spec once the table has two") {
+    assertEquals(opened.label(partition(us)), "country=US/event_ts_day=2026-09-07")
+    assertEquals(opened.title(partition(us)), "staging.pageviews · country=US/event_ts_day=2026-09-07")
+    assertEquals(opened.hint(partition(us)), Some("spec 1"))
+    val single = files.copy(files = files.files.filter(_.partition == de))
+    val one = opened.copy(loads = Loads.empty.updated(IcebergSource.Files(table), Loadable.Loaded(single)))
+    assertEquals(one.hint(partition(de)), None)
+  }
+
+  test("a delete file is tagged in the tree with its kind, and coloured as one") {
+    assertEquals(opened.hint(at(eqPath)), Some("eq"))
+    assertEquals(opened.hint(at(dvPath)), Some("dv"))
+    assertEquals(opened.hint(at(dePath)), None)
+    assertEquals(List(eqPath, dePath).map(path => opened.tone(at(path))), List(Tone.Bad, Tone.Plain))
+  }
+
+  // -- files: handed to their format -------------------------------------------
+
+  test("selecting a file asks its format for what it needs; a Puffin file has no format here and cannot be opened") {
+    val (onData, cmds) = select(at(dePath))
+    assertEquals(cmds, List(Cmd.Load(StandInFooter(dePath))))
+    assert(onData.isExpandable(at(dePath)))
+    val (onDv, dvCmds) = select(at(dvPath), onData)
+    assertEquals(dvCmds, List(Cmd.Cancel(StandInFooter(dePath))))
+    assert(!onDv.isExpandable(at(dvPath)))
+    assertEquals(onDv.panel.tabs.map(_.name), List("File", "Columns", "Applies to"))
+  }
+
+  test("a data file has Iceberg's three tabs and then its format's; a delete file shows what it applies to") {
+    assertEquals(
+      select(at(dePath))._1.panel.tabs.map(_.name),
+      List("File", "Columns", "Deletes", "Row groups", "Footer")
+    )
+    assertEquals(
+      select(at(eqPath))._1.panel.tabs.map(_.name),
+      List("File", "Columns", "Applies to", "Row groups", "Footer")
+    )
+  }
+
+  test("a file its format cannot read is marked, and only the format's tabs say why") {
+    val failure = List("error: cannot read from storage")
+    val (onData, _) = select(at(dePath))
+    val (broken, _) = Explorer.update(onData, Msg.Loaded(StandInFooter(dePath), Left(failure)))
+    assertEquals(broken.status(at(dePath)), Some(Loadable.Failed(failure)))
+    assertEquals(lines(broken.panel, 3), failure)
+    assertEquals(lines(broken.panel, 0).head, "FILE")
+  }
+
+  test("the format is handed what the table knows of the file's columns, by field id") {
+    assertEquals(
+      table.openFile(files.byPath(dePath)),
+      Some(StandInFile(dePath, FileHints(Map(1 -> ColumnHint("id", "long")))))
+    )
+    assertEquals(table.openFile(files.byPath(dvPath)), None)
+  }
+
+  test("a file is titled by its table and its name") {
+    assertEquals(opened.title(at(dePath)), "staging.pageviews · de.parquet")
+    assertEquals(opened.label(at(dePath)), "de.parquet")
+  }

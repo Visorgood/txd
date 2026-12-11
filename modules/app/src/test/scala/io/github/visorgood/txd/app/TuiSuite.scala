@@ -1,0 +1,157 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
+package io.github.visorgood.txd.app
+
+import io.github.visorgood.txd.*
+import dev.tamboui.tui.event.{KeyCode, KeyEvent, KeyModifiers}
+import io.github.visorgood.txd.CatalogEntry.Kind
+import io.github.visorgood.txd.iceberg.*
+import io.github.visorgood.txd.parquet.{FooterSource, ParquetFile, ParquetFooter}
+import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
+import org.apache.iceberg.inmemory.InMemoryCatalog
+import org.apache.iceberg.types.Types
+import org.apache.iceberg.{PartitionSpec, Schema}
+
+import scala.jdk.CollectionConverters.*
+
+/** `Tui`: which keys mean what, and what a frame looks like, drawn into a buffer instead of a terminal. */
+class TuiSuite extends munit.FunSuite:
+
+  private val session = Toy.session()
+
+  private def listed(state: Explorer, namespace: Option[String], names: (String, Kind)*): Explorer =
+    Explorer.update(state, Msg.Loaded(Listing(session, namespace), Right(names.toList.map(CatalogEntry(_, _)))))._1
+
+  private val opened: Explorer =
+    val (start, _) = Explorer.start(CatalogRoot(session))
+    listed(start, None, "prod" -> Kind.Namespace, "orders" -> Kind.Table)
+
+  // -- keys ------------------------------------------------------------------
+
+  test("arrows move, Enter opens like →, and q, Esc and Ctrl-C all quit") {
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.UP)), Some(Key.Up))
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.ENTER)), Some(Key.Right))
+    assertEquals(Tui.keyOf(KeyEvent.ofChar('q')), Some(Key.Quit))
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.ESCAPE)), Some(Key.Quit))
+    assertEquals(Tui.keyOf(KeyEvent.ofChar('c', KeyModifiers.CTRL)), Some(Key.Quit))
+  }
+
+  test("the vi keys move too; any other letter means nothing") {
+    assertEquals(
+      List('h', 'j', 'k', 'l').map(c => Tui.keyOf(KeyEvent.ofChar(c))),
+      List(Key.Left, Key.Down, Key.Up, Key.Right).map(Some(_))
+    )
+    assertEquals(Tui.keyOf(KeyEvent.ofChar('x')), None)
+  }
+
+  test("Tab moves to the next tab and Shift-Tab to the previous one") {
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.TAB)), Some(Key.NextTab))
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.TAB, KeyModifiers.SHIFT)), Some(Key.PreviousTab))
+  }
+
+  // -- frames ----------------------------------------------------------------
+
+  test("the tree on the left, the selected node's panel on the right, the keys at the bottom") {
+    // A table is foldable too — it opens onto its partitions, history and refs.
+    assertEquals(
+      Tui.snapshot(opened, width = 60, height = 7),
+      List(
+        "╭ catalog ──────────╮╭ http://localhost:8181/catalog --ware╮",
+        "│▾ demo             ││CONTENTS  1 namespaces, 1 tables     │",
+        "│  ▸ prod           ││  NAME    KIND                       │",
+        "│  ▸ orders         ││  prod    namespace                  │",
+        "│                   ││  orders  table                      │",
+        "╰───────────────────╯╰─────────────────────────────────────╯",
+        " ↑↓ move  → open  ← back  Tab view  PgUp PgDn scroll  q quit"
+      )
+    )
+  }
+
+  test("a node waiting for its load is marked, and the status line says something is loading") {
+    val waiting = Explorer.update(opened, Msg.Pressed(Key.Down))._1 // prod: now being listed
+    val frame = Tui.snapshot(waiting, width = 80, height = 6)
+    assert(frame(2).contains("▸ prod …"), frame.mkString("\n"))
+    assert(frame.last.endsWith("loading…"), frame.mkString("\n"))
+  }
+
+  test("a failed load is marked in the tree and its failure fills the panel") {
+    val waiting = Explorer.update(opened, Msg.Pressed(Key.Down))._1
+    val broken = Explorer
+      .update(waiting, Msg.Loaded(Listing(session, Some("prod")), Left(List("error: cannot reach the catalog"))))
+      ._1
+    val frame = Tui.snapshot(broken, width = 80, height = 6)
+    assert(frame.exists(_.contains("▸ prod ✗")), frame.mkString("\n"))
+    assert(frame.exists(_.contains("error: cannot reach the catalog")), frame.mkString("\n"))
+  }
+
+  test("a panel with several tabs shows them in a bar above the current one") {
+    val table = Explorer.update(opened, Msg.Pressed(Key.End))._1
+    val described = Explorer
+      .update(table, Msg.Loaded(Opened(session, "orders"), Left(List("error: table not found: orders"))))
+      ._1
+    // A failure is one view, so no bar: the tab bar is for a node that has loaded.
+    assert(!Tui.snapshot(described, 100, 8).exists(_.contains("Overview")))
+    val file = TuiSuite.fileState()
+    val frame = Tui.snapshot(file, width = 120, height = 12)
+    assert(frame(1).contains("File │ Columns │ Deletes │ Row groups │ Footer"), frame.mkString("\n"))
+    assert(frame(2).contains("FILE"), frame.mkString("\n"))
+  }
+
+  test("a long file name is cut in the middle, keeping both ends") {
+    assertEquals(Tui.middle("00000-3-8b4c2d1e-aaaa-bbbb-cccc-0123456789ab-00001.parquet", 21), "00000-3-8b…01.parquet")
+    assertEquals(Tui.middle("short.parquet", 21), "short.parquet")
+  }
+
+  test("rows wider than the panel are clipped, not wrapped") {
+    val wide = listed(opened, None, ("x" * 200) -> Kind.Table, "second" -> Kind.Table)
+    val frame = Tui.snapshot(wide, width = 60, height = 7)
+    assert(frame(4).contains("second"), frame.mkString("\n"))
+  }
+
+object TuiSuite:
+
+  /** A Parquet data file of an Iceberg table selected, its footer read: a panel with every tab.
+    *
+    * The table is real, in memory, because the nodes hold one; its one file is made up.
+    */
+  def fileState(): Explorer =
+    val name = "staging.pageviews"
+    val path = "s3://lake/pageviews/data/de.parquet"
+    val memory = InMemoryCatalog()
+    memory.initialize("memory", Map.empty[String, String].asJava)
+    memory.createNamespace(Namespace.of("staging"))
+    val schema = Schema(Types.NestedField.required(1, "id", Types.LongType.get))
+    val loaded = memory.createTable(TableIdentifier.parse(name), schema, PartitionSpec.unpartitioned)
+    val session = Session(IcebergCatalog(CatalogRef("memory", None), memory), Modules.registry)
+    val table = IcebergTable(IcebergHandle(name, loaded), session)
+    val key = PartitionKey(0, "")
+    val row = FileRow(
+      Content.Data,
+      path,
+      "parquet",
+      key,
+      Nil,
+      10,
+      100,
+      Nil,
+      false,
+      Nil,
+      Nil,
+      None,
+      Some(1),
+      Some(1),
+      None,
+      None,
+      None,
+      None
+    )
+    val footer = ParquetFooter(100, 20, None, "unencrypted", Nil, Nil, Vector.empty)
+    val loads = Loads.empty
+      .updated(
+        IcebergSource.Files(table),
+        Loadable.Loaded(TableFiles(Some(1), Map(0 -> "unpartitioned"), Vector(row), Map.empty))
+      )
+      .updated(FooterSource(ParquetFile(table.storage, path, FileHints.none, session)), Loadable.Loaded(footer))
+    val open = Set(table.root, IcebergNode.Partitions(table), IcebergNode.Partition(table, key))
+    Explorer(table.root, loads, open, IcebergNode.File(table, path), None, 0, running = true)
