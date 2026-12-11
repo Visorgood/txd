@@ -161,7 +161,8 @@ position-delete file. Every other fixture table has metadata for files that do n
 To see it by hand — `staging.pageviews` is the table to open below its partitions:
 
 ```bash
-sbt stage "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"
+sbt stage
+sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"
 target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 ```
 
