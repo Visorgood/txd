@@ -152,7 +152,8 @@ Not scheduled — direction the ecosystem is moving, tracked so the design does 
 
 ## Licence
 
-Licensed under the [Apache License 2.0](LICENSE) — the same licence as Apache Iceberg itself.
+Copyright 2026 Viacheslav Inozemtsev. Licensed under the [Apache License 2.0](LICENSE) — the
+same licence as Apache Iceberg itself. Redistributions must keep the attribution in [NOTICE](NOTICE).
 
 Apache®, Apache Iceberg™ and the Apache Iceberg logo are trademarks of
 [The Apache Software Foundation](https://apache.org). This project is an independent tool for

@@ -171,6 +171,11 @@ Not yet established. To be filled in as decisions are made:
 - Effect abstraction – concrete `IO`, in `explore` only. No tagless final: there is one
   interpreter and nothing to abstract over yet
 - Output rendering – must support both human-readable and `--json` from the first command
+- Licence header – every source file starts with these two lines, new files included:
+  `// Copyright 2026 Viacheslav Inozemtsev` and `// SPDX-License-Identifier: Apache-2.0`, then a
+  blank line. Apache 2.0 obliges anyone who redistributes the code to keep such notices and the
+  contents of `NOTICE`; a file without one carries no attribution when copied on its own. Keep
+  the year at 2026, the year of first publication; do not bump it per edit.
 
 When referring to functionality, use the use-case IDs from `README.md` (`R1`–`R16` for read path,
 `W1`–`W10` for write path). They are stable identifiers and are used in issues and design notes.

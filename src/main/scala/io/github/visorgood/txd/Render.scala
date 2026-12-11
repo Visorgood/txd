@@ -1,3 +1,6 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
 package io.github.visorgood.txd
 
 import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}

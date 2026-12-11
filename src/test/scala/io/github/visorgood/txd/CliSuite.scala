@@ -1,3 +1,6 @@
+// Copyright 2026 Viacheslav Inozemtsev
+// SPDX-License-Identifier: Apache-2.0
+
 package io.github.visorgood.txd
 
 /** Parsing is separated from running, so it can be checked without touching a catalog. */
