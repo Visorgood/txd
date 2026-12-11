@@ -11,7 +11,11 @@ import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}
   * REST endpoint. A REST catalog holds several warehouses and so needs one named; a Hadoop
   * warehouse *is* the location, so there is nothing further to name.
   */
-final case class CatalogRef(location: String, warehouse: Option[String]):
+final case class CatalogRef(
+    location: String,
+    warehouse: Option[String],
+    storage: StorageAccess = StorageAccess.VendedCredentials
+):
 
   def kind: CatalogKind =
     if location.startsWith("http://") || location.startsWith("https://") then CatalogKind.Rest
@@ -28,6 +32,25 @@ final case class CatalogRef(location: String, warehouse: Option[String]):
 
 enum CatalogKind:
   case Hadoop, Rest
+
+/** How the client gets at a table's files once the catalog has said where they are.
+  *
+  * A catalog serves metadata; manifests and data files are read by the client, straight from
+  * object storage, with credentials from somewhere. The REST spec lets the client ask the catalog
+  * to arrange that, through the `X-Iceberg-Access-Delegation` header, in one of two ways — or the
+  * client brings keys of its own. Three strategies, then, of which one is built:
+  *
+  *   - `vended-credentials`: the catalog hands out short-lived keys scoped to the table, with
+  *     each `loadTable`;
+  *   - `remote-signing`: the catalog signs every storage request, and its keys never leave it;
+  *   - client-managed: keys from the client's own environment, nothing delegated.
+  *
+  * Each becomes a set of catalog properties in `Iceberg`, which is the only place that needs to
+  * know what Iceberg calls them. A local warehouse needs none of this; the strategy applies to
+  * REST catalogs only.
+  */
+enum StorageAccess:
+  case VendedCredentials
 
 /** One row of `ls`: something that lives in a catalog, named in full.
   *

@@ -21,7 +21,7 @@ the root package was `io.github.visorgood.icebergdoctor`.
 and REST catalogs. `explore` walks the same reads interactively, and goes below `metadata.json`
 where no command does yet: the live files of the current snapshot with their metrics and the
 deletes that apply to them (`R6`), grouped into partitions (`R7`), and a Parquet file's footer —
-row groups and column chunks — which is part of `R15`, planned for v0.3. 173 tests.
+row groups and column chunks — which is part of `R15`, planned for v0.3. 177 tests.
 Source lives in thirteen files under `src/main/scala/io/github/visorgood/txd/`:
 `Iceberg.scala` is the only place that calls the Iceberg Java API, `Parquet.scala` the only one
 that calls parquet-hadoop, `Model.scala` holds the domain types, `Cli.scala` parses,
@@ -32,9 +32,12 @@ loop and the loads, on Cats Effect and fs2) and `Tui.scala`, the only place that
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **A production catalog is one step away: credentials.** A REST catalog that asks for none —
-Lakekeeper in its default setup — works end to end for everything that reads `metadata.json`.
-Files and footers also need the storage itself: `s3://` needs `iceberg-aws` and credentials,
-vended by the catalog or taken from the environment. Hosted catalogs ask for an OAuth2 or bearer
+Lakekeeper in its default setup — works end to end. Files and footers in `s3://` are read with
+`S3FileIO` (iceberg-aws) and the keys the catalog vends with each table: `StorageAccess` in
+`Model.scala` is the strategy, and vended credentials are the one built. Still to come: the two
+other strategies — remote signing, and keys from the client's environment — and authentication
+to the catalog itself, which hosted catalogs require: an OAuth2 or bearer token (Polaris, Unity)
+or an AWS SigV4 signature (Glue, S3 Tables). Hosted catalogs ask for an OAuth2 or bearer
 token (Polaris, Unity) or an AWS SigV4 signature (Glue, S3 Tables), and the tool cannot send
 either yet. Without a catalog, `HadoopCatalog` still needs `version-hint.text`, which tables
 managed by REST or Glue do not have; `R13` (reading a `metadata.json` by path) is that way in.
@@ -249,8 +252,9 @@ Things that have already cost time, or will.
   `snapshots`, `refs` — needs no storage access over REST. The test server `RestCatalog` proves
   it: it hands the client `NoStorage`, a FileIO that throws on any file, and `RestSuite` checks
   that reading a manifest list does throw. `explore`'s files and footers are the first reads that
-  need a real FileIO, and with it object-store support and credential vending; `ExploreSuite`
-  checks that over `RestCatalog` they fail with that error in the panel. `RestCatalog` serves only
+  need a real FileIO; `ExploreSuite` checks that over `RestCatalog` they fail with that error in
+  the panel. `RestCatalog.serve` with `Storage.Vended` instead imposes no FileIO and sends a
+  table `config` — vended keys for `S3Server` — which is how `StorageSuite` reads over S3. `RestCatalog` serves only
   the routes the CLI calls and answers 501 to the rest, so a new command that needs a new route
   fails there until the route is added.
 - **sbt 2's thin client joins quoted commands into one.** `sbt "run ls …" "run describe …"`
@@ -269,6 +273,25 @@ Things that have already cost time, or will.
 - **The fixture writes real Parquet only for `staging.pageviews`.** `iceberg-data` and
   `iceberg-parquet` are test dependencies for that alone; the main code reads footers with
   parquet-hadoop directly. Every other fixture table points at files that do not exist.
+- **`iceberg-aws` brings no AWS SDK at all**, and `S3FileIO` needs more of it than S3. The SDK
+  is compile-only in its pom, so each module is named in `build.sbt`: `s3`, and also `kms` and
+  `sts` although neither service is called — `AwsProperties`, which every `S3FileIO` builds,
+  holds a KMS enum as a static default and converts assume-role tags to STS model objects in its
+  constructor. Without them the first `s3://` read fails with `NoClassDefFoundError`. The HTTP
+  client is the SDK's Apache 5 client (`apache5-client`), which is what Iceberg 1.12 configures
+  by default too. `iceberg-aws-bundle` would bring everything, at 69 MB.
+- **Iceberg's Java REST client asks for no access delegation unless told to.** A catalog property
+  named `header.<Name>` becomes an HTTP header on every request, which is how
+  `StorageAccess.VendedCredentials` sends `X-Iceberg-Access-Delegation: vended-credentials`.
+  Lakekeeper 0.14.1 decides for a client that sends nothing — vended credentials when the
+  warehouse has STS enabled, remote signing otherwise — and falls back the same way when the
+  method asked for is disabled (`generate_table_config` in its `service/storage/s3.rs`). The keys
+  arrive in the table's `config` and reach `S3FileIO` through the table's FileIO properties.
+- **`StorageSuite` runs S3 without S3.** `S3Server` is a JDK `HttpServer` answering the `HEAD`
+  and ranged `GET` that `S3FileIO` reads with, from what Iceberg's `InMemoryFileIO` holds — one
+  static map for the whole JVM, so a table written into an `InMemoryCatalog` under `s3://` is
+  served as written. It checks the access key and session token of each request, not the
+  signature.
 - **TamboUI's Panama backend is compiled for Java 22** (class version 66) and fails to load on
   JDK 21. Everything else in TamboUI targets Java 8. Use `tamboui-jline3-backend`.
 - **`iceberg-arrow` constrains the JDK.** It pulls in Arrow's Netty and unsafe allocators, which

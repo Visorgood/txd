@@ -4,9 +4,8 @@
 package io.github.visorgood.txd
 
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
-import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
+import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 import org.apache.iceberg.exceptions.{NoSuchNamespaceException, NoSuchTableException}
-import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.io.{FileIO, InputFile, OutputFile}
 import org.apache.iceberg.rest.RESTCatalogProperties.SnapshotMode
 import org.apache.iceberg.rest.responses.{
@@ -14,6 +13,7 @@ import org.apache.iceberg.rest.responses.{
   ConfigResponseParser,
   ErrorResponse,
   ErrorResponseParser,
+  LoadTableResponse,
   LoadTableResponseParser
 }
 import org.apache.iceberg.rest.{CatalogHandlers, RESTUtil}
@@ -21,6 +21,7 @@ import org.apache.iceberg.rest.{CatalogHandlers, RESTUtil}
 import java.net.{InetSocketAddress, URLDecoder}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentLinkedQueue
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 import scala.util.control.NonFatal
@@ -28,8 +29,9 @@ import scala.util.control.NonFatal
 /** A REST catalog in front of a [[Warehouse]], serving only the routes the CLI reads.
   *
   * Four routes of the REST spec — config, list namespaces, list tables, load table — answered
-  * by Iceberg's own `CatalogHandlers` over a `HadoopCatalog`. The client under test is the real
-  * `RESTCatalog` making real HTTP requests; only this end of the wire is ours.
+  * by Iceberg's own `CatalogHandlers` over a backend catalog: the `HadoopCatalog` of a
+  * [[Warehouse]], or any other. The client under test is the real `RESTCatalog` making real HTTP
+  * requests; only this end of the wire is ours.
   *
   * It imitates Lakekeeper where the CLI can tell the difference: a warehouse is chosen by name
   * through `/v1/config?warehouse=`, the answer carries a `prefix` that the client puts into
@@ -38,8 +40,13 @@ import scala.util.control.NonFatal
   * Any other route is a 501, so a command that starts calling something this does not serve
   * fails loudly rather than passing against a server that ignored the request.
   */
-final class RestCatalog private (server: HttpServer, backend: HadoopCatalog, val warehouse: String)
-    extends AutoCloseable:
+final class RestCatalog private (
+    server: HttpServer,
+    backend: RestCatalog.Backend,
+    val warehouse: String,
+    /** The `X-Iceberg-Access-Delegation` header of every `loadTable`, empty where none was sent. */
+    val delegations: ConcurrentLinkedQueue[String]
+) extends AutoCloseable:
 
   /** What a user passes as `<catalog>`: the server root, like Lakekeeper's `/catalog`. */
   val uri: String = s"http://127.0.0.1:${server.getAddress.getPort}/catalog"
@@ -53,17 +60,39 @@ final class RestCatalog private (server: HttpServer, backend: HadoopCatalog, val
 
 object RestCatalog:
 
+  type Backend = Catalog & SupportsNamespaces & AutoCloseable
+
+  /** What the server tells a client about reaching the tables' files. */
+  enum Storage:
+    /** `io-impl` is [[NoStorage]]: any file the client opens fails, naming it. */
+    case Refused
+
+    /** No FileIO is imposed, and this `config` goes out with every table: vended keys, say. */
+    case Vended(config: Map[String, String])
+
   /** Serves the warehouse in `dir` under the name `warehouse`, on a free port. */
-  def start(dir: Path, warehouse: String): RestCatalog =
-    val backend = Warehouse.open(dir)
+  def start(dir: Path, warehouse: String): RestCatalog = serve(Warehouse.open(dir), warehouse, Storage.Refused)
+
+  /** Serves `backend` under the name `warehouse`, on a free port, and closes it when closed. */
+  def serve(backend: Backend, warehouse: String, storage: Storage): RestCatalog =
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    server.createContext("/catalog", (exchange: HttpExchange) => respond(exchange, route(backend, warehouse, exchange)))
+    val delegations = ConcurrentLinkedQueue[String]()
+    server.createContext(
+      "/catalog",
+      (exchange: HttpExchange) => respond(exchange, route(backend, warehouse, storage, delegations, exchange))
+    )
     server.start()
-    new RestCatalog(server, backend, warehouse)
+    new RestCatalog(server, backend, warehouse, delegations)
 
   private final case class Reply(status: Int, body: String)
 
-  private def route(backend: HadoopCatalog, warehouse: String, exchange: HttpExchange): Reply =
+  private def route(
+      backend: Backend,
+      warehouse: String,
+      storage: Storage,
+      delegations: ConcurrentLinkedQueue[String],
+      exchange: HttpExchange
+  ): Reply =
     val uri = exchange.getRequestURI
     // Raw, not decoded: the levels of a namespace are joined by an encoded %1F, and decoding the
     // whole path first would turn that back into a character `split` cannot tell from a level.
@@ -73,10 +102,10 @@ object RestCatalog:
       (exchange.getRequestMethod, path) match
         case ("GET", List("v1", "config")) =>
           if query.get("warehouse").contains(warehouse) then
-            val config = ConfigResponse
-              .builder()
-              .withOverrides(Map("prefix" -> warehouse, "io-impl" -> classOf[NoStorage].getName).asJava)
-              .build()
+            val io = storage match
+              case Storage.Refused => Map("io-impl" -> classOf[NoStorage].getName)
+              case Storage.Vended(_) => Map.empty
+            val config = ConfigResponse.builder().withOverrides((Map("prefix" -> warehouse) ++ io).asJava).build()
             Reply(200, ConfigResponseParser.toJson(config))
           else
             // Lakekeeper's own wording and type; the client maps a 404 here, and only here, to
@@ -93,7 +122,13 @@ object RestCatalog:
 
         case ("GET", List("v1", `warehouse`, "namespaces", namespace, "tables", table)) =>
           val id = TableIdentifier.of(namespaceOf(namespace), RESTUtil.decodePathSegment(table))
-          Reply(200, LoadTableResponseParser.toJson(CatalogHandlers.loadTable(backend, id, SnapshotMode.ALL)))
+          delegations.add(Option(exchange.getRequestHeaders.getFirst("X-Iceberg-Access-Delegation")).getOrElse(""))
+          val loaded = CatalogHandlers.loadTable(backend, id, SnapshotMode.ALL)
+          val answer = storage match
+            case Storage.Refused => loaded
+            case Storage.Vended(config) =>
+              LoadTableResponse.builder().withTableMetadata(loaded.tableMetadata).addAllConfig(config.asJava).build()
+          Reply(200, LoadTableResponseParser.toJson(answer))
 
         case (method, _) =>
           error(501, "NotImplemented", s"this test server does not serve $method ${uri.getPath}")

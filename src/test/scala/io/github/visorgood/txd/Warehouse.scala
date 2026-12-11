@@ -118,13 +118,7 @@ object Warehouse:
           else if id == lineage then
             writeWithDeletes(catalog.buildTable(id, schema).withProperty(TableProperties.FORMAT_VERSION, "3").create())
           else if id == parquet then
-            writeParquet(
-              catalog
-                .buildTable(id, pageviews)
-                .withPartitionSpec(PartitionSpec.builderFor(pageviews).identity("country").build())
-                .withProperties(parquetProperties.asJava)
-                .create()
-            )
+            val _ = createPageviews(catalog, id)
           else
             // Discarded so this branch is Unit like the other; otherwise the loop element
             // type is inferred as `Unit | Table`.
@@ -245,6 +239,20 @@ object Warehouse:
     *
     * So the table has three partitions under two specs, and one delete file of each Parquet kind.
     */
+  /** `staging.pageviews` in any catalog: in this warehouse, or behind an S3 endpoint in a test.
+    *
+    * Every file goes through `table.io`, so whatever FileIO the catalog gives the table — local
+    * files here, memory under an `s3://` location in `StorageSuite` — holds the result.
+    */
+  def createPageviews(catalog: org.apache.iceberg.catalog.Catalog, id: TableIdentifier): Table =
+    val table = catalog
+      .buildTable(id, pageviews)
+      .withPartitionSpec(PartitionSpec.builderFor(pageviews).identity("country").build())
+      .withProperties(parquetProperties.asJava)
+      .create()
+    writeParquet(table)
+    table
+
   private def writeParquet(table: Table): Unit =
     val initial = table.spec
     val de =

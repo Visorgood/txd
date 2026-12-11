@@ -48,14 +48,29 @@ object Iceberg:
     * comes over HTTP. `loadTable` carries the table's metadata inline in the response, so
     * `describe`, `snapshots` and `refs` never open `metadata.json`, let alone a manifest.
     *
-    * The client still builds a FileIO — `ResolvingFileIO`, unless the catalog names another —
-    * but that picks an implementation only when the first file is read. The first command to
-    * read below `metadata.json` (R6, manifests) is where object-store support has to arrive.
+    * Files and footers do read storage. Each table gets its own FileIO, built from the catalog's
+    * properties plus the `config` the catalog sent with that table — where vended keys arrive.
+    * That FileIO is `ResolvingFileIO` unless the catalog names another, and it picks by scheme
+    * when the first file is read: `S3FileIO` from iceberg-aws for `s3://`.
     */
   private def restCatalog(ref: CatalogRef): RESTCatalog =
     val catalog = new RESTCatalog()
-    catalog.initialize("rest", (Map("uri" -> ref.location) ++ ref.warehouse.map("warehouse" -> _)).asJava)
+    val properties = Map("uri" -> ref.location) ++ ref.warehouse.map("warehouse" -> _) ++ storageProperties(ref.storage)
+    catalog.initialize("rest", properties.asJava)
     catalog
+
+  /** The catalog properties that carry out a [[StorageAccess]] strategy.
+    *
+    * A property named `header.<name>` is sent as an HTTP header on every request
+    * (`RESTUtil.configHeaders`). Iceberg's Java client sends no delegation header by default.
+    * Without one, Lakekeeper chooses for the client — vended credentials if the warehouse can mint
+    * them, remote signing if not; other catalogs may vend nothing. Asking explicitly makes the
+    * choice ours, and the same against every catalog.
+    */
+  private[txd] def storageProperties(access: StorageAccess): Map[String, String] = access match
+    case StorageAccess.VendedCredentials => Map(AccessDelegation -> "vended-credentials")
+
+  private[txd] val AccessDelegation = "header.X-Iceberg-Access-Delegation"
 
   private def hadoopCatalog(warehouse: String): HadoopCatalog =
     // Checked here rather than left to surface from a listing: Iceberg reports a missing

@@ -120,6 +120,8 @@ Rules the loop keeps:
 - `ViewSuite` — layout: column widths, shrinking, cutting, heights.
 - `PanelsSuite` — what panels say, built from the fixture's real files.
 - `FilesSuite`, `ParquetSuite` — the two new reads, `Iceberg.files` and `Parquet.footer`.
+- `StorageSuite` — the same reads from S3: a REST catalog vending keys, `S3FileIO` reading over
+  HTTP from a test S3 endpoint that checks which keys it was sent.
 - `TuiSuite` — keys, and whole frames drawn into a TamboUI `Buffer` and compared as text.
 - `ExploreSuite` — the real loop driven by a scripted screen: against a `HadoopCatalog`, from the
   warehouse down to one column chunk of a real Parquet file; against `RestCatalog`, where the
@@ -150,9 +152,11 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 
 ## Not yet
 
-- **Object storage.** Partitions, files and footers are read through the table's `FileIO`.
-  Local paths work; `s3://` needs `iceberg-aws` and credentials — from the catalog
-  (vended) or from the environment. Until then a REST catalog shows the storage error in the panel.
+- **Storage access is vended credentials only.** Partitions, files and footers are read through
+  the table's `FileIO`: local paths directly, `s3://` with `S3FileIO` and the keys a REST
+  catalog vends with each table. Remote signing and keys from the client's environment are the
+  other two `StorageAccess` strategies, not built yet; nor is authentication to the catalog.
+  When storage refuses, the panel shows the store's own answer (`Forbidden … Status Code: 403`).
 - **Everything below a table is held in memory.** One `Files` load keeps every live file with
   its column metrics: fine for thousands of files, not for millions. Reading manifest by manifest,
   on demand, is the fix when it is needed.

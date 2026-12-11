@@ -46,7 +46,8 @@ object Cli:
     (
       Opts.argument[String]("catalog"),
       Opts.option[String]("warehouse", "Which warehouse inside a REST catalog. Ignored for a path.").orNone
-    ).mapN(CatalogRef.apply).mapValidated {
+      // No flag for the storage strategy yet: there is one, and it is the default.
+    ).mapN((location, warehouse) => CatalogRef(location, warehouse)).mapValidated {
       case ref if ref.kind == CatalogKind.Rest && ref.warehouse.isEmpty =>
         Validated.invalidNel("a REST catalog needs --warehouse <name>")
       case ref => Validated.validNel(ref)

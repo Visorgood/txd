@@ -4,6 +4,7 @@ ThisBuild / organization := "io.github.visorgood"
 val icebergVersion = "1.12.0"
 val hadoopVersion  = "3.5.0"
 val tambouiVersion = "0.7.0"
+val awsSdkVersion  = "2.60.4"
 
 lazy val root = (project in file("."))
   .enablePlugins(JavaAppPackaging)
@@ -30,7 +31,17 @@ lazy val root = (project in file("."))
       "dev.tamboui"        %  "tamboui-jline3-backend" % tambouiVersion,
       // Parquet footers: row groups, column chunks, their statistics. The version Iceberg itself
       // uses, so the reader understands every file Iceberg writes.
-      "org.apache.parquet"  %  "parquet-hadoop"         % "1.17.1",
+      "org.apache.parquet" %  "parquet-hadoop"         % "1.17.1",
+      // `s3://` files: S3FileIO, which takes the keys a REST catalog vends with each table.
+      // iceberg-aws declares no AWS SDK dependency of its own — the SDK is the caller's choice —
+      // so the S3 module is named here rather than the 69 MB iceberg-aws-bundle.
+      "org.apache.iceberg" %  "iceberg-aws"            % icebergVersion,
+      // The one group id too long for the columns above. KMS and STS although neither is used:
+      // `AwsProperties`, which every S3FileIO builds, holds a KMS enum as a static default and
+      // turns its (empty) assume-role tags into STS model objects in its constructor.
+      "software.amazon.awssdk" % "s3"  % awsSdkVersion,
+      "software.amazon.awssdk" % "kms" % awsSdkVersion,
+      "software.amazon.awssdk" % "sts" % awsSdkVersion,
       // Silences SLF4J's "no providers were found" banner on every run.
       // Swap for a real backend once the tool has something worth logging.
       "org.slf4j"          %  "slf4j-nop"              % "2.0.20" % Runtime,

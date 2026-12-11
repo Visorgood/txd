@@ -10,6 +10,9 @@ import org.apache.iceberg.exceptions.{
   NotFoundException
 }
 
+import software.amazon.awssdk.awscore.exception.AwsServiceException
+import software.amazon.awssdk.core.exception.SdkClientException
+
 import java.io.{IOException, UncheckedIOException}
 import java.net.{ConnectException, SocketTimeoutException, UnknownHostException}
 import scala.util.control.NoStackTrace
@@ -64,6 +67,12 @@ object Failure:
     case failed: UnknownHostException => CatalogUnreachable(invocation.catalog.location, describe(failed))
     case failed: SocketTimeoutException => CatalogUnreachable(invocation.catalog.location, describe(failed))
     case failed: NotFoundException => StorageUnreadable(describe(failed))
+    // Object storage answering, but no: a 403 for keys it does not accept, a 404 for a bucket.
+    // The SDK's message already names the status and the service, so it is passed on whole.
+    case failed: AwsServiceException => StorageUnreadable(describe(failed))
+    // Object storage not answering at all: no route to the endpoint, or no credentials to sign
+    // with. Both are thrown before a request reaches the store.
+    case failed: SdkClientException => StorageUnreadable(describe(failed))
     case failed: UncheckedIOException => StorageUnreadable(describe(failed))
     case failed: IOException => StorageUnreadable(describe(failed))
 
