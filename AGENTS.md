@@ -85,6 +85,9 @@ sbt scalafmtCheckAll   # fail instead of rewriting — for CI
   Iceberg's metadata tables; write commands after Iceberg's operations.
 - `docs/tui.md` — `explore`: why a TUI, why TamboUI and only its immediate mode, the libraries
   that were weighed, the rules the event loop keeps, how loads are keyed and panels are built.
+- `docs/architecture.md` — the axes the tool varies along (catalog, table format, file format,
+  storage, scale), the seams between them, and the decisions that shape them; read before
+  adding a format, a store or a catalog.
 
 ## Intended architecture
 
@@ -113,6 +116,12 @@ Decided in principle, not yet implemented. Treat as direction, not as fact on di
   by hand. That wrapper is intentional, not accidental complexity – see below.
 
 ### Design constraints
+
+**Being generalised to every table format** (`docs/architecture.md`, decided 2026-12-11): each
+format is modelled, shown and named in its own terms — nothing is translated into another
+format's — and the axes (catalog, table format, file format, storage) become traits with one
+implementation per case. Until that skeleton lands, the constraints below describe Iceberg, the
+one format implemented; read "Iceberg" in them as "the format at hand".
 
 - **Command names are Iceberg names, spelled exactly.** Read commands take the names of Iceberg's
   metadata tables (`snapshots`, `manifests`, `files`, `partitions`, `refs`, `history`,
