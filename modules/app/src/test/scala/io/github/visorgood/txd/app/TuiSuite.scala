@@ -123,8 +123,8 @@ object TuiSuite:
     memory.createNamespace(Namespace.of("staging"))
     val schema = Schema(Types.NestedField.required(1, "id", Types.LongType.get))
     val loaded = memory.createTable(TableIdentifier.parse(name), schema, PartitionSpec.unpartitioned)
-    val session = Session(IcebergCatalog(CatalogRef("memory", None), memory), Modules.registry)
-    val table = IcebergTable(IcebergHandle(name, loaded), session)
+    val session = Session(IcebergConnection(CatalogRef("memory", None), memory), Modules.registry)
+    val table = IcebergTable(IcebergTableRef(name, loaded), session)
     val key = PartitionKey(0, "")
     val row = FileRow(
       Content.Data,
@@ -154,4 +154,4 @@ object TuiSuite:
       )
       .updated(FooterSource(ParquetFile(table.storage, path, FileHints.none, session)), Loadable.Loaded(footer))
     val open = Set(table.root, IcebergNode.Partitions(table), IcebergNode.Partition(table, key))
-    Explorer(table.root, loads, open, IcebergNode.File(table, path), None, 0, running = true)
+    Explorer(table.root, loads, open, IcebergNode.ContentFile(table, path), None, 0, running = true)

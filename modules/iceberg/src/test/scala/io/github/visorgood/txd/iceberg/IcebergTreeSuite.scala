@@ -35,16 +35,16 @@ class IcebergTreeSuite extends munit.FunSuite:
 
   private val registry =
     Registry(List(HadoopConnector), List(IcebergFormat), List(StandIn), Nil, List(IcebergFailures, JvmFailures))
-  private val session = Session(IcebergCatalog(CatalogRef("memory", None), memory), registry)
-  private val table = IcebergTable(IcebergHandle(tableName, loaded), session)
+  private val session = Session(IcebergConnection(CatalogRef("memory", None), memory), registry)
+  private val table = IcebergTable(IcebergTableRef(tableName, loaded), session)
   private val root = table.root
 
   /** Stands in for Parquet: two tabs, drawn from one load, and nothing below the file. */
   private object StandIn extends FileFormat:
     val name = "parquet"
-    def open(storage: Storage, path: String, hints: FileHints, session: Session): OpenFile = StandInFile(path, hints)
+    def open(storage: Storage, path: String, hints: FileHints, session: Session): File = StandInFile(path, hints)
 
-  private final case class StandInFile(path: String, hints: FileHints) extends OpenFile:
+  private final case class StandInFile(path: String, hints: FileHints) extends File:
     def footer: StandInFooter = StandInFooter(path)
     def needs(loads: Loads): List[Source[?]] = List(footer)
     def feeds(loads: Loads): Option[Source[?]] = Some(footer)
@@ -108,7 +108,7 @@ class IcebergTreeSuite extends munit.FunSuite:
 
   private val partitions = IcebergNode.Partitions(table)
   private def partition(key: PartitionKey) = IcebergNode.Partition(table, key)
-  private def at(path: String) = IcebergNode.File(table, path)
+  private def at(path: String) = IcebergNode.ContentFile(table, path)
 
   /** Rooted at the table — any node can be a root — with its files read and the DE partition open. */
   private val opened: Explorer =

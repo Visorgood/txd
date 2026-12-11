@@ -18,33 +18,33 @@ object Toy:
 
   val registry: Registry = Registry(Nil, List(Format), List(Blocks), Nil, List(JvmFailures))
 
-  def session(): Session = Session(Catalog(Map.empty), registry)
+  def session(): Session = Session(Connection(Map.empty), registry)
 
   /** Lists from a map; any name resolves to a toy table. */
-  final class Catalog(entries: Map[Option[String], List[CatalogEntry]]) extends OpenCatalog:
+  final class Connection(entries: Map[Option[String], List[CatalogEntry]]) extends CatalogConnection:
     def ref: CatalogRef = Toy.ref
     def list(namespace: Option[String]): List[CatalogEntry] = entries.getOrElse(namespace, Nil)
-    def resolve(table: String): TableHandle = Handle(table)
+    def resolve(table: String): TableRef = Ref(table)
     def close(): Unit = ()
 
-  final case class Handle(name: String) extends TableHandle:
+  final case class Ref(name: String) extends TableRef:
     def format: String = Format.name
     def location: String = s"mem://$name"
 
   object Format extends TableFormat:
     val name = "toy"
-    def open(handle: TableHandle, session: Session): OpenTable = Table(handle.name, session)
+    def open(ref: TableRef, session: Session): TableReader = Table(ref.name, session)
 
   /** No bytes anywhere: a toy file format never reads. */
   object NoStorage extends Storage:
     def length(path: String): Long = throw UnsupportedOperationException(path)
-    def open(path: String): SeekableInput = throw UnsupportedOperationException(path)
-    def list(prefix: String): List[StoredFile] = throw UnsupportedOperationException(prefix)
+    def open(path: String): SeekableInputStream = throw UnsupportedOperationException(path)
+    def list(prefix: String): List[FileInfo] = throw UnsupportedOperationException(prefix)
 
   // ---------------------------------------------------------------- the table format
 
-  final case class Table(name: String, session: Session) extends OpenTable:
-    def handle: TableHandle = Handle(name)
+  final case class Table(name: String, session: Session) extends TableReader:
+    def ref: TableRef = Ref(name)
     def root: Node = TableRoot(this)
 
   /** A one-line description: what the table's own panel shows. */
@@ -85,7 +85,7 @@ object Toy:
 
   /** A file: one tab of the table's own, then whatever its format adds, and its parts below it. */
   final case class FileNode(table: Table, path: String) extends Node:
-    private def opened(loads: Loads): Option[OpenFile] =
+    private def opened(loads: Loads): Option[File] =
       loads
         .loaded(Files(table))
         .flatMap(_.collectFirst { case (`path`, format) => format })
@@ -116,11 +116,11 @@ object Toy:
   /** Files made of blocks, listed in an index at the end: Parquet's shape, without Parquet. */
   object Blocks extends FileFormat:
     val name = "blocks"
-    def open(storage: Storage, path: String, hints: FileHints, session: Session): OpenFile = BlockFile(path, session)
+    def open(storage: Storage, path: String, hints: FileHints, session: Session): File = BlockFile(path, session)
 
   val BlockTabs: List[String] = List("Blocks", "Index")
 
-  final case class BlockFile(path: String, session: Session) extends OpenFile:
+  final case class BlockFile(path: String, session: Session) extends File:
     def index: Index = Index(this)
     def needs(loads: Loads): List[Source[?]] = List(index)
     def feeds(loads: Loads): Option[Source[?]] = Some(index)

@@ -30,7 +30,7 @@ implementations ← `app`, and no implementation depends on another.
 
 | Module | Package | What lives there |
 |---|---|---|
-| `core` | `io.github.visorgood.txd` | `Axes.scala`: one trait per axis — catalog, table format, file format, storage — with the `Registry` and the `Session`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (panels as values, pure), `Panels.scala` (shared panel pieces), `Render.scala` (CLI text), `Failure.scala` (exceptions in the user's terms, translated by each module). No format, no cloud. |
+| `core` | `io.github.visorgood.txd` | One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (panels as values, pure), `Panels.scala` (shared panel pieces), `Render.scala` (CLI text), `Failure.scala` (exceptions in the user's terms, translated by each module). No format, no cloud. |
 | `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala`, `IcebergRender.scala`, `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `aws` | `….txd.aws` | `AwsFailures.scala`; the AWS SDK and iceberg-aws, for `S3FileIO`. |
@@ -186,6 +186,15 @@ speed is not.** This changes what good help looks like here:
 
 Not yet established. To be filled in as decisions are made:
 
+- Names say what a thing is to the tool (`docs/architecture.md`, decision 2). An address is a
+  `…Ref` and a value: `CatalogRef`, `TableRef`. A factory is named for its axis:
+  `CatalogConnector`, `TableFormat`, `FileFormat`, `StorageProvider`. What it opens is named for
+  what it does: `CatalogConnection` (JDBC's `Driver.connect` → `Connection`), `TableReader`,
+  `File`, `Storage`. An implementation is prefixed with its format or library:
+  `IcebergConnection`, `IcebergTableRef`, `IcebergTable`, `ParquetFile`. `core` takes no name a
+  wrapped library uses for something else — Iceberg's `Table` and `Catalog` stay Iceberg's — but
+  does take a library's name for the same thing: `SeekableInputStream`, `FileInfo` and
+  `ContentFile` are Iceberg's.
 - Test framework – **`munit` 1.3.6**, plain `FunSuite` and `FunFixture`; `munit-cats-effect`
   2.2.1 (`CatsEffectSuite`, `ResourceFunFixture`) for tests that run the `explore` loop.
 - Tests live in the module that owns what they test. `core`'s use `Toy`: a catalog, a table

@@ -10,18 +10,18 @@ object IcebergFormat extends TableFormat:
 
   val name = "iceberg"
 
-  def open(handle: TableHandle, session: Session): OpenTable = handle match
-    case loaded: IcebergHandle => IcebergTable(loaded, session)
-    // The one downcast on this axis: a handle is opened by the format that named it.
+  def open(ref: TableRef, session: Session): TableReader = ref match
+    case loaded: IcebergTableRef => IcebergTable(loaded, session)
+    // The one downcast on this axis: a reference is opened by the format that made it.
     case other => throw IllegalArgumentException(s"${other.name} was not loaded by an Iceberg catalog")
 
 /** An Iceberg table, opened: what its nodes read, and the way down into its files. */
-final class IcebergTable(val handle: IcebergHandle, val session: Session) extends OpenTable:
+final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends TableReader:
 
-  def name: String = handle.name
+  def name: String = ref.name
 
   /** The table as the catalog loaded it. */
-  def loaded: org.apache.iceberg.Table = handle.table
+  def loaded: org.apache.iceberg.Table = ref.table
 
   def root: Node = IcebergNode.Table(this)
 
@@ -33,7 +33,7 @@ final class IcebergTable(val handle: IcebergHandle, val session: Session) extend
     * The format is a name, not a closed set — Iceberg's file formats are pluggable since 1.11 —
     * so a file in one this build does not know is shown as a file and nothing below it.
     */
-  def openFile(row: FileRow): Option[OpenFile] =
+  def openFile(row: FileRow): Option[File] =
     session.registry.fileFormat(row.format).map(_.open(storage, row.path, hints(row), session))
 
   /** What the table knows about the file's columns: their names and types now, by field id. */
@@ -124,15 +124,17 @@ object IcebergNode:
 
     override def children(loads: Loads): List[Node] =
       loadedFiles(loads).fold(Nil)(
-        _.byPartition.getOrElse(key, Vector.empty).toList.map(file => File(table, file.path))
+        _.byPartition.getOrElse(key, Vector.empty).toList.map(file => ContentFile(table, file.path))
       )
 
     def tabs(loads: Loads): List[Tab] = Panels.from(loads, files)(IcebergPanels.partition(_, key))
 
-  /** A content file. What is below it, and the tabs after Iceberg's own, come from its format. */
-  final case class File(table: IcebergTable, path: String) extends IcebergNode:
+  /** A data or delete file: Iceberg's `ContentFile`. What is below it, and the tabs after
+    * Iceberg's own, come from its file format.
+    */
+  final case class ContentFile(table: IcebergTable, path: String) extends IcebergNode:
     private def row(loads: Loads): Option[FileRow] = loadedFiles(loads).flatMap(_.byPath.get(path))
-    private def opened(loads: Loads): Option[OpenFile] = row(loads).flatMap(table.openFile)
+    private def opened(loads: Loads): Option[File] = row(loads).flatMap(table.openFile)
 
     def label(loads: Loads): String = path.substring(path.lastIndexOf('/') + 1)
     def title(loads: Loads): String = s"${table.name} · ${label(loads)}"

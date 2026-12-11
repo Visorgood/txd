@@ -118,8 +118,8 @@ final case class Listing(session: Session, namespace: Option[String]) extends So
   override def cancellable: Boolean = false
 
 /** A table, resolved by its catalog and opened by its format: the root of everything below it. */
-final case class Opened(session: Session, table: String) extends Source[OpenTable]:
-  def fetch(): OpenTable = session.open(table)
+final case class Opened(session: Session, table: String) extends Source[TableReader]:
+  def fetch(): TableReader = session.open(table)
   def failure(error: Throwable): List[String] = session.failure(error, table)
 
 /** The warehouse, or a namespace in it: a listing, shown as its children and as its panel. */

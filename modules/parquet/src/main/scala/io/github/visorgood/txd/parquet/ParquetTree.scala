@@ -9,7 +9,7 @@ import io.github.visorgood.txd.*
 object ParquetFormat extends FileFormat:
   val name = "parquet"
 
-  def open(storage: Storage, path: String, hints: FileHints, session: Session): OpenFile =
+  def open(storage: Storage, path: String, hints: FileHints, session: Session): File =
     ParquetFile(storage, path, hints, session)
 
 /** A Parquet file: its footer, read once, and the row groups and column chunks below it.
@@ -17,7 +17,7 @@ object ParquetFormat extends FileFormat:
   * A value: equal to any other made with the same arguments, so the footer it reads is a key the
   * explorer finds again from one frame to the next.
   */
-final case class ParquetFile(storage: Storage, path: String, hints: FileHints, session: Session) extends OpenFile:
+final case class ParquetFile(storage: Storage, path: String, hints: FileHints, session: Session) extends File:
 
   def footer: FooterSource = FooterSource(this)
   def name: String = path.substring(path.lastIndexOf('/') + 1)

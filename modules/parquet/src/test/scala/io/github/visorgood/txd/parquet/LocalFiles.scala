@@ -3,7 +3,7 @@
 
 package io.github.visorgood.txd.parquet
 
-import io.github.visorgood.txd.{SeekableInput, Storage, StoredFile}
+import io.github.visorgood.txd.{SeekableInputStream, Storage, FileInfo}
 import org.apache.parquet.example.data.simple.SimpleGroupFactory
 import org.apache.parquet.hadoop.example.ExampleParquetWriter
 import org.apache.parquet.io.LocalOutputFile
@@ -26,16 +26,16 @@ object LocalStorage extends Storage:
 
   def length(path: String): Long = Files.size(Path.of(path))
 
-  def open(path: String): SeekableInput =
+  def open(path: String): SeekableInputStream =
     val channel = Files.newByteChannel(Path.of(path))
     ChannelInput(channel)
 
-  def list(prefix: String): List[StoredFile] =
+  def list(prefix: String): List[FileInfo] =
     Using.resource(Files.list(Path.of(prefix)))(
-      _.iterator.asScala.toList.map(p => StoredFile(p.toString, Files.size(p)))
+      _.iterator.asScala.toList.map(p => FileInfo(p.toString, Files.size(p)))
     )
 
-  private final class ChannelInput(channel: SeekableByteChannel) extends SeekableInput:
+  private final class ChannelInput(channel: SeekableByteChannel) extends SeekableInputStream:
     def read(): Int =
       val one = ByteBuffer.allocate(1)
       if channel.read(one) <= 0 then -1 else one.get(0) & 0xff

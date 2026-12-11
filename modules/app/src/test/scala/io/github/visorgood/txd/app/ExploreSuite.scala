@@ -57,7 +57,7 @@ class ExploreSuite extends CatsEffectSuite:
     yield last
 
   /** The same loop over a catalog of the test's own, with every real module behind it. */
-  private def explore(catalog: Resource[IO, OpenCatalog], script: Step*): IO[Explorer] =
+  private def explore(catalog: Resource[IO, CatalogConnection], script: Step*): IO[Explorer] =
     catalog.use { opened =>
       for
         keys <- Queue.unbounded[IO, Msg]
@@ -201,7 +201,7 @@ class ExploreSuite extends CatsEffectSuite:
   warehouse.test("moving off a table mid-load interrupts the load, and its answer never lands") { dir =>
     val interrupted = new AtomicBoolean(false)
     val slow = Resource.fromAutoCloseable(
-      IO.blocking(IcebergCatalog(local(dir), SlowCatalog.open(dir, clicksName, interrupted)))
+      IO.blocking(IcebergConnection(local(dir), SlowCatalog.open(dir, clicksName, interrupted)))
     )
     def opening(state: Explorer) = state.loads(Opened(session(state), clicksName)).contains(Loadable.Loading)
     val script = toClicks ++ List(

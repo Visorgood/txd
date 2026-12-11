@@ -3,7 +3,7 @@
 
 package io.github.visorgood.txd.iceberg
 
-import io.github.visorgood.txd.{SeekableInput, Storage, StoredFile}
+import io.github.visorgood.txd.{SeekableInputStream, Storage, FileInfo}
 import org.apache.iceberg.io.{FileIO, SupportsPrefixOperations}
 
 import scala.jdk.CollectionConverters.*
@@ -18,9 +18,9 @@ final case class FileIOStorage(io: FileIO) extends Storage:
 
   def length(path: String): Long = io.newInputFile(path).getLength
 
-  def open(path: String): SeekableInput =
+  def open(path: String): SeekableInputStream =
     val stream = io.newInputFile(path).newStream()
-    new SeekableInput:
+    new SeekableInputStream:
       def read(): Int = stream.read()
       override def read(bytes: Array[Byte], offset: Int, length: Int): Int = stream.read(bytes, offset, length)
       override def close(): Unit = stream.close()
@@ -30,7 +30,7 @@ final case class FileIOStorage(io: FileIO) extends Storage:
   /** Every implementation the tool reaches through — `S3FileIO`, `HadoopFileIO`,
     * `ResolvingFileIO` — can list a prefix; an in-memory one cannot.
     */
-  def list(prefix: String): List[StoredFile] = io match
+  def list(prefix: String): List[FileInfo] = io match
     case prefixed: SupportsPrefixOperations =>
-      prefixed.listPrefix(prefix).asScala.toList.map(info => StoredFile(info.location, info.size))
+      prefixed.listPrefix(prefix).asScala.toList.map(info => FileInfo(info.location, info.size))
     case other => throw UnsupportedOperationException(s"${other.getClass.getSimpleName} cannot list $prefix")

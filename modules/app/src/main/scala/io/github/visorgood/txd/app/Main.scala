@@ -29,7 +29,7 @@ object Main:
 
   private def run(invocation: Invocation): Unit = invocation match
     case Invocation.Ls(target, namespace, limit) =>
-      Using.resource(Modules.registry.open(target))(catalog => printLimited(catalog.list(namespace), limit))
+      Using.resource(Modules.registry.connect(target))(catalog => printLimited(catalog.list(namespace), limit))
     case Invocation.Describe(target, table) =>
       iceberg(target, table)(opened => Iceberg.describe(opened.loaded, opened.name).lines.foreach(println))
     case Invocation.Snapshots(target, table, limit) =>
@@ -47,10 +47,10 @@ object Main:
     * tables; what they become for other formats is decided with those formats.
     */
   private def iceberg(target: CatalogRef, table: String)(read: IcebergTable => Unit): Unit =
-    Using.resource(Modules.registry.open(target)) { catalog =>
+    Using.resource(Modules.registry.connect(target)) { catalog =>
       Session(catalog, Modules.registry).open(table) match
         case opened: IcebergTable => read(opened)
-        case other => throw UnsupportedOperationException(s"$table is a ${other.handle.format} table, not Iceberg")
+        case other => throw UnsupportedOperationException(s"$table is a ${other.ref.format} table, not Iceberg")
     }
 
   /** `explore`, on whatever screen it is given.
@@ -60,7 +60,7 @@ object Main:
     */
   private[txd] def explore(target: CatalogRef, screen: Resource[IO, Screen]): IO[Explorer] =
     Resource
-      .fromAutoCloseable(IO.blocking(Modules.registry.open(target)))
+      .fromAutoCloseable(IO.blocking(Modules.registry.connect(target)))
       .flatMap(catalog => screen.map(catalog -> _))
       .use((catalog, screen) => Explore.loop(CatalogRoot(Session(catalog, Modules.registry)), screen))
 

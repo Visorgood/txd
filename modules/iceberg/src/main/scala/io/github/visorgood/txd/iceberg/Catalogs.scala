@@ -7,17 +7,17 @@ import io.github.visorgood.txd.*
 import org.apache.iceberg.Table
 import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
 
-/** An Iceberg catalog library behind the catalog axis: the factory for an [[IcebergCatalog]].
+/** An Iceberg catalog library behind the catalog axis: the factory for an [[IcebergConnection]].
   *
-  * The kinds differ only in how the Iceberg client is built (a Factory Method, [[connect]]);
+  * The kinds differ only in how the Iceberg client is built (a Factory Method, [[client]]);
   * listing and resolving are shared, because Iceberg's `Catalog` interface already is.
   */
 sealed trait IcebergConnector extends CatalogConnector:
 
   /** The Iceberg client itself, for the commands that read Iceberg directly. */
-  def connect(ref: CatalogRef): Iceberg.Client
+  def client(ref: CatalogRef): Iceberg.Client
 
-  def open(ref: CatalogRef): OpenCatalog = IcebergCatalog(ref, connect(ref))
+  def connect(ref: CatalogRef): CatalogConnection = IcebergConnection(ref, client(ref))
 
 object IcebergConnector:
 
@@ -31,7 +31,7 @@ object IcebergConnector:
 object HadoopConnector extends IcebergConnector:
   val name = "hadoop"
   def accepts(ref: CatalogRef): Boolean = !ref.isUri
-  def connect(ref: CatalogRef): Iceberg.Client = Iceberg.hadoop(ref.location)
+  def client(ref: CatalogRef): Iceberg.Client = Iceberg.hadoop(ref.location)
 
 /** Any server that speaks the Iceberg REST spec: Lakekeeper, Polaris, Gravitino, Nessie, …
   *
@@ -43,7 +43,7 @@ final case class RestConnector(access: StorageAccess = VendedCredentials, auth: 
     extends IcebergConnector:
   val name = "rest"
   def accepts(ref: CatalogRef): Boolean = ref.isUri
-  def connect(ref: CatalogRef): Iceberg.Client = Iceberg.rest(ref, auth.properties ++ access.properties)
+  def client(ref: CatalogRef): Iceberg.Client = Iceberg.rest(ref, auth.properties ++ access.properties)
 
 object RestConnector:
   /** A property named `header.<name>` is sent as that HTTP header on every request
@@ -78,13 +78,13 @@ case object Anonymous extends CatalogAuth:
 case object VendedCredentials extends StorageAccess:
   def properties: Map[String, String] = Map(RestConnector.AccessDelegation -> "vended-credentials")
 
-/** An Iceberg catalog, opened: listing and resolving through Iceberg's own client. */
-final class IcebergCatalog(val ref: CatalogRef, val client: Iceberg.Client) extends OpenCatalog:
+/** A connection to an Iceberg catalog: listing and resolving through Iceberg's own client. */
+final class IcebergConnection(val ref: CatalogRef, val client: Iceberg.Client) extends CatalogConnection:
 
   def list(namespace: Option[String]): List[CatalogEntry] =
     Iceberg.list(client, namespace.fold(Namespace.empty)(Iceberg.namespace))
 
-  def resolve(table: String): TableHandle = IcebergHandle(table, client.loadTable(TableIdentifier.parse(table)))
+  def resolve(table: String): TableRef = IcebergTableRef(table, client.loadTable(TableIdentifier.parse(table)))
 
   def close(): Unit = client.close()
 
@@ -94,6 +94,6 @@ final class IcebergCatalog(val ref: CatalogRef, val client: Iceberg.Client) exte
   * path with no catalog — will hand over a metadata location instead, and [[IcebergFormat]] will
   * load the table from that itself.
   */
-final case class IcebergHandle(name: String, table: Table) extends TableHandle:
+final case class IcebergTableRef(name: String, table: Table) extends TableRef:
   def format: String = IcebergFormat.name
   def location: String = table.location

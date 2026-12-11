@@ -41,7 +41,7 @@ object Iceberg:
   type Client = Catalog & SupportsNamespaces & AutoCloseable
 
   /** Opens `ref` with the default connectors: for fixtures and tests, which need no strategy. */
-  def open(ref: CatalogRef): Client = IcebergConnector.default(ref).connect(ref)
+  def open(ref: CatalogRef): Client = IcebergConnector.default(ref).client(ref)
 
   /** No Hadoop `Configuration` here: everything the read commands need from a REST catalog
     * comes over HTTP. `loadTable` carries the table's metadata inline in the response, so
