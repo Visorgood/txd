@@ -133,6 +133,22 @@ class ExploreSuite extends CatsEffectSuite:
     }
   }
 
+  warehouse.test("a table's directory, with no catalog, is the one table listed, and walks down to its files") { dir =>
+    val script = List(
+      Step(listed(None), Key.Down),
+      Step(described("pageviews"), Key.Right), // open it
+      Step(onTable("pageviews"), Key.Right), // into metadata, then down to partitions
+      Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
+      Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
+      Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
+      Step(listedFiles("pageviews"), Key.Quit)
+    )
+    explore(local(dir.resolve("staging/pageviews")), script*).map { last =>
+      val opened = table("pageviews")(last).get
+      assertEquals(last.loads.loaded(IcebergSource.Files(opened)).map(_.partitions.size), Some(3))
+    }
+  }
+
   warehouse.test("the walk goes on below a table, through real Parquet files, down to one column chunk") { dir =>
     val name = "staging.pageviews"
     def de(state: Explorer) =

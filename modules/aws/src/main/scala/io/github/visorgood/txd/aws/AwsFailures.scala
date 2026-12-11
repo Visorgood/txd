@@ -14,6 +14,9 @@ import software.amazon.awssdk.core.exception.SdkClientException
   * adds only this translation; the classes themselves reach the tool through Iceberg.
   */
 object AwsFailures extends FailureTranslation:
+  /** Iceberg's name for the client's region, which `-p` passes as it is. */
+  val Region = "client.region"
+
   def recognise(context: FailureContext): PartialFunction[Throwable, Failure] =
     // Object storage answering, but no. 401 and 403 are the keys refused — a fix in the
     // credentials, not in the path; anything else, a 404 for a bucket, say, is the store's own
@@ -21,6 +24,15 @@ object AwsFailures extends FailureTranslation:
     case failed: AwsServiceException if failed.statusCode == 401 || failed.statusCode == 403 =>
       Failure.AccessDenied("storage", Failure.describe(failed))
     case failed: AwsServiceException => Failure.StorageUnreadable(Failure.describe(failed))
-    // Object storage not answering at all: no route to the endpoint, or no credentials to sign
-    // with. Both are thrown before a request reaches the store.
+    // The client's own setup, missing before any request is made — the usual first try at a table
+    // by path (R13). The SDK lists every provider it asked; what to set is shorter.
+    case failed: SdkClientException if Option(failed.getMessage).exists(_.startsWith("Unable to load region")) =>
+      Failure.StorageUnreadable(s"no AWS region: set AWS_REGION, or pass -p ${AwsFailures.Region}=<region>")
+    case failed: SdkClientException if Option(failed.getMessage).exists(_.startsWith("Unable to load credentials")) =>
+      Failure.StorageUnreadable(
+        "no AWS credentials: set AWS_PROFILE or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, " +
+          "or pass -p s3.access-key-id=… -p s3.secret-access-key=…"
+      )
+    // Object storage not answering at all: no route to the endpoint, say. Thrown before a request
+    // reaches the store.
     case failed: SdkClientException => Failure.StorageUnreadable(Failure.describe(failed))

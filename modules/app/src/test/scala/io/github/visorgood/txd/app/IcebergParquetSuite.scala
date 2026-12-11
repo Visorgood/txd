@@ -102,7 +102,10 @@ class IcebergParquetSuite extends munit.FunSuite:
   test("a file that is not there fails as missing, not as unreadable storage") {
     val error = intercept[Exception](Parquet.footer(storage, s"${table.location}/data/missing.parquet"))
     val failure =
-      Main.failure(error, Invocation.Describe(CatalogRef.at(dir.toString), TableName.parse(Warehouse.parquet.toString)))
+      Main.failure(
+        error,
+        Invocation.Describe(CatalogRef.at(dir.toString), Some(TableName.parse(Warehouse.parquet.toString)))
+      )
     assert(failure.isInstanceOf[Failure.FileMissing], failure)
     assert(failure.toString.contains("missing.parquet"), failure)
   }

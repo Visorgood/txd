@@ -1,7 +1,9 @@
 # TUI
 
 `txd explore <catalog>` opens a catalog as a tree you walk with the keyboard, and shows
-the selected node in a panel beside it. The tree goes from the catalog down to a single column of
+the selected node in a panel beside it. The catalog can be a single table with none behind it — its
+directory or one of its metadata files, local or in S3 (`R13`; [cli.md](cli.md)) — and is then a
+catalog of that one table. The tree goes from the catalog down to a single column of
 a single row group, and to the pages in it:
 
 ```
@@ -232,10 +234,11 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 
 ## Not yet
 
-- **Storage access is vended credentials only.** Partitions, files and footers are read through
-  the table's `FileIO`: local paths directly, `s3://` with `S3FileIO` and the keys a REST
-  catalog vends with each table. Remote signing and keys from the client's environment are the
-  other two `AccessDelegation` strategies, not built yet; nor is authentication to the catalog.
+- **Through a catalog, storage access is vended credentials only.** Partitions, files and
+  footers are read through the table's `FileIO`: local paths directly, `s3://` with `S3FileIO`
+  and the keys a REST catalog vends with each table. A table by path is read with the client's
+  own keys instead. Remote signing and asking a catalog for no delegation are not built yet; nor
+  is authentication to the catalog.
   When storage refuses, the panel says `access denied by storage`, with the store's own answer
   (`Forbidden … Status Code: 403`) under it.
 - **Everything below a table is held in memory.** One `Files` load keeps every live file with

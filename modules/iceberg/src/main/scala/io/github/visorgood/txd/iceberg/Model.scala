@@ -124,7 +124,9 @@ final case class TableLayout(
     /** The same for partition fields, which have ids of their own from 1000 on. */
     lastPartitionId: Int,
     /** v3 table encryption: the keys `metadata.json` keeps, by id, with the key that wraps each. */
-    encryptionKeys: List[EncryptionKeyRow]
+    encryptionKeys: List[EncryptionKeyRow],
+    /** The `metadata.json` this is read from: what a catalog points at, or a path chose (R13). */
+    metadataFile: Option[String] = None
 )
 
 final case class EncryptionKeyRow(keyId: String, encryptedBy: Option[String])

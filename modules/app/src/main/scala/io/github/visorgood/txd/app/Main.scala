@@ -31,9 +31,11 @@ object Main:
   private def run(invocation: Invocation): Unit = invocation match
     case Invocation.Ls(target, namespace, limit) =>
       Using.resource(Modules.registry.connect(target))(catalog => printLimited(catalog.list(namespace), limit))
-    case Invocation.Describe(target, table) => print(target)(show(_, table, None, limit = 0))
-    case Invocation.Snapshots(target, table, limit) => print(target)(show(_, table, Some("snapshots"), limit))
-    case Invocation.Refs(target, table, limit) => print(target)(show(_, table, Some("refs"), limit))
+    case Invocation.Describe(target, table) => print(target)(session => show(session, named(session, table), None, 0))
+    case Invocation.Snapshots(target, table, limit) =>
+      print(target)(session => show(session, named(session, table), Some("snapshots"), limit))
+    case Invocation.Refs(target, table, limit) =>
+      print(target)(session => show(session, named(session, table), Some("refs"), limit))
     case Invocation.Explore(target) =>
       // The one command that runs on Cats Effect. The rest stay plain Scala until they need
       // concurrency of their own, so the runtime is entered here rather than in `main`.
@@ -56,6 +58,12 @@ object Main:
       (child, read(child, loads))
     }
     View.text(Panel(node.title(all), node.tabs(all)), limit)
+
+  /** The table named, or the one a catalog holds when it is a single table: a path (R13). */
+  private[txd] def named(session: Session, table: Option[TableName]): TableName =
+    table.getOrElse(session.catalog.list(Namespace.root) match
+      case List(CatalogEntry.TableEntry(only)) => only
+      case _ => throw FailureException(Failure.TableNotNamed(session.ref)))
 
   private def print(target: CatalogRef)(lines: Session => List[String]): Unit =
     Using.resource(Modules.registry.connect(target))(catalog =>

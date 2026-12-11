@@ -19,6 +19,12 @@ enum Failure:
   case TableNotFound(table: String, catalog: CatalogRef)
   case NamespaceNotFound(namespace: String, catalog: CatalogRef)
 
+  /** A command for one table, pointed at a catalog of many and given no name. */
+  case TableNotNamed(catalog: CatalogRef)
+
+  /** A location given as one table, where no table format finds its metadata (R13). */
+  case NoTable(location: String, formats: List[String])
+
   /** One case for both kinds: a directory that is not there, and a name the catalog rejects.
     * They are the same mistake — the warehouse named does not exist — and only the wording of
     * the advice differs, which is `Render`'s job, not this enum's.

@@ -61,10 +61,36 @@ txd ls /tmp/wh prod.events                                         # Hadoop: a d
 txd ls http://localhost:8181/catalog --warehouse demo prod.events  # REST: a URI
 ```
 
+**A table by path, no catalog** (`R13`, built). The location is one table's directory or one of
+its metadata files, local or in S3, and the table name is left out:
+
+```bash
+txd describe /tmp/wh/staging/pageviews                     # the current version
+txd snapshots /tmp/wh/staging/raw/metadata/v3.metadata.json  # exactly that version
+txd explore s3://lake/warehouse/events/clicks              # the client's own AWS keys
+txd explore s3://minio-bucket/clicks -p s3.endpoint=http://localhost:9000 \
+  -p s3.path-style-access=true -p client.region=us-east-1
+```
+
+Without a metadata file named, the current one is what `version-hint.text` names, or else the one
+with the highest number. The table is read-only: nothing can commit to it. S3 is reached with the
+AWS SDK's default chain — `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `~/.aws` — or with keys passed as
+`-p s3.access-key-id=… -p s3.secret-access-key=…`. A local directory where no format finds a
+table is taken as a warehouse instead; `--type path` insists on a table:
+
+```
+$ txd describe /tmp/wh/staging
+error: name a table: /tmp/wh/staging is a catalog, not one table
+       list what is there: txd ls /tmp/wh/staging
+$ txd describe /tmp/wh/staging --type path
+error: no table at /tmp/wh/staging
+       no iceberg metadata there: name a table's directory, or a metadata file in it
+```
+
 A REST catalog serves several warehouses and needs `--warehouse` to pick one; a directory *is*
 its warehouse, and the flag is ignored there.
 
-`--type` names the connector when the location does not tell — `hadoop` or `rest` in this build —
+`--type` names the connector when the location does not tell — `path`, `hadoop` or `rest` in this build —
 and `-p key=value`, repeatable, passes any other property to it: the catalog's own settings, or
 its credentials until profiles hold them. A type this build lacks is an error that lists the ones
 it has.

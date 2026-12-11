@@ -21,12 +21,23 @@ class CliSuite extends munit.FunSuite:
   test("describe takes a warehouse and a table") {
     assertEquals(
       Cli.parse(List("describe", "/tmp/wh", "prod.events.clicks")),
-      Right(Invocation.Describe(at("/tmp/wh"), TableName.parse("prod.events.clicks")))
+      Right(Invocation.Describe(at("/tmp/wh"), Some(TableName.parse("prod.events.clicks"))))
+    )
+  }
+
+  test("the table is optional: a table's directory or metadata file is one table already (R13)") {
+    assertEquals(
+      Cli.parse(List("describe", "/tmp/wh/prod/events/clicks")),
+      Right(Invocation.Describe(at("/tmp/wh/prod/events/clicks"), None))
+    )
+    assertEquals(
+      Cli.parse(List("snapshots", "s3://lake/clicks/metadata/v3.metadata.json", "-n", "2")),
+      Right(Invocation.Snapshots(at("s3://lake/clicks/metadata/v3.metadata.json"), None, 2))
     )
   }
 
   test("a missing argument is an error, not a crash") {
-    val help = Cli.parse(List("describe", "/tmp/wh")).left.getOrElse(fail("expected a failure"))
+    val help = Cli.parse(List("describe")).left.getOrElse(fail("expected a failure"))
     assert(help.errors.nonEmpty, help.toString)
   }
 
@@ -50,14 +61,14 @@ class CliSuite extends munit.FunSuite:
   test("snapshots takes a warehouse, a table and a limit") {
     assertEquals(
       Cli.parse(List("snapshots", "/tmp/wh", "prod.events.clicks", "-n", "3")),
-      Right(Invocation.Snapshots(at("/tmp/wh"), TableName.parse("prod.events.clicks"), 3))
+      Right(Invocation.Snapshots(at("/tmp/wh"), Some(TableName.parse("prod.events.clicks")), 3))
     )
   }
 
   test("refs takes a warehouse, a table and a limit") {
     assertEquals(
       Cli.parse(List("refs", "/tmp/wh", "prod.events.clicks")),
-      Right(Invocation.Refs(at("/tmp/wh"), TableName.parse("prod.events.clicks"), Cli.DefaultLimit))
+      Right(Invocation.Refs(at("/tmp/wh"), Some(TableName.parse("prod.events.clicks")), Cli.DefaultLimit))
     )
   }
 

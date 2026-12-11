@@ -49,7 +49,8 @@ object IcebergPanels:
       "",
       List(
         Fact("format version", Cell(layout.formatVersion.toString, Tone.Number)),
-        Fact("location", Cell(layout.location, Tone.Path)),
+        Fact("location", Cell(layout.location, Tone.Path))
+      ) ::: layout.metadataFile.map(path => Fact("metadata file", Cell(name(path), Tone.Path))).toList ::: List(
         Fact("uuid", Cell.dim(layout.uuid)),
         Fact("last updated", Cell(Render.at(layout.lastUpdatedMs))),
         Fact(

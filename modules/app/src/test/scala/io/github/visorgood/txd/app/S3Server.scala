@@ -18,7 +18,8 @@ import scala.util.Using
 /** An S3 endpoint for tests, serving what Iceberg's `InMemoryFileIO` holds.
   *
   * Only what `S3FileIO` reads with: `HEAD` for an object's length, `GET` for the whole object or
-  * a byte range. Path-style addressing, `/<bucket>/<key>`, as MinIO and its forks are reached.
+  * a byte range, and `ListObjectsV2` for the objects under a prefix — what finds a table with no
+  * catalog. Path-style addressing, `/<bucket>/<key>`, as MinIO and its forks are reached.
   * The objects are the ones a catalog wrote through `InMemoryFileIO` under `s3://` locations —
   * that FileIO keeps every file in one static map — so a table written there is readable here by
   * a real `S3FileIO`, over real HTTP, with the AWS SDK doing everything it does against S3.
@@ -52,8 +53,11 @@ final class S3Server private (server: HttpServer, keys: S3Server.Keys):
     requests.add(request)
     val location = s"s3://$path"
     val head = request.method == "HEAD"
+    val query = S3Server.queryOf(exchange.getRequestURI.getRawQuery)
     if !request.accessKeyId.contains(keys.accessKeyId) || !request.sessionToken.contains(keys.sessionToken) then
       error(exchange, 403, "AccessDenied", "Access Denied", head)
+    else if query.get("list-type").contains("2") then
+      list(exchange, path.stripSuffix("/"), query.getOrElse("prefix", ""))
     else if !files.fileExists(location) then
       error(exchange, 404, "NoSuchKey", "The specified key does not exist.", head)
     else
@@ -74,6 +78,26 @@ final class S3Server private (server: HttpServer, keys: S3Server.Keys):
           case Some((from, to)) =>
             out.set("Content-Range", s"bytes $from-$to/${bytes.length}")
             send(exchange, 206, bytes.slice(from.toInt, to.toInt + 1))
+
+  /** One page holding every key: nothing here has a thousand objects under one prefix. */
+  private def list(exchange: HttpExchange, bucket: String, prefix: String): Unit =
+    val modified = DateTimeFormatter.ISO_INSTANT.format(java.time.Instant.now)
+    val contents = S3Server.stored
+      .filter((location, _) => location.startsWith(s"s3://$bucket/$prefix"))
+      .toList
+      .sortBy(_._1)
+      .map { (location, bytes) =>
+        val key = location.stripPrefix(s"s3://$bucket/")
+        s"<Contents><Key>${S3Server.xml(key)}</Key><LastModified>$modified</LastModified>" +
+          s"<ETag>&quot;${Integer.toHexString(java.util.Arrays.hashCode(bytes))}&quot;</ETag>" +
+          s"<Size>${bytes.length}</Size><StorageClass>STANDARD</StorageClass></Contents>"
+      }
+    val body =
+      s"""<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">""" +
+        s"<Name>$bucket</Name><Prefix>${S3Server.xml(prefix)}</Prefix><KeyCount>${contents.size}</KeyCount>" +
+        s"<MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>${contents.mkString}</ListBucketResult>"
+    exchange.getResponseHeaders.set("Content-Type", "application/xml")
+    send(exchange, 200, body.getBytes(UTF_8))
 
   private def error(exchange: HttpExchange, status: Int, code: String, message: String, head: Boolean): Unit =
     exchange.getResponseHeaders.set("Content-Type", "application/xml")
@@ -133,3 +157,22 @@ object S3Server:
     }
 
   extension (requests: ConcurrentLinkedQueue[Request]) def all: List[Request] = requests.asScala.toList
+
+  /** Every file `InMemoryFileIO` holds, by location. It has no way to list them, so its one map is
+    * read directly: a private field of a library class, acceptable in a test fixture only.
+    */
+  private def stored: Map[String, Array[Byte]] =
+    val field = classOf[InMemoryFileIO].getDeclaredField("IN_MEMORY_FILES")
+    field.setAccessible(true)
+    field.get(null).asInstanceOf[java.util.Map[String, Array[Byte]]].asScala.toMap
+
+  private def queryOf(raw: String): Map[String, String] =
+    Option(raw).toList
+      .flatMap(_.split('&'))
+      .map(_.split("=", 2))
+      .map(parts => decode(parts(0)) -> parts.lift(1).fold("")(decode))
+      .toMap
+
+  private def decode(text: String) = java.net.URLDecoder.decode(text, UTF_8)
+
+  private def xml(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

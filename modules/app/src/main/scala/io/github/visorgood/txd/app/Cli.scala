@@ -11,9 +11,9 @@ import io.github.visorgood.txd.{CatalogRef, Namespace, TableName, Txd}
 /** A parsed command line. Kept separate from running it so parsing can be tested on its own. */
 enum Invocation:
   case Ls(catalog: CatalogRef, namespace: Namespace, limit: Int)
-  case Describe(catalog: CatalogRef, table: TableName)
-  case Snapshots(catalog: CatalogRef, table: TableName, limit: Int)
-  case Refs(catalog: CatalogRef, table: TableName, limit: Int)
+  case Describe(catalog: CatalogRef, table: Option[TableName])
+  case Snapshots(catalog: CatalogRef, table: Option[TableName], limit: Int)
+  case Refs(catalog: CatalogRef, table: Option[TableName], limit: Int)
   case Explore(catalog: CatalogRef)
 
   /** Abstract here, implemented by every case's `catalog` parameter. */
@@ -25,9 +25,9 @@ enum Invocation:
     */
   def subject: String = this match
     case Ls(_, namespace, _) => namespace.toString
-    case Describe(_, table) => table.toString
-    case Snapshots(_, table, _) => table.toString
-    case Refs(_, table, _) => table.toString
+    case Describe(_, table) => table.fold("")(_.toString)
+    case Snapshots(_, table, _) => table.fold("")(_.toString)
+    case Refs(_, table, _) => table.fold("")(_.toString)
     case Explore(_) => ""
 
 object Cli:
@@ -46,7 +46,7 @@ object Cli:
     (
       Opts.argument[String]("catalog"),
       Opts.option[String]("warehouse", "Which warehouse inside a REST catalog. Ignored for a path.").orNone,
-      Opts.option[String]("type", "Which kind of catalog, when the location does not say: hadoop, rest.").orNone,
+      Opts.option[String]("type", "Which kind of catalog, when the location does not say: path, hadoop, rest.").orNone,
       Opts
         .options[String]("property", "A property for the catalog's client, as key=value. Repeatable.", short = "p")
         .orEmpty
@@ -64,11 +64,15 @@ object Cli:
     case Array(key, value) if key.nonEmpty => Validated.validNel(key -> value)
     case _ => Validated.invalidNel(s"expected key=value, got: $text")
 
-  private val table: Opts[TableName] =
-    Opts.argument[String]("table").mapValidated { text =>
-      val name = TableName.parse(text)
-      if name.name.isEmpty then Validated.invalidNel(s"not a table name: $text") else Validated.validNel(name)
-    }
+  /** Optional: a catalog that is one table — a table's directory, a metadata file — needs no name. */
+  private val table: Opts[Option[TableName]] =
+    Opts
+      .argument[String]("table")
+      .mapValidated { text =>
+        val name = TableName.parse(text)
+        if name.name.isEmpty then Validated.invalidNel(s"not a table name: $text") else Validated.validNel(name)
+      }
+      .orNone
 
   private val ls =
     Opts.subcommand("ls", "List what sits directly inside a namespace, one level only.") {

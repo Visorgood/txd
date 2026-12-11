@@ -39,6 +39,13 @@ class LocalStorageSuite extends munit.FunSuite:
     assertEquals(LocalStorage.list(root.resolve("nothing-here").toString).toList, Nil)
   }
 
+  dir.test("Hadoop's checksums beside each file are left out, as Hadoop leaves them out") { root =>
+    val _ = Files.write(root.resolve("data/.a.parquet.crc"), Array[Byte](1, 2))
+    val _ = Files.write(root.resolve("data/a.crc"), Array[Byte](1))
+    val listed = LocalStorage.list(root.resolve("data").toString).map(file => Path.of(file.path).getFileName.toString)
+    assertEquals(listed.toSet, Set("a.parquet", "b.parquet", "a.crc"))
+  }
+
   dir.test("a file reads from any position, by path or by file: URI") { root =>
     val file = root.resolve("data/day=1/a.parquet")
     for location <- List(file.toString, file.toUri.toString) do

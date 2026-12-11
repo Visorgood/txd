@@ -14,8 +14,12 @@ object IcebergFormat extends TableFormat:
 
   def open(ref: TableRef, session: Session): TableReader = ref match
     case loaded: IcebergTableRef => IcebergTable(loaded, session)
-    // The one downcast on this axis: a reference is opened by the format that made it.
+    case located: LocatedTableRef => IcebergTable(IcebergPath.load(located, session), session)
+    // The one downcast on this axis: a reference is opened by the format that made it, or found
+    // by a path, where the format reads its own metadata.
     case other => throw IllegalArgumentException(s"${other.name.toString} was not loaded by an Iceberg catalog")
+
+  override def detect(storage: Storage, location: String): Boolean = IcebergPath.detect(storage, location)
 
 /** An Iceberg table, opened: what its nodes read, and the way down into its files. */
 final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends TableReader:
@@ -28,8 +32,12 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
 
   def root: Node = IcebergNode.Table(this)
 
-  /** The table's own FileIO, which every file below is read through. */
-  lazy val storage: Storage = FileIOStorage(loaded.io)
+  /** The table's own FileIO, which every file below is read through; for a table found by path,
+    * the store the tool opened itself.
+    */
+  lazy val storage: Storage = loaded.io match
+    case adapted: StorageFileIO => adapted.storage
+    case io => FileIOStorage(io)
 
   /** The file as its format reads it, when this build has a reader for that format.
     *

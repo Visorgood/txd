@@ -90,6 +90,16 @@ object Render:
           problem(s"namespace not found: $namespace"),
           advice(s"list what is there: ${lsCommand(catalog, Failure.parentOf(namespace))}")
         )
+      case Failure.TableNotNamed(catalog) =>
+        List(
+          problem(s"name a table: ${catalog.label} is a catalog, not one table"),
+          advice(s"list what is there: ${lsCommand(catalog, "")}")
+        )
+      case Failure.NoTable(location, formats) =>
+        List(
+          problem(s"no table at $location"),
+          advice(s"no ${formats.mkString(" or ")} metadata there: name a table's directory, or a metadata file in it")
+        )
       case Failure.WarehouseNotFound(catalog) =>
         catalog.uri match
           case Some(server) =>

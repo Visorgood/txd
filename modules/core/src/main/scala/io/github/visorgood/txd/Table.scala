@@ -23,11 +23,27 @@ trait TableRef:
     */
   def properties: Map[String, String] = Map.empty
 
+/** A table found by where it is, not by a catalog: a directory, or a file of its metadata. Its
+  * format opens it by reading its own metadata there (R13).
+  */
+final case class LocatedTableRef(
+    name: TableName,
+    format: String,
+    location: String,
+    override val properties: Map[String, String] = Map.empty
+) extends TableRef
+
 /** A table format, and the factory for its tables. */
 trait TableFormat:
   /** As references name it: `iceberg`. */
   def name: String
   def open(ref: TableRef, session: Session): TableReader
+
+  /** Whether the table at `location` is in this format, by its layout: Iceberg's `metadata/`,
+    * Delta's `_delta_log/`. For a table found by path, with no catalog to say. A format that
+    * cannot tell says no.
+    */
+  def detect(storage: Storage, location: String): Boolean = false
 
 /** A table, opened in its format's own terms, ready to be read. The rest of the tool reaches it
   * through `root`; nothing is read until a node below it asks.

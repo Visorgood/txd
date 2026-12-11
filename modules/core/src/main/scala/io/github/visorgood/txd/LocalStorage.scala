@@ -27,6 +27,10 @@ object LocalStorage extends StorageProvider, Storage:
 
   /** Walked whole, then handed out: a local directory is small, and the walk holds a handle that
     * must be closed. A prefix that is not there lists nothing, as it does on an object store.
+    *
+    * Without Hadoop's checksums: its local file system writes a `.<name>.crc` beside every file
+    * it writes and leaves them out of its own listings, so a table Spark or Iceberg wrote locally
+    * lists here as it does there — and a checksum is never taken for an orphan.
     */
   def list(prefix: String): Iterator[FileInfo] =
     val root = pathOf(prefix)
@@ -35,11 +39,16 @@ object LocalStorage extends StorageProvider, Storage:
       Using
         .resource(Files.walk(root)) { paths =>
           paths.iterator.asScala
-            .filter(Files.isRegularFile(_))
+            .filter(file => Files.isRegularFile(file) && !LocalStorage.isChecksum(file))
             .map(file => FileInfo(file.toString, Files.size(file), Some(Files.getLastModifiedTime(file).toInstant)))
             .toList
         }
         .iterator
+
+  /** As Hadoop's `ChecksumFileSystem` tells one: a hidden file ending in `.crc`. */
+  private def isChecksum(file: Path): Boolean =
+    val name = file.getFileName.toString
+    name.startsWith(".") && name.endsWith(".crc")
 
   private def pathOf(location: String): Path =
     if location.startsWith("file:") then Path.of(URI.create(location)) else Path.of(location)

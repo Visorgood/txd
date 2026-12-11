@@ -145,6 +145,7 @@ object Iceberg:
       lastSequenceNumber = Option.when(metadata.formatVersion >= 2)(metadata.lastSequenceNumber),
       lastColumnId = metadata.lastColumnId,
       lastPartitionId = metadata.lastAssignedPartitionId,
+      metadataFile = Option(metadata.metadataFileLocation),
       encryptionKeys = Option(metadata.encryptionKeys).fold(Nil)(_.asScala.toList).map { key =>
         EncryptionKeyRow(key.keyId, Option(key.encryptedById))
       },
@@ -536,7 +537,7 @@ object Iceberg:
     val length = size.getOrElse(storage.length(path))
     val (footerSize, compressed) = puffinTail(storage, path, length)
     Using.resource(
-      Puffin.read(StorageInputFile(storage, path, length)).withFileSize(length).withFooterSize(footerSize).build()
+      Puffin.read(StorageInputFile(storage, path, Some(length))).withFileSize(length).withFooterSize(footerSize).build()
     ) { reader =>
       val metadata = reader.fileMetadata
       PuffinFooter(

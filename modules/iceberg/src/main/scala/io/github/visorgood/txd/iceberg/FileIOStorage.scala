@@ -4,10 +4,11 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.{FileInfo, SeekableInputStream, Storage}
-import org.apache.iceberg.io.{FileIO, InputFile, SupportsPrefixOperations}
+import org.apache.iceberg.io.{FileIO, InputFile, OutputFile, SupportsPrefixOperations}
 
 import java.time.Instant
 import scala.jdk.CollectionConverters.*
+import scala.util.Try
 
 /** A table's own `FileIO`, as the tool's [[Storage]].
   *
@@ -43,13 +44,31 @@ final case class FileIOStorage(io: FileIO) extends Storage:
       }
     case other => throw UnsupportedOperationException(s"${other.getClass.getSimpleName} cannot list $prefix")
 
-/** The other way round: a file in the tool's [[Storage]] as Iceberg's `InputFile`, for the
-  * readers in iceberg-core that take one — Puffin's. The length is known already.
+/** The other way round: the tool's [[Storage]] as Iceberg's `FileIO`, for a table found by path
+  * with no catalog (R13). Iceberg reads its metadata, manifest lists and manifests through it,
+  * from the store the tool opened itself with the client's own keys.
+  *
+  * Read-only: the table it opens can be read and nothing else, so a write fails here rather than
+  * anywhere near the table.
   */
-final class StorageInputFile(storage: Storage, path: String, length: Long) extends InputFile:
+final class StorageFileIO(val storage: Storage) extends FileIO:
+  def newInputFile(path: String): InputFile = StorageInputFile(storage, path)
+  override def newInputFile(path: String, length: Long): InputFile = StorageInputFile(storage, path, Some(length))
+  def newOutputFile(path: String): OutputFile = throw UnsupportedOperationException(s"read-only, will not write $path")
+  def deleteFile(path: String): Unit = throw UnsupportedOperationException(s"read-only, will not delete $path")
+
+  /** No settings of its own. Iceberg asks, to decide whether to cache manifests. */
+  override def properties(): java.util.Map[String, String] = java.util.Map.of()
+
+/** A file in the tool's [[Storage]] as Iceberg's `InputFile`, for the readers in iceberg-core
+  * that take one — Puffin's, and every reader of a table opened by path. Its length is asked
+  * once, when it is not known already.
+  */
+final class StorageInputFile(storage: Storage, path: String, known: Option[Long] = None) extends InputFile:
+  private lazy val length = known.getOrElse(storage.length(path))
   def getLength: Long = length
   def location: String = path
-  def exists: Boolean = true
+  def exists: Boolean = Try(length).isSuccess
 
   def newStream(): org.apache.iceberg.io.SeekableInputStream =
     val stream = storage.open(path)

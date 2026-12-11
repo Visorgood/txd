@@ -3,8 +3,8 @@
 
 package io.github.visorgood.txd.app
 
-import io.github.visorgood.txd.{JvmFailures, LocalStorage, Registry}
-import io.github.visorgood.txd.aws.AwsFailures
+import io.github.visorgood.txd.{JvmFailures, LocalStorage, PathConnector, Registry, StorageProvider, TableFormat}
+import io.github.visorgood.txd.aws.{AwsFailures, S3StorageProvider}
 import io.github.visorgood.txd.iceberg.{HadoopConnector, IcebergFailures, IcebergFormat, PuffinFormat, RestConnector}
 import io.github.visorgood.txd.parquet.ParquetFormat
 
@@ -15,12 +15,19 @@ import io.github.visorgood.txd.parquet.ParquetFormat
   */
 object Modules:
 
+  val tableFormats: List[TableFormat] = List(IcebergFormat)
+
+  // For a table found by path, and a format with no I/O of its own. A table a catalog loaded
+  // is read through its format's own — Iceberg's FileIO, holding what the catalog vended.
+  val storages: List[StorageProvider] = List(LocalStorage, S3StorageProvider)
+
   val registry: Registry = Registry(
-    connectors = List(HadoopConnector, RestConnector()),
-    tableFormats = List(IcebergFormat),
+    // A path first: a directory is one table when a format finds its metadata there, and a
+    // warehouse otherwise.
+    connectors = List(PathConnector(tableFormats, storages), HadoopConnector, RestConnector()),
+    tableFormats = tableFormats,
     fileFormats = List(ParquetFormat, PuffinFormat),
-    // For a format with no I/O of its own. Iceberg brings its FileIO, which covers s3:// too.
-    storages = List(LocalStorage),
+    storages = storages,
     // In order: the libraries' own exceptions before the JDK's, which they often wrap or extend.
     failures = List(IcebergFailures, AwsFailures, JvmFailures)
   )

@@ -49,7 +49,7 @@ Four things vary independently, and a fifth cuts across them all.
 
 | Axis | The question | Today | Next | Later |
 |---|---|---|---|---|
-| **Catalog** | Where are the tables, and what are they called? | Hadoop directory, Iceberg REST | a path, no catalog (`R13`) | Hive Metastore, Glue, Unity, Nessie |
+| **Catalog** | Where are the tables, and what are they called? | Hadoop directory, Iceberg REST, a path with no catalog (`R13`) | — | Hive Metastore, Glue, Unity, Nessie |
 | **Table format** | How is a table's metadata laid out? | Iceberg | — | Delta, Hudi; Paimon |
 | **File format** | What is inside one file? | Parquet, Puffin | ORC, Avro | Lance, Vortex |
 | **Storage** | Where are the bytes, and who may read them? | local, S3 | HDFS | GCS, ADLS |
@@ -189,7 +189,7 @@ classDiagram
     RestConnector · RESTCatalog
   }
   class PathOnly["a path, no catalog"] {
-    format detected by layout
+    PathConnector · format detected by layout
   }
   class HiveMetastore["Hive Metastore"] {
     HiveCatalog
@@ -245,7 +245,6 @@ classDiagram
   AccessDelegation <|.. Signing
   AccessDelegation <|.. ClientKeys
 
-  style PathOnly fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style HiveMetastore fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Glue fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Unity fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
@@ -341,8 +340,8 @@ classDiagram
 Each format is a factory for its own table object, with its own model and its own node kinds
 (decision 1). The node kinds are a sealed family of case classes, each implementing `Node` for
 itself; across formats the only shared contract is `TableReader.root` being a `Node` (decisions 2
-and 5). Detecting a format from a table's layout — `detect(storage, location)` — arrives with the
-table by path (step 4).
+and 5). A format also says whether a location holds one of its tables — `detect(storage,
+location)`, from the layout — which is how a table by path finds its format (decision 12).
 
 ### File format
 
@@ -445,7 +444,7 @@ classDiagram
     HadoopFileIO
   }
   class S3["S3"] {
-    S3FileIO
+    S3StorageProvider · S3FileIO
   }
   class Gcs["GCS"] {
     GCSFileIO
@@ -480,7 +479,6 @@ classDiagram
   Storage <-- DeltaIO : adapts
   Storage <-- HudiIO : adapts
 
-  style S3 fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Hdfs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Gcs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Adls fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
@@ -496,11 +494,11 @@ through a catalog supplies its own: its FileIO arrives already configured — fo
 with the keys it vended — so its `Storage` wraps that FileIO instead of one a provider opens. The
 strategy is the same, only who supplies it differs.
 
-Local and S3 are read that way today, through `FileIOStorage`. The local provider is built —
-`LocalStorage`, in `core`, on `java.nio` — and the session's `storage` hands it out; the others are
-dashed: no read needs one until a table is opened by path, with no catalog to configure a FileIO
-(step 4). A provider is opened with properties, the catalog's and then the table's, so keys a
-catalog vends for one table reach the store that reads it.
+A table a catalog loaded is read that way, through `FileIOStorage`. A table found by path has no
+catalog to configure a FileIO, so it is read through the providers: `LocalStorage`, in `core`, on
+`java.nio`, and `S3StorageProvider`, in `aws`, over Iceberg's `S3FileIO` with the client's own
+keys (decision 12). The others are dashed. A provider is opened with properties, the catalog's and
+then the table's, so keys a catalog vends for one table reach the store that reads it.
 
 ---
 
@@ -858,13 +856,48 @@ when a script needs it.
   adapted over `Storage` (decision 3). Partition statistics files, which are Parquet, open as
   Parquet.
 
+### 12. A table by path: the files say which version is current — **Decided 2026-12-11**
+
+A catalog's one job for a reader is to say which `metadata.json` is the table now. `R13` is for when
+there is no catalog to ask — it is down, unreachable, or never was — and all there is is a
+directory or a bucket prefix. **Outcome:** a catalog connector like any other, `PathConnector` in
+`core`, which knows no format: the location is one table's directory, or one of its metadata
+files, and the formats are asked in turn whether they find their metadata there. Only Iceberg
+answers in this build.
+
+- **Which connector takes a location.** The path connector comes first: a metadata file, any
+  location in object storage — where the Hadoop directory catalog cannot go — or a local directory
+  a format detects a table in. A local directory with no table in it is still a warehouse.
+  `--type path` forces it.
+- **Which metadata file is current.** The one named, if a metadata file is given. Otherwise the
+  one `version-hint.text` names, which only Hadoop tables write, and otherwise the highest number
+  — `v12.metadata.json`, `00012-<uuid>.metadata.json` — then the newest. A commit that failed can
+  leave a numbered file no catalog ever pointed at; naming the metadata file is the way around
+  that, and the table's overview says which file it read.
+- **Read-only by construction.** Iceberg's `StaticTableOperations` reads that one file and refuses
+  every commit; `StorageFileIO`, the tool's `Storage` adapted to Iceberg's `FileIO`, refuses
+  every write.
+- **Whose keys.** The client's own, through the providers: the AWS SDK's default chain for S3, or
+  `-p` with Iceberg's property names (`client.region`, `s3.endpoint`, `s3.access-key-id`, …). A
+  missing region or missing keys say what to set.
+- **The CLI.** The table argument is optional: a location that is one table needs no name, and a
+  catalog of many says so (`TableNotNamed`). A location where no format finds a table is
+  `NoTable`.
+- **Hadoop's checksums.** Its local file system writes a hidden `.<name>.crc` beside every file and
+  hides them from its own listings. `LocalStorage` hides them too, so a table read by path lists
+  as it does through its catalog, and no checksum is ever reported as an orphan.
+
+A Delta table's `_delta_log/` will be detected the same way when Delta arrives; until then such a
+directory is `NoTable`.
+
 ---
 
 ## Order of work
 
 The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
 them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
-cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, and decision 11 to 260.
+cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, decision 11 to 260, and
+decision 12 to 273.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The
@@ -874,8 +907,8 @@ cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, and decisi
    `StorageAccess` (now `AccessDelegation`) as a strategy. Local and S3 are read through the
    table's FileIO; their providers move to step 4.
 3. **`CatalogAuth`** beside `AccessDelegation`; profiles in a config file.
-4. **A table by path** (`R13`), with the format detected from the layout; Iceberg the only format
-   that answers. The S3 `StorageProvider` comes with it; the local one is built (decision 10).
+4. ✅ **A table by path** (`R13`, decision 12), with the format detected from the layout; Iceberg
+   the only format that answers. The S3 `StorageProvider` came with it.
 5. ✅ **Seams kept honest:** a toy catalog, table format and file format in `core`'s tests, walked
    by `explore`'s, and a
    stand-in file format in `iceberg`'s, each a second implementation that nothing may

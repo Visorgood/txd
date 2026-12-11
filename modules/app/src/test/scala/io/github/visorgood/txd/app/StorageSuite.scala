@@ -81,7 +81,7 @@ class StorageSuite extends munit.FunSuite:
     withStorage(vended = stale, accepted = keys) { (rest, _) =>
       Using.resource(Iceberg.open(rest.ref)) { catalog =>
         val error = intercept[Exception](Iceberg.files(catalog, id))
-        Main.failure(error, Invocation.Describe(rest.ref, TableName.parse(id.toString))) match
+        Main.failure(error, Invocation.Describe(rest.ref, Some(TableName.parse(id.toString)))) match
           case Failure.AccessDenied("storage", detail) => assert(detail.contains("403"), detail)
           case other => fail(s"expected access denied by storage, got ${other.toString}")
       }

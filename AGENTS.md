@@ -24,8 +24,10 @@ below `metadata.json`: the live files of the current snapshot with their metrics
 that apply to them (`R6`), grouped into partitions (`R7`); each snapshot with the files it
 changed (`R12` for one commit); the manifests; what `metadata.json` keeps of the past; the
 location against the metadata — orphans and missing files (`R16`, a report); and a Parquet file's
-footer down to the page index, checked against what the table records (`R15`). The CLI prints the
-panels the TUI shows (decision 7), so a format writes them once. 260 tests.
+footer down to the page index, checked against what the table records (`R15`). Every command takes
+a table by path instead of a catalog — its directory or a metadata file, local or in S3 (`R13`,
+decision 12). The CLI prints the panels the TUI shows (decision 7), so a format writes them once.
+273 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -36,11 +38,11 @@ and read its panels as text.
 
 | Module | Package | What lives there |
 |---|---|---|
-| `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
+| `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`; `Path.scala`, the catalog that is one table found by path (`PathConnector`, R13). `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
 | `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure; `View.text`, a panel as the CLI prints it). No TamboUI. |
-| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`). |
+| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
-| `aws` | `….txd.aws` | `AwsFailures.scala`; the AWS SDK and iceberg-aws, for `S3FileIO`. |
+| `aws` | `….txd.aws` | `AwsFailures.scala`; `S3Storage.scala`, the S3 `StorageProvider` over `S3FileIO`, for a table by path; the AWS SDK and iceberg-aws. |
 | `app` | `….txd.app` | `Main.scala`, `Cli.scala`, `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
 
 **A production catalog is one step away: credentials.** A REST catalog that asks for none —
@@ -51,8 +53,8 @@ one built. Still to come:
 the two other strategies — remote signing, and keys from the client's environment — and
 authentication to the catalog itself, which hosted catalogs require: an OAuth2 or bearer token
 (Polaris, Unity) or an AWS SigV4 signature (Glue, S3 Tables). `CatalogAuth` is the trait for it;
-`Anonymous` is the only implementation yet. Without a catalog, `HadoopCatalog` still needs `version-hint.text`, which tables
-managed by REST or Glue do not have; `R13` (reading a `metadata.json` by path) is that way in.
+`Anonymous` is the only implementation yet. Without a catalog, a table is read by path (`R13`):
+`PathConnector` comes before `HadoopCatalog`, and S3 is then reached with the client's own keys.
 
 ## Toolchain
 
@@ -355,7 +357,14 @@ Things that have already cost time, or will.
   and ranged `GET` that `S3FileIO` reads with, from what Iceberg's `InMemoryFileIO` holds — one
   static map for the whole JVM, so a table written into an `InMemoryCatalog` under `s3://` is
   served as written. It checks the access key and session token of each request, not the
-  signature.
+  signature. It answers `ListObjectsV2` too, for `PathSuite`'s table by path: `InMemoryFileIO`
+  cannot list, so its private map is read by reflection — a test fixture's shortcut, which breaks
+  if Iceberg renames the field.
+- **A table by path picks its metadata file by number** (`IcebergPath`): `version-hint.text` if
+  there is one (Hadoop tables only), else the highest `vN.` or `NNNNN-` prefix, then the newest.
+  A failed commit can leave a higher-numbered file no catalog points at; naming the metadata file
+  is the way around it. `LocalStorage` hides Hadoop's `.<name>.crc` checksums, as Hadoop's own
+  listing does — without that, every metadata file's checksum is an orphan three days later.
 - **TamboUI's Panama backend is compiled for Java 22** (class version 66) and fails to load on
   JDK 21. Everything else in TamboUI targets Java 8. Use `tamboui-jline3-backend`.
 - **`iceberg-arrow` constrains the JDK.** It pulls in Arrow's Netty and unsafe allocators, which

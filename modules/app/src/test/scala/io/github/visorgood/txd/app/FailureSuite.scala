@@ -24,7 +24,7 @@ class FailureSuite extends munit.FunSuite:
   /** A filesystem warehouse, which is what most of these cases are about. */
   private def at(location: String) = CatalogRef.at(location)
 
-  private val describing = Invocation.Describe(at("/wh"), TableName.parse("prod.events.clicks"))
+  private val describing = Invocation.Describe(at("/wh"), Some(TableName.parse("prod.events.clicks")))
   private val listing = Invocation.Ls(at("/wh"), Namespace.parse("prod.events"), 10)
 
   /** The fixture warehouse, served over HTTP: for the failures only a REST catalog has. */
@@ -45,9 +45,9 @@ class FailureSuite extends munit.FunSuite:
   test("every invocation exposes the catalog it was pointed at") {
     val all = List(
       Invocation.Ls(at("/wh"), Namespace.root, 10),
-      Invocation.Describe(at("/wh"), TableName.parse("a.b")),
-      Invocation.Snapshots(at("/wh"), TableName.parse("a.b"), 10),
-      Invocation.Refs(at("/wh"), TableName.parse("a.b"), 10)
+      Invocation.Describe(at("/wh"), Some(TableName.parse("a.b"))),
+      Invocation.Snapshots(at("/wh"), Some(TableName.parse("a.b")), 10),
+      Invocation.Refs(at("/wh"), Some(TableName.parse("a.b")), 10)
     )
     assertEquals(all.map(_.catalog.location).distinct, List("/wh"))
   }
@@ -93,6 +93,22 @@ class FailureSuite extends munit.FunSuite:
     assertEquals(Main.failure(new IOException("disk on fire"), describing), Failure.StorageUnreadable("disk on fire"))
   }
 
+  test("an S3 client with no region or no keys of its own says what to set, not every provider it asked") {
+    val region = software.amazon.awssdk.core.exception.SdkClientException.create(
+      "Unable to load region from any of the providers in the chain DefaultAwsRegionProviderChain@1: [...]"
+    )
+    assertEquals(
+      Main.failure(region, describing),
+      Failure.StorageUnreadable("no AWS region: set AWS_REGION, or pass -p client.region=<region>")
+    )
+    val keys = software.amazon.awssdk.core.exception.SdkClientException.create(
+      "Unable to load credentials from any of the providers in the chain AwsCredentialsProviderChain(...)"
+    )
+    Main.failure(keys, describing) match
+      case Failure.StorageUnreadable(detail) => assert(detail.startsWith("no AWS credentials: set AWS_PROFILE"), detail)
+      case other => fail(other.toString)
+  }
+
   test("a file the metadata names but storage does not have is missing, not unreadable") {
     val failure = Main.failure(new NotFoundException("Failed to open input stream for file: /wh/a.parquet"), describing)
     assertEquals(failure, Failure.FileMissing("Failed to open input stream for file: /wh/a.parquet"))
@@ -108,7 +124,7 @@ class FailureSuite extends munit.FunSuite:
 
   test("a catalog refusing the credentials is access denied, whether 401 or 403") {
     val rest = CatalogRef.at("https://catalog.example/api", Some("lake"))
-    val describe = Invocation.Describe(rest, TableName.parse("prod.events.clicks"))
+    val describe = Invocation.Describe(rest, Some(TableName.parse("prod.events.clicks")))
     for error <- List(
         new NotAuthorizedException("Not authorized: token expired"),
         new ForbiddenException("Forbidden: no grant")
@@ -192,7 +208,7 @@ class FailureSuite extends munit.FunSuite:
     val warehouse = Warehouse.createTemporary()
     try
       assertEquals(
-        Main.attempt(Invocation.Describe(at(warehouse.toString), TableName.parse("prod.events.nosuch"))),
+        Main.attempt(Invocation.Describe(at(warehouse.toString), Some(TableName.parse("prod.events.nosuch")))),
         Left(Failure.TableNotFound("prod.events.nosuch", at(warehouse.toString)))
       )
       assertEquals(
@@ -206,7 +222,7 @@ class FailureSuite extends munit.FunSuite:
     val warehouse = Warehouse.createTemporary()
     try
       assertEquals(
-        Main.attempt(Invocation.Refs(at(warehouse.toString), TableName.parse("prod.events.clicks"), 10)),
+        Main.attempt(Invocation.Refs(at(warehouse.toString), Some(TableName.parse("prod.events.clicks")), 10)),
         Right(())
       )
     finally Warehouse.deleteRecursively(warehouse)
@@ -254,7 +270,7 @@ class FailureSuite extends munit.FunSuite:
   rest.test("a table that does not exist") { served =>
     val ref = served.server.ref
     assertEquals(
-      Main.attempt(Invocation.Describe(ref, TableName.parse("prod.events.nosuch"))),
+      Main.attempt(Invocation.Describe(ref, Some(TableName.parse("prod.events.nosuch")))),
       Left(Failure.TableNotFound("prod.events.nosuch", ref))
     )
   }
