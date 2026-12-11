@@ -25,7 +25,7 @@ that apply to them (`R6`), grouped into partitions (`R7`); each snapshot with th
 changed (`R12` for one commit); the manifests; what `metadata.json` keeps of the past; the
 location against the metadata — orphans and missing files (`R16`, a report); and a Parquet file's
 footer down to the page index, checked against what the table records (`R15`). The CLI prints the
-panels the TUI shows (decision 7), so a format writes them once. 257 tests.
+panels the TUI shows (decision 7), so a format writes them once. 260 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -331,7 +331,12 @@ Things that have already cost time, or will.
   parquet-hadoop directly. Every other fixture table points at files that do not exist.
   `pageviews` also has a partition statistics file and three files nothing names (orphans for
   `storage`, two of them dated ten days back); `staging.raw` (`Warehouse.evolved`) has schema,
-  spec and sort-order changes, a rollback and two Puffin statistics files (for `metadata`).
+  spec and sort-order changes, an overwrite (a manifest with a deleted and an existing entry), a
+  rollback and two Puffin statistics files (for `metadata`); `staging.events_v3` has a column
+  with a v3 default.
+- **A manifest's entries are read twice**: through Iceberg's reader for the live files, and as
+  plain Avro for every entry's status — `ManifestReader.entries()` is package-private. A null
+  snapshot id or sequence number in an entry is inherited from the manifest, as the spec says.
 - **`iceberg-aws` brings no AWS SDK at all**, and `S3FileIO` needs more of it than S3. The SDK
   is compile-only in its pom, so each module is named in `build.sbt`: `s3`, and also `kms` and
   `sts` although neither service is called — `AwsProperties`, which every `S3FileIO` builds,

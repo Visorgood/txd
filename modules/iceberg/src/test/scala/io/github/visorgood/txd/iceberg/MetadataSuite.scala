@@ -56,11 +56,38 @@ class MetadataSuite extends munit.FunSuite:
     assertEquals((late.addedFiles, late.addedRows), (Some(1), Some(300L)))
   }
 
-  test("a manifest's entries are the live files it lists") {
+  test("a manifest's entries are its files, each with what the snapshot that wrote it did to it") {
     val first = Iceberg.manifests(pageviews).get.manifests.find(m => m.content == "data" && m.specId == 0).get
-    assertEquals(Iceberg.manifestEntries(pageviews, first.path).map(_.name).sorted, Vector("de.parquet", "us.parquet"))
+    val entries = Iceberg.manifestEntries(pageviews, first.path)
+    assertEquals(entries.map(e => (e.name, e.status)).sorted, Vector(("de.parquet", "added"), ("us.parquet", "added")))
+    // Added by the first commit: the snapshot and sequence number are inherited from the manifest.
+    assertEquals(entries.map(_.snapshotId).distinct, Vector(first.addedSnapshotId))
+    assertEquals(entries.map(_.dataSequenceNumber).distinct, Vector(Some(first.sequenceNumber)))
+    assert(entries.forall(_.file.isDefined))
     val deletes = Iceberg.manifests(pageviews).get.manifests.find(m => m.content == "deletes" && m.specId == 0).get
-    assertEquals(Iceberg.manifestEntries(pageviews, deletes.path).map(_.content), Vector(Content.EqualityDeletes))
+    assertEquals(Iceberg.manifestEntries(pageviews, deletes.path).map(_.content), Vector("equality deletes"))
+  }
+
+  test("an overwrite rewrites the manifest it deletes from: the file it deleted is a tombstone, the other existing") {
+    val rewritten = Iceberg
+      .manifests(evolved)
+      .get
+      .manifests
+      .find(_.deletedFiles.exists(_ > 0))
+      .getOrElse(fail("no manifest with a deleted entry"))
+    val entries = Iceberg.manifestEntries(evolved, rewritten.path)
+    assertEquals(
+      entries.map(e => (e.name, e.status)).sorted,
+      Vector(("before-kept.parquet", "existing"), ("before.parquet", "deleted"))
+    )
+    val tombstone = entries.find(_.status == "deleted").get
+    assertEquals(tombstone.file, None)
+    assertEquals(
+      tombstone.snapshotId,
+      Some(evolved.currentSnapshot.snapshotId),
+      "the overwrite, which main was rolled back to"
+    )
+    assertEquals(tombstone.records, Some(100L))
   }
 
   test("a manifest the current snapshot does not list is an error that names it") {

@@ -104,8 +104,8 @@ object IcebergSource:
   final case class Manifests(table: IcebergTable) extends IcebergSource[Option[ManifestList]]:
     def fetch(): Option[ManifestList] = Iceberg.manifests(table.loaded)
 
-  final case class ManifestEntries(table: IcebergTable, path: String) extends IcebergSource[Vector[FileRow]]:
-    def fetch(): Vector[FileRow] = Iceberg.manifestEntries(table.loaded, path)
+  final case class ManifestEntries(table: IcebergTable, path: String) extends IcebergSource[Vector[ManifestEntryRow]]:
+    def fetch(): Vector[ManifestEntryRow] = Iceberg.manifestEntries(table.loaded, path)
 
   /** What `metadata.json` keeps of the table's past. */
   final case class Metadata(table: IcebergTable) extends IcebergSource[MetadataHistory]:
@@ -268,7 +268,7 @@ object IcebergNode:
           case None => Panels.single(Section.text(Cell(s"no manifest $path in the current snapshot", Tone.Warn)))
           case Some(row) =>
             val listed = loads(entries) match
-              case Some(Loadable.Loaded(rows)) => MetadataPanels.entries(row, rows)
+              case Some(Loadable.Loaded(rows)) => MetadataPanels.entries(rows)
               case pending => Panels.pending(pending)
             MetadataPanels.manifest(row, listed)
       }

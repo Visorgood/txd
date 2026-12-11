@@ -27,7 +27,7 @@ which only name snapshots.
 | statistics file | File; then its format's: Blobs, Footer for Puffin, the Parquet tabs for partition statistics | which snapshot it is for, whether that is the current one; the blobs — type, columns, snapshot, offset, length, compression, properties |
 | snapshots | — | the history; each snapshot opens on its own |
 | snapshot | Snapshot, Changes, Manifests | every summary key; the files it added and removed; its manifest list |
-| manifests, manifest | Manifest, Entries | the current manifest list; a manifest's partition summaries and live entries |
+| manifests, manifest | Manifest, Entries | the current manifest list; a manifest's partition summaries, and every entry with its status — added, existing, or deleted (a tombstone) — and the snapshot that wrote it |
 | partitions, partition | — | the live files of the current snapshot, grouped as Iceberg's `partitions` table groups them |
 | file | File, Columns, Deletes; then its format's: Row groups, Footer, Check | the manifest entry; the footer; the two set side by side: records, value and null counts, bounds |
 | row group | — | its column chunks and their statistics |
@@ -206,8 +206,10 @@ Two more fixture tables have something to show above the files:
 - `staging.pageviews` also has a partition statistics file, and files nothing names: two old
   enough to be orphans and one too new to tell — its `storage` node.
 - `staging.raw` has a past in its `metadata` node: three schema changes (columns added,
-  renamed, widened, dropped), a partition spec and a sort order added, a rollback, and a Puffin
-  statistics file for the current snapshot and for the one rolled back from.
+  renamed, widened, dropped), a partition spec and a sort order added, an overwrite that leaves a
+  manifest with a deleted and an existing entry, a rollback, and a Puffin statistics file for the
+  current snapshot and for the one rolled back from.
+- `staging.events_v3` has a column with a v3 default (`region`, `eu`).
 
 To see it by hand — `staging.pageviews` is the table to open below its partitions:
 
@@ -243,8 +245,6 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
   manifests, not onto the table as it was then.
 - **Pages are known from the page index only.** A file written without one shows no pages: reading
   the page headers themselves means reading the chunk.
-- **A manifest's deleted entries are counted, not listed.** Iceberg's public reader keeps them to
-  itself.
 - **Parquet and Puffin only.** ORC and Avro files have no row groups shown. A Puffin file shows
   its blobs as its footer describes them; a blob's bytes — a sketch, a deletion vector's
   bitmap — are not decoded.

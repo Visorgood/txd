@@ -864,7 +864,7 @@ when a script needs it.
 
 The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
 them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
-cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, and decision 11 to 257.
+cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, and decision 11 to 260.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The

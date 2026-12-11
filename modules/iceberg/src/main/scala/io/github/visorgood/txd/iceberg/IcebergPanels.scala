@@ -6,7 +6,7 @@ package io.github.visorgood.txd.iceberg
 import io.github.visorgood.txd.*
 import io.github.visorgood.txd.Panels.{bars, gridOr, left, num, opt, right, single, text}
 import io.github.visorgood.txd.Section.{Facts, Grid}
-import org.apache.iceberg.types.Types
+import org.apache.iceberg.types.{TypeUtil, Types}
 
 import scala.jdk.CollectionConverters.*
 
@@ -59,7 +59,21 @@ object IcebergPanels:
         Fact("sorted by", if order.isUnsorted then Cell.dim("unsorted") else Cell(sortFields(description))),
         Fact("snapshots", num(layout.snapshotCount)),
         Fact("refs", if layout.refs.isEmpty then Cell.dim("none") else Cell(layout.refs.mkString(", "), Tone.Accent))
-      ) ::: layout.nextRowId.map(id => Fact("next-row-id", num(id))).toList
+      ) ::: layout.lastSequenceNumber.map(n => Fact("last sequence number", num(n))).toList
+        ::: layout.nextRowId.map(id => Fact("next-row-id", num(id))).toList
+        ::: (if layout.encryptionKeys.isEmpty then Nil
+             else
+               List(
+                 Fact(
+                   "encryption keys",
+                   Cell(
+                     layout.encryptionKeys
+                       .map(key => key.encryptedBy.fold(key.keyId)(by => s"${key.keyId} (wrapped by $by)"))
+                       .mkString(", "),
+                     Tone.Warn
+                   )
+                 )
+               ))
     )
     val current = layout.current match
       case None =>
@@ -84,22 +98,35 @@ object IcebergPanels:
         )
 
     val identifiers = schema.identifierFieldNames.asScala.toList.sorted
+    // v3 defaults: the value a file written before the column existed reads as, and the value a
+    // writer fills in when given none. Shown only for a schema that has any.
+    val defaults = TypeUtil
+      .indexById(schema.asStruct)
+      .asScala
+      .values
+      .exists(field => field.initialDefault != null || field.writeDefault != null)
     val schemaTab = List(
       Grid(
         "SCHEMA",
-        s"schema-id ${schema.schemaId}" + (if identifiers.isEmpty then ""
-                                           else s", identifier ${identifiers.mkString(", ")}"),
-        List(right("ID"), left("NAME"), left("TYPE"), left("NULLABILITY"), Column("DOC", shrink = Shrink.KeepStart)),
-        schema.columns.asScala.toList.flatMap(fieldRows(_, 0))
+        s"schema-id ${schema.schemaId}, last column id ${layout.lastColumnId}" +
+          (if identifiers.isEmpty then "" else s", identifier ${identifiers.mkString(", ")}"),
+        List(right("ID"), left("NAME"), left("TYPE"), left("NULLABILITY")) :::
+          (if defaults then List(left("INITIAL DEFAULT"), left("WRITE DEFAULT")) else Nil) :::
+          List(Column("DOC", shrink = Shrink.KeepStart)),
+        schema.columns.asScala.toList.flatMap(fieldRows(_, 0, defaults))
       )
     )
+    // The id the next partition field will get, less one: it never goes back, so a field dropped
+    // and added again gets a new one. Ids start at 1000, so 999 means none was ever assigned.
+    val lastPartitionId = Option.when(layout.lastPartitionId >= 1000)(s", last partition id ${layout.lastPartitionId}")
 
     val partitioning = List(
-      if spec.isUnpartitioned then Section.text(Cell("PARTITION SPEC", Tone.Heading), Cell.dim("  unpartitioned"))
+      if spec.isUnpartitioned then
+        Section.text(Cell("PARTITION SPEC", Tone.Heading), Cell.dim("  unpartitioned" + lastPartitionId.getOrElse("")))
       else
         Grid(
           "PARTITION SPEC",
-          s"spec-id ${spec.specId}",
+          s"spec-id ${spec.specId}" + lastPartitionId.getOrElse(""),
           List(right("FIELD ID"), left("NAME"), left("TRANSFORM"), left("SOURCE")),
           spec.fields.asScala.toList.map { field =>
             List(
@@ -144,17 +171,18 @@ object IcebergPanels:
     )
 
   /** A field and, indented under it, the fields of a struct, list or map it holds. */
-  private def fieldRows(field: Types.NestedField, depth: Int): List[List[Cell]] =
+  private def fieldRows(field: Types.NestedField, depth: Int, defaults: Boolean): List[List[Cell]] =
     val fieldType = field.`type`
+    def default(value: Any) = Option(value).fold(Cell.Dash)(v => Cell(Iceberg.defaultText(fieldType, v)))
     val row = List(
       Cell(field.fieldId.toString, Tone.Number),
       Cell("  " * depth + field.name, Tone.Name),
       Cell(if fieldType.isPrimitiveType then fieldType.toString else fieldType.typeId.toString.toLowerCase, Tone.Type),
-      if field.isRequired then Cell("required") else Cell.dim("optional"),
-      Cell.dim(Option(field.doc).getOrElse(""))
-    )
+      if field.isRequired then Cell("required") else Cell.dim("optional")
+    ) ::: (if defaults then List(default(field.initialDefault), default(field.writeDefault)) else Nil) :::
+      List(Cell.dim(Option(field.doc).getOrElse("")))
     val nested = if fieldType.isNestedType then fieldType.asNestedType.fields.asScala.toList else Nil
-    row :: nested.flatMap(fieldRows(_, depth + 1))
+    row :: nested.flatMap(fieldRows(_, depth + 1, defaults))
 
   private def specFields(description: TableDescription): String =
     description.spec.fields.asScala

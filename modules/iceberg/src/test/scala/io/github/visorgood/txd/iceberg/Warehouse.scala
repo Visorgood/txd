@@ -26,7 +26,7 @@ import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
 import org.apache.iceberg.data.parquet.GenericParquetWriter
 import org.apache.iceberg.data.{GenericRecord, Record}
 import org.apache.iceberg.deletes.PositionDelete
-import org.apache.iceberg.expressions.Expressions
+import org.apache.iceberg.expressions.{Expressions, Literal}
 import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.parquet.Parquet as IcebergParquet
 import org.apache.iceberg.puffin.{Blob, Puffin}
@@ -196,42 +196,44 @@ object Warehouse:
           .build()
       )
       .commit()
+    // A v3 column default, added after the files: what they read as for it, and what a writer
+    // fills in when given nothing.
+    table.updateSchema().addColumn("region", Types.StringType.get(), Literal.of("eu")).commit()
 
   /** Changes that leave `metadata.json` with a past to show:
     *
-    *   1. append a file under the first schema;
+    *   1. append two files under the first schema;
     *   1. add `url` and `visits int` (schema 1); rename `country` to `country_code` and widen
     *      `visits` to `long` (schema 2); drop `url` (schema 3);
     *   1. partition by `day(event_ts)` (spec 1) and sort by `event_ts` (sort order 1);
-    *   1. append two files, one commit each, then roll `main` back to the first of the two;
+    *   1. overwrite one of the first two files with a new one — the manifest that held them is
+    *      rewritten, the one deleted and the other existing — then append another, and roll
+    *      `main` back to the overwrite;
     *   1. a statistics file for each of those two snapshots: one current, one not.
     *
     * The data files do not exist, as in [[appendFiles]]; the statistics files do.
     */
   private def writeEvolution(table: Table): Unit =
-    table.newAppend().appendFile(unpartitionedFile(table, "before", 100)).commit()
+    val before = unpartitionedFile(table, "before", 100)
+    table.newAppend().appendFile(before).appendFile(unpartitionedFile(table, "before-kept", 100)).commit()
     table.updateSchema().addColumn("url", Types.StringType.get()).addColumn("visits", Types.IntegerType.get()).commit()
     table.updateSchema().renameColumn("country", "country_code").updateColumn("visits", Types.LongType.get()).commit()
     table.updateSchema().deleteColumn("url").commit()
     table.updateSpec().addField(Expressions.day("event_ts")).commit()
     table.replaceSortOrder().asc("event_ts").commit()
-    def append(day: String): Snapshot =
-      table
-        .newAppend()
-        .appendFile(
-          DataFiles
-            .builder(table.spec)
-            .withPath(s"${table.location}/data/event_ts_day=$day/$day.parquet")
-            .withPartitionPath(s"event_ts_day=$day")
-            .withFileSizeInBytes(4096)
-            .withRecordCount(100)
-            .withFormat(FileFormat.PARQUET)
-            .build()
-        )
-        .commit()
-      table.currentSnapshot
-    val kept = append("2026-09-07")
-    val rolledBack = append("2026-09-08")
+    def dayFile(day: String) =
+      DataFiles
+        .builder(table.spec)
+        .withPath(s"${table.location}/data/event_ts_day=$day/$day.parquet")
+        .withPartitionPath(s"event_ts_day=$day")
+        .withFileSizeInBytes(4096)
+        .withRecordCount(100)
+        .withFormat(FileFormat.PARQUET)
+        .build()
+    table.newOverwrite().deleteFile(before).addFile(dayFile("2026-09-07")).commit()
+    val kept = table.currentSnapshot
+    table.newAppend().appendFile(dayFile("2026-09-08")).commit()
+    val rolledBack = table.currentSnapshot
     table.manageSnapshots().rollbackTo(kept.snapshotId).commit()
     List(kept, rolledBack).foreach(addStatistics(table, _))
 

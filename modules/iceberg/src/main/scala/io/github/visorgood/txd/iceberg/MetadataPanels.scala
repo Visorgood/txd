@@ -69,7 +69,8 @@ object MetadataPanels:
         Fact("refs", if row.refs.isEmpty then Cell.dim("none") else Cell(row.refs.mkString(", "), Tone.Accent)),
         Fact("schema id", detail.schemaId.fold(Cell.Dash)(id => Cell(id.toString, Tone.Number))),
         Fact("manifest list", text(detail.manifestList.map(name), Tone.Path))
-      ) ::: detail.firstRowId.map(id => Fact("first row id", num(id))).toList
+      ) ::: detail.keyId.map(id => Fact("key id", Cell(id, Tone.Warn))).toList
+        ::: detail.firstRowId.map(id => Fact("first row id", num(id))).toList
         ::: detail.addedRows.map(rows => Fact("added rows", num(rows))).toList
     )
     val summary = gridOr("empty")(
@@ -208,9 +209,43 @@ object MetadataPanels:
     )
     ManifestTabs.zip(List(List(facts, partitions), entries)).map(Tab(_, _))
 
-  def entries(row: ManifestRow, rows: Vector[FileRow]): List[Section] =
-    val deleted = row.deletedFiles.filter(_ > 0).fold("")(n => s"; $n deleted, counted above but not listed")
-    List(files("ENTRIES", rows, "no live entries", Some(s"${rows.size} live$deleted")))
+  /** Every entry, tombstones included: what the snapshot that wrote the manifest did to each file. */
+  def entries(rows: Vector[ManifestEntryRow]): List[Section] =
+    val counts = rows.groupBy(_.status).toList.sortBy(_._1).map((status, in) => s"${in.size} $status").mkString(", ")
+    def status(value: String) = value match
+      case "added" => Cell(value, Tone.Good)
+      case "deleted" => Cell(value, Tone.Bad)
+      case _ => Cell(value)
+    List(
+      gridOr("empty")(
+        "ENTRIES",
+        counts,
+        List(
+          left("STATUS"),
+          Column("FILE", shrink = Shrink.KeepEnd),
+          left("CONTENT"),
+          Column("PARTITION", shrink = Shrink.KeepStart),
+          right("RECORDS"),
+          right("SIZE"),
+          left("SNAPSHOT"),
+          right("DATA SEQ"),
+          right("FILE SEQ")
+        ),
+        rows.toList.map { entry =>
+          List(
+            status(entry.status),
+            Cell(entry.name, if entry.status == "deleted" then Tone.Dim else Tone.Path),
+            Cell(entry.content, if entry.content == Content.Data.label then Tone.Plain else Tone.Bad),
+            entry.file.fold(Cell.Dash)(partition),
+            opt(entry.records),
+            entry.size.fold(Cell.Dash)(Cell.bytes),
+            entry.snapshotId.fold(Cell.Dash)(id => Cell.dim(id.toString)),
+            opt(entry.dataSequenceNumber),
+            opt(entry.fileSequenceNumber)
+          )
+        }
+      )
+    )
 
   // ---------------------------------------------------------------- metadata.json
 

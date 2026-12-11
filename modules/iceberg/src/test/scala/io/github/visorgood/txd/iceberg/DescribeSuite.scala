@@ -41,7 +41,11 @@ class DescribeSuite extends munit.FunSuite:
     snapshotCount = 0,
     refs = Nil,
     nextRowId = None,
-    current = None
+    current = None,
+    lastSequenceNumber = Some(0),
+    lastColumnId = 2,
+    lastPartitionId = 999,
+    encryptionKeys = Nil
   )
 
   private def description(
@@ -65,18 +69,19 @@ class DescribeSuite extends munit.FunSuite:
         "db.plain",
         "",
         "TABLE",
-        "  format version  2",
-        "  location        file:/wh/db/plain",
-        "  uuid            3f1b0c8a-0000-0000-0000-000000000001",
-        "  last updated    2026-09-07 12:00:00Z",
-        "  partitioned by  unpartitioned",
-        "  sorted by       unsorted",
-        "  snapshots       0",
-        "  refs            none",
+        "  format version        2",
+        "  location              file:/wh/db/plain",
+        "  uuid                  3f1b0c8a-0000-0000-0000-000000000001",
+        "  last updated          2026-09-07 12:00:00Z",
+        "  partitioned by        unpartitioned",
+        "  sorted by             unsorted",
+        "  snapshots             0",
+        "  refs                  none",
+        "  last sequence number  0",
         "",
         "CURRENT SNAPSHOT  none — the table has never been written to",
         "",
-        "SCHEMA  schema-id 0",
+        "SCHEMA  schema-id 0, last column id 2",
         "  ID  NAME  TYPE    NULLABILITY  DOC",
         "   1  id    long    required",
         "   2  name  string  optional",
@@ -127,7 +132,7 @@ class DescribeSuite extends munit.FunSuite:
 
   test("next-row-id is shown for a table with row lineage, and only for one") {
     val v3 = neverWritten.copy(formatVersion = 3, nextRowId = Some(30001))
-    assert(v3.lines.contains("  next-row-id     30 001"), v3.lines.mkString("\n"))
+    assert(v3.lines.exists(_.matches("  next-row-id +30 001")), v3.lines.mkString("\n"))
     assert(!neverWritten.lines.exists(_.contains("next-row-id")), neverWritten.lines.mkString("\n"))
   }
 
@@ -140,6 +145,31 @@ class DescribeSuite extends munit.FunSuite:
     val rendered = partial.lines
     assert(rendered.exists(_.matches("  data files +3")), rendered.mkString("\n"))
     assert(!rendered.exists(_.contains("records")), rendered.mkString("\n"))
+  }
+
+  test("v3 column defaults get columns of their own, and only in a schema that has any") {
+    val withDefault = new Schema(
+      Types.NestedField.required(1, "id", Types.LongType.get()),
+      Types.NestedField
+        .optional("region")
+        .withId(2)
+        .ofType(Types.StringType.get())
+        .withInitialDefault(org.apache.iceberg.expressions.Literal.of("eu"))
+        .withWriteDefault(org.apache.iceberg.expressions.Literal.of("us"))
+        .build()
+    )
+    val rendered = description(schema = withDefault).lines
+    assert(rendered.exists(_.contains("INITIAL DEFAULT  WRITE DEFAULT")), rendered.mkString("\n"))
+    assert(rendered.exists(_.matches("   2  region +string +optional +eu +us")), rendered.mkString("\n"))
+    assert(!description().lines.exists(_.contains("DEFAULT")))
+  }
+
+  test("a partition id once assigned is shown, and encryption keys only where there are any") {
+    val partitioned = description(layout = neverWritten.copy(lastPartitionId = 1001)).lines
+    assert(partitioned.contains("PARTITION SPEC  unpartitioned, last partition id 1001"), partitioned.mkString("\n"))
+    val keyed = neverWritten.copy(encryptionKeys = List(EncryptionKeyRow("k1", Some("kek"))))
+    assert(keyed.lines.exists(_.matches("  encryption keys +k1 \\(wrapped by kek\\)")), keyed.lines.mkString("\n"))
+    assert(!neverWritten.lines.exists(_.contains("encryption")))
   }
 
   test("properties are sorted by key and aligned") {
@@ -165,7 +195,7 @@ class DescribeSuite extends munit.FunSuite:
       java.util.Set.of(Integer.valueOf(1))
     )
     val rendered = description(schema = keyed).lines
-    assert(rendered.contains("SCHEMA  schema-id 0, identifier id"), rendered.mkString("\n"))
+    assert(rendered.contains("SCHEMA  schema-id 0, last column id 2, identifier id"), rendered.mkString("\n"))
   }
 
   // -- describe against a real catalog ---------------------------------------

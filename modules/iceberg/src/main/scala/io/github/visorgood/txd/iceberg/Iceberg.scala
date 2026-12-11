@@ -4,6 +4,8 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.{CatalogEntry, CatalogRef, ColumnHint, Failure, FailureException, Storage, TableName}
+import org.apache.avro.file.DataFileStream
+import org.apache.avro.generic.{GenericDatumReader, GenericRecord}
 import org.apache.hadoop.conf.Configuration
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 import org.apache.iceberg.hadoop.HadoopCatalog
@@ -139,6 +141,13 @@ object Iceberg:
       // Below v3 the field is absent from metadata.json and the getter returns 0, which would read
       // as "no rows written yet" rather than "this table has no row lineage".
       nextRowId = Option.when(metadata.formatVersion >= 3)(metadata.nextRowId),
+      // v1 has no sequence numbers: the field is there and is always 0.
+      lastSequenceNumber = Option.when(metadata.formatVersion >= 2)(metadata.lastSequenceNumber),
+      lastColumnId = metadata.lastColumnId,
+      lastPartitionId = metadata.lastAssignedPartitionId,
+      encryptionKeys = Option(metadata.encryptionKeys).fold(Nil)(_.asScala.toList).map { key =>
+        EncryptionKeyRow(key.keyId, Option(key.encryptedById))
+      },
       current = Option(table.currentSnapshot).map { snapshot =>
         val summary = snapshot.summary.asScala
         def total(key: String) = summary.get(key).flatMap(_.toLongOption)
@@ -257,6 +266,7 @@ object Iceberg:
       row = snapshotRow(snapshot, refsBySnapshot(table)),
       schemaId = Option(snapshot.schemaId).map(_.intValue),
       manifestList = Option(snapshot.manifestListLocation),
+      keyId = Option(snapshot.keyId),
       summary = snapshot.summary.asScala.toList.sorted,
       firstRowId = Option(snapshot.firstRowId).map(_.longValue),
       addedRows = Option(snapshot.addedRows).map(_.longValue),
@@ -315,25 +325,89 @@ object Iceberg:
       encrypted = manifest.keyMetadata != null
     )
 
-  /** The live entries of one manifest of the current snapshot: its added and existing files.
+  /** Every entry of one manifest of the current snapshot, tombstones included, with its status.
     *
-    * Deleted entries — the tombstones of files the snapshot removed — are counted in the manifest
-    * list but not listed: Iceberg's reader keeps them to itself.
+    * Iceberg's reader yields the live files and keeps the entries themselves to itself, so the
+    * manifest is also read as the Avro file it is, by the field names the spec gives: `status`,
+    * `snapshot_id`, `sequence_number`, `data_file`. A null snapshot or sequence number is
+    * inherited from the manifest, as the spec says to read it: a commit leaves them out for the
+    * files it adds.
     */
-  def manifestEntries(table: Table, path: String): Vector[FileRow] =
+  def manifestEntries(table: Table, path: String): Vector[ManifestEntryRow] =
     val columns = ColumnIndex(table)
     val manifest = Option(table.currentSnapshot).toList
       .flatMap(_.allManifests(table.io).asScala)
       .find(_.path == path)
       .getOrElse(throw IllegalArgumentException(s"no manifest $path in the current snapshot"))
-    if manifest.content == ManifestContent.DELETES then
-      Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs))(
-        _.asScala.toVector.map(fileRow(table, columns, _))
-      )
+    val live =
+      if manifest.content == ManifestContent.DELETES then
+        Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs))(
+          _.asScala.toVector.map(fileRow(table, columns, _))
+        )
+      else
+        Using.resource(ManifestFiles.read(manifest, table.io, table.specs))(
+          _.asScala.toVector.map(fileRow(table, columns, _))
+        )
+    // An encrypted manifest is not plain Avro: its live files are all there is to show.
+    if manifest.keyMetadata != null then
+      live.map { row =>
+        ManifestEntryRow(
+          status = "live",
+          snapshotId = None,
+          dataSequenceNumber = row.dataSequenceNumber,
+          fileSequenceNumber = row.fileSequenceNumber,
+          path = row.path,
+          content = row.content.label,
+          records = Some(row.recordCount),
+          size = Some(row.fileSizeInBytes),
+          file = Some(row)
+        )
+      }
     else
-      Using.resource(ManifestFiles.read(manifest, table.io, table.specs))(
-        _.asScala.toVector.map(fileRow(table, columns, _))
-      )
+      val byPath = live.map(row => row.path -> row).toMap
+      val input = table.io.newInputFile(manifest.path, manifest.length).newStream()
+      Using.resource(DataFileStream(input, GenericDatumReader[GenericRecord]())) { stream =>
+        stream.iterator.asScala.toVector.map { entry =>
+          val file = entry.get("data_file").asInstanceOf[GenericRecord]
+          val status = long(entry, "status") match
+            case Some(0) => "existing"
+            case Some(1) => "added"
+            case Some(2) => "deleted"
+            case other => s"status ${other.fold("?")(_.toString)}"
+          val added = status == "added"
+          val filePath = file.get("file_path").toString
+          val content = long(file, "content") match
+            case Some(1) =>
+              if file.get("file_format").toString.equalsIgnoreCase("puffin") then Content.DeletionVector.label
+              else Content.PositionDeletes.label
+            case Some(2) => Content.EqualityDeletes.label
+            case _ => Content.Data.label
+          ManifestEntryRow(
+            status = status,
+            snapshotId = long(entry, "snapshot_id").orElse(Option(manifest.snapshotId).map(_.longValue)),
+            dataSequenceNumber = long(entry, "sequence_number").orElse(Option.when(added)(manifest.sequenceNumber)),
+            fileSequenceNumber =
+              long(entry, "file_sequence_number").orElse(Option.when(added)(manifest.sequenceNumber)),
+            path = filePath,
+            content = content,
+            records = long(file, "record_count"),
+            size = long(file, "file_size_in_bytes"),
+            file = if status == "deleted" then None else byPath.get(filePath)
+          )
+        }
+      }
+
+  /** A numeric field of an Avro record, absent when the schema has no such field — a v1 manifest
+    * has no sequence numbers — or when its value is null.
+    */
+  private def long(record: GenericRecord, name: String): Option[Long] =
+    Option(record.getSchema.getField(name))
+      .flatMap(_ => Option(record.get(name)))
+      .collect { case n: java.lang.Number => n.longValue }
+
+  /** A column's default as Iceberg prints a value of its type, or its own text where that fails. */
+  def defaultText(fieldType: Type, value: Any): String =
+    Try(Transforms.identity[Any]().toHumanString(fieldType, value)).getOrElse(value.toString)
 
   // ------------------------------------------------------------ metadata.json
 

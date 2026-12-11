@@ -116,8 +116,18 @@ final case class TableLayout(
     refs: List[String],
     /** The row id the next commit will start from. Row lineage exists from format v3 on. */
     nextRowId: Option[Long],
-    current: Option[CurrentSnapshot]
+    current: Option[CurrentSnapshot],
+    /** The highest sequence number assigned: v2 on, where every commit gets one. */
+    lastSequenceNumber: Option[Long],
+    /** The highest field id ever assigned, so a new column never reuses a dropped one's id. */
+    lastColumnId: Int,
+    /** The same for partition fields, which have ids of their own from 1000 on. */
+    lastPartitionId: Int,
+    /** v3 table encryption: the keys `metadata.json` keeps, by id, with the key that wraps each. */
+    encryptionKeys: List[EncryptionKeyRow]
 )
+
+final case class EncryptionKeyRow(keyId: String, encryptedBy: Option[String])
 
 /** The logical shape of a table (R2), with its physical shape attached (R3).
   *
@@ -339,6 +349,25 @@ final case class FieldSummary(
     upper: Option[String]
 )
 
+/** One entry of a manifest, as written: whether the snapshot that wrote the manifest added the
+  * file, kept it from an earlier manifest, or deleted it — a tombstone, which stays until the
+  * manifest is rewritten. A live entry carries the file as the table reads it.
+  */
+final case class ManifestEntryRow(
+    /** `added`, `existing` or `deleted`. */
+    status: String,
+    /** The snapshot that added the file — for a tombstone, the one that deleted it. */
+    snapshotId: Option[Long],
+    dataSequenceNumber: Option[Long],
+    fileSequenceNumber: Option[Long],
+    path: String,
+    content: String,
+    records: Option[Long],
+    size: Option[Long],
+    file: Option[FileRow]
+):
+  def name: String = path.substring(path.lastIndexOf('/') + 1)
+
 /** A snapshot's manifest list. */
 final case class ManifestList(snapshotId: Long, location: Option[String], manifests: Vector[ManifestRow])
 
@@ -347,6 +376,8 @@ final case class SnapshotDetail(
     row: SnapshotRow,
     schemaId: Option[Int],
     manifestList: Option[String],
+    /** v3 encryption: the key the manifest list was encrypted with. */
+    keyId: Option[String],
     summary: List[(String, String)],
     firstRowId: Option[Long],
     addedRows: Option[Long],
