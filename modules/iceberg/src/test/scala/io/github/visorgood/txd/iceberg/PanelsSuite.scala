@@ -4,6 +4,7 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
+import io.github.visorgood.txd.explore.*
 import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path

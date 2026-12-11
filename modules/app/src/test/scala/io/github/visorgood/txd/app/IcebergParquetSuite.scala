@@ -4,6 +4,7 @@
 package io.github.visorgood.txd.app
 
 import io.github.visorgood.txd.*
+import io.github.visorgood.txd.explore.*
 import io.github.visorgood.txd.iceberg.*
 import io.github.visorgood.txd.parquet.{Parquet, ParquetPanels}
 import org.apache.iceberg.Table

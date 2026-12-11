@@ -1,8 +1,9 @@
 // Copyright 2026 Viacheslav Inozemtsev
 // SPDX-License-Identifier: Apache-2.0
 
-package io.github.visorgood.txd
+package io.github.visorgood.txd.explore
 
+import io.github.visorgood.txd.*
 import io.github.visorgood.txd.CatalogEntry.Kind
 
 /** `Explorer.update`, with no terminal, no catalog and no threads: messages in, state and loads out.

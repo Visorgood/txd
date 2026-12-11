@@ -106,9 +106,6 @@ enum Loadable[+A]:
 object Loadable:
   def from[A](result: Either[List[String], A]): Loadable[A] = result.fold(Failed(_), Loaded(_))
 
-/** One line of the tree. */
-final case class Row(node: Node, depth: Int)
-
 // ---------------------------------------------------------------- the catalog's own nodes
 
 /** What a namespace, or the warehouse root, contains. Never cancelled: it also builds the tree. */

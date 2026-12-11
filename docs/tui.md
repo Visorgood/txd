@@ -70,9 +70,10 @@ Known costs:
 | File | Module | Role |
 |---|---|---|
 | `Navigation.scala` | `core` | the protocol: `Node`, `Source`, `Loads`, `Loadable`; the catalog's own nodes and sources |
-| `Explorer.scala` | `core` | state, `Msg`, `Cmd`, `update`, the tree as rows — pure, and generic over `Node` |
-| `Explore.scala` | `core` | the loop, and the loads `Cmd` asks for: it runs any `Source` it is given |
-| `View.scala`, `Panels.scala` | `core` | the panel as values and its layout; the pieces every format's panels share — pure |
+| `Tab.scala`, `Panels.scala` | `core` | what a panel shows, as values; the pieces every format's panels share — pure |
+| `Explorer.scala` | `explore` | state, `Msg`, `Cmd`, `update`, the tree as rows — pure, and generic over `Node` |
+| `Explore.scala` | `explore` | the loop, and the loads `Cmd` asks for: it runs any `Source` it is given |
+| `View.scala` | `explore` | a panel's layout at a given width — pure |
 | `IcebergTree.scala`, `IcebergPanels.scala` | `iceberg` | Iceberg's nodes and sources, and what their panels hold |
 | `ParquetTree.scala`, `ParquetPanels.scala` | `parquet` | a Parquet file's nodes and its footer load, and their panels |
 | `Tui.scala` | `app` | keys in, frames out; the one palette — TamboUI |
@@ -132,10 +133,10 @@ Rules the loop keeps:
 
 ## Tests
 
-- `ExplorerSuite` (`core`) — `update` alone, over `Toy`: a catalog, a table format and a file
-  format with no library behind them. Navigation, which loads are asked for, which are
-  cancelled, tabs; every answer is a message, so nothing is read.
-- `ViewSuite` (`core`) — layout: column widths, shrinking, cutting, heights.
+- `ExplorerSuite` (`explore`) — `update` alone, over `core`'s `Toy`: a catalog, a table format
+  and a file format with no library behind them. Navigation, which loads are asked for, which
+  are cancelled, tabs; every answer is a message, so nothing is read.
+- `ViewSuite` (`explore`) — layout: column widths, shrinking, cutting, heights.
 - `IcebergTreeSuite` (`iceberg`) — Iceberg's nodes over made-up files, with a stand-in file
   format: partitions, labels, tags, and the handover of a file to its format.
 - `ParquetTreeSuite` (`parquet`) — a Parquet file's row groups and column chunks over a made-up

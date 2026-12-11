@@ -1,12 +1,13 @@
 // Copyright 2026 Viacheslav Inozemtsev
 // SPDX-License-Identifier: Apache-2.0
 
-package io.github.visorgood.txd
+package io.github.visorgood.txd.explore
 
 import cats.effect.std.{Queue, Supervisor}
 import cats.effect.{Fiber, IO, Ref, Unique}
 import cats.syntax.all.*
 import fs2.Stream
+import io.github.visorgood.txd.{Node, Source}
 
 /** What `explore` needs from a terminal: input to read, and somewhere to draw.
   *

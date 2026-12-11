@@ -4,6 +4,7 @@
 package io.github.visorgood.txd.app
 
 import io.github.visorgood.txd.*
+import io.github.visorgood.txd.explore.*
 import dev.tamboui.tui.event.{KeyCode, KeyEvent, KeyModifiers}
 import io.github.visorgood.txd.CatalogEntry.Kind
 import io.github.visorgood.txd.iceberg.*

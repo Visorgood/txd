@@ -4,6 +4,7 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
+import io.github.visorgood.txd.explore.*
 import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
 import org.apache.iceberg.inmemory.InMemoryCatalog
 import org.apache.iceberg.types.Types

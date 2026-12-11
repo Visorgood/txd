@@ -8,7 +8,7 @@ Iceberg, a REST catalog (Lakekeeper), Parquet, S3.
 author. Each decision records the options, the outcome and the reason. Library facts were checked
 on that date against Maven Central and the libraries' sources, and say so.
 
-**The skeleton is built** (steps 1, 2, 5 and 6 of the order of work, at the end): five sbt
+**The skeleton is built** (steps 1, 2, 5 and 6 of the order of work, at the end): six sbt
 modules, the axis traits in `core`, Iceberg, Parquet and the AWS failures behind them, the
 explorer generic over the navigation protocol, and toy implementations in the tests. Where the
 built code refines a decision, the decision says so under **Built**.
@@ -100,7 +100,7 @@ flowchart TB
     SA["StorageAccess"] -- credentials for --> SP["StorageProvider"] -- open --> S["Storage"]
   end
 
-  subgraph CORE["core: navigation and presentation"]
+  subgraph CORE["the tool: navigation and presentation"]
     direction LR
     EX["Explorer · View · CLI"] -- walk --> TR["Tree<br/>nodes · loads · panels"]
   end
@@ -133,8 +133,9 @@ flowchart TB
   for its files — Iceberg wraps the table's own `FileIO`, keys and all. A `StorageProvider`,
   chosen by the location's scheme with the credentials a `StorageAccess` arranges, is for reads
   that have no table to supply one: a table by path.
-- **Core** — the explorer, the view and the CLI walk `Node`s and run `Source`s, and know nothing
-  else. A **`Session`** — the opened catalog and the registry — is what every load reads through.
+- **The tool** — the explorer (`explore`) and the CLI (`app`) walk `Node`s and run `Source`s, and
+  know nothing else; the protocol itself is `core`'s. A **`Session`** — the opened catalog and the
+  registry — is what every load reads through.
 
 `model.md` put the seam between the catalog plane and the table plane at "a table identifier
 resolves to a `TableMetadata`". With several formats it moves one step out, to the `TableRef`:
@@ -690,7 +691,7 @@ holds what is on screen plus running aggregates, never the whole table.**
 
 ### 7. One view model for the TUI and the CLI — **Proposed**
 
-`View.scala` — panels as tabs of sections of toned cells — already separates what is shown from
+`Tab.scala` — panels as tabs of sections of toned cells — already separates what is shown from
 how it is drawn. **Proposal:** the CLI renders the same sections as plain text, and `Render.scala`
 converges into it; `--json` serialises the domain values, not the view. A format's panels are then
 written once and appear in both.
@@ -723,16 +724,26 @@ is 18 MB of today's distribution.
 
 | Module | Holds | Depends on |
 |---|---|---|
-| `core` | axis traits, `Storage`, the navigation protocol, explorer, view, loop | Cats Effect, fs2 |
+| `core` | axis traits, `Storage`, the navigation protocol, what a panel shows | nothing |
+| `explore` | the TUI's runtime: its state, its loop, a panel's layout | `core`, Cats Effect, fs2 |
 | `iceberg` | Iceberg as a table format, its Hadoop and REST catalogs, its model and tree | `core`, iceberg-core |
 | `parquet` | Parquet as a file format | `core`, parquet-hadoop |
 | `aws` | S3 storage; later SigV4 auth, Glue | `core`, iceberg-aws, AWS SDK |
-| `app` | CLI, TUI, profiles, the composition root | everything, and TamboUI |
+| `app` | CLI, TUI, profiles, the composition root | everything, and TamboUI, decline |
 
 Later, as their axes arrive: `delta`, `hudi`, `orc`, `avro`, `hadoop` (HDFS), `gcp`, `azure`.
-Dependencies point one way only — `core` ← implementations ← `app` — and no implementation
-depends on another axis's implementation: `iceberg` reads its tables' Parquet files through
-`FileFormat`, not by depending on `parquet`.
+Dependencies point one way only — `core` ← implementations ← `app`, and `core` ← `explore` ←
+`app` — and no implementation depends on another axis's implementation: `iceberg` reads its
+tables' Parquet files through `FileFormat`, not by depending on `parquet`.
+
+**Built: `explore` split out of `core`.** In the skeleton's first cut `core` also held the TUI's
+runtime — the explorer's state and messages, its loop, a panel's layout — and so depended on Cats
+Effect and fs2. No format used any of it. It is a module of its own now, and `core` depends on no
+library: it holds the model and the contract by which a format shows itself — `Node`, and the
+values of `Tab.scala` — which every format does use. That contract is presentation, not model;
+separating the two too (a model that knows no `Node`, and a second trait per axis for showing it)
+waits for a second consumer of the model that needs no tree — `diagnose`, or txd as a library —
+because only then is it clear what the model shared across formats is.
 
 ---
 
@@ -752,7 +763,8 @@ cover the seams — 197 in all.
 3. **`CatalogAuth`** beside `StorageAccess`; profiles in a config file.
 4. **A table by path** (`R13`), with the format detected from the layout; Iceberg the only format
    that answers. The first `StorageProvider`s — local and S3 — come with it.
-5. ✅ **Seams kept honest:** a toy catalog, table format and file format in `core`'s tests, and a
+5. ✅ **Seams kept honest:** a toy catalog, table format and file format in `core`'s tests, walked
+   by `explore`'s, and a
    stand-in file format in `iceberg`'s, each a second implementation that nothing may
    special-case.
 6. ✅ **sbt modules**, which turns every remaining stray import into a compile error. Done first,

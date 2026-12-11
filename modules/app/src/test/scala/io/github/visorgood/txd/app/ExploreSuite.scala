@@ -4,6 +4,7 @@
 package io.github.visorgood.txd.app
 
 import io.github.visorgood.txd.*
+import io.github.visorgood.txd.explore.*
 import cats.effect.std.Queue
 import cats.effect.{IO, Ref, Resource}
 import fs2.Stream

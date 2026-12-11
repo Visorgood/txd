@@ -8,24 +8,35 @@ val awsSdkVersion  = "2.60.4"
 
 // One module per family of third-party dependencies that someone may want to leave out
 // (docs/architecture.md, decision 9). Dependencies point one way: core ← implementations ← app,
-// and no implementation depends on another axis's implementation. `test->test` shares fixtures:
-// the Iceberg warehouse the iceberg module builds is what app's integration tests walk.
+// and core ← explore ← app; no implementation depends on another axis's implementation, nor on
+// explore. `test->test` shares fixtures: the Iceberg warehouse the iceberg module builds is what
+// app's integration tests walk.
 
+// The model and the contract every format implements to be shown. No library at all.
 lazy val core = (project in file("modules/core"))
   .settings(
     common,
-    name := "txd-core",
+    name := "txd-core"
+  )
+
+// `explore` itself: its state, its loop and the layout of a panel. No format depends on it.
+lazy val explore = (project in file("modules/explore"))
+  .dependsOn(core % "compile->compile;test->test")
+  .settings(
+    common,
+    name := "txd-explore",
     libraryDependencies ++= Seq(
-      // `explore`: a TUI whose loads run in the background and are cancelled when the user moves
-      // on — the cancellation trigger AGENTS.md names for bringing Cats Effect back. fs2 carries
-      // the stream of keys, resizes and finished loads that the update loop folds over.
+      // A TUI whose loads run in the background and are cancelled when the user moves on — the
+      // cancellation trigger AGENTS.md names for bringing Cats Effect back. fs2 carries the
+      // stream of keys, resizes and finished loads that the update loop folds over.
       "org.typelevel"      %% "cats-effect"            % "3.7.1",
       "co.fs2"             %% "fs2-core"               % "3.16.0"
     )
   )
 
 lazy val iceberg = (project in file("modules/iceberg"))
-  .dependsOn(core % "compile->compile;test->test")
+  // explore in tests only: they walk the format's tree and read its panels as text.
+  .dependsOn(core % "compile->compile;test->test", explore % "test->compile")
   .settings(
     common,
     name := "txd-iceberg",
@@ -42,7 +53,8 @@ lazy val iceberg = (project in file("modules/iceberg"))
   )
 
 lazy val parquet = (project in file("modules/parquet"))
-  .dependsOn(core % "compile->compile;test->test")
+  // explore in tests only, as for iceberg.
+  .dependsOn(core % "compile->compile;test->test", explore % "test->compile")
   .settings(
     common,
     name := "txd-parquet",
@@ -82,6 +94,7 @@ lazy val app = (project in file("modules/app"))
   .enablePlugins(JavaAppPackaging)
   .dependsOn(
     core    % "compile;test->test",
+    explore % "compile;test->test",
     iceberg % "compile;test->test",
     parquet % "compile;test->test",
     aws     % "compile;test->test"
@@ -105,7 +118,7 @@ lazy val app = (project in file("modules/app"))
   )
 
 lazy val root = (project in file("."))
-  .aggregate(core, iceberg, parquet, aws, app)
+  .aggregate(core, explore, iceberg, parquet, aws, app)
   .settings(
     name := "txd-build",
     publish / skip := true,

@@ -4,6 +4,7 @@
 package io.github.visorgood.txd.parquet
 
 import io.github.visorgood.txd.*
+import io.github.visorgood.txd.explore.*
 
 /** A Parquet file in the tree: its row groups and column chunks, over a made-up footer. */
 class ParquetTreeSuite extends munit.FunSuite:

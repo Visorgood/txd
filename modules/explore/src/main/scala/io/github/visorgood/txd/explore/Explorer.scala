@@ -1,7 +1,9 @@
 // Copyright 2026 Viacheslav Inozemtsev
 // SPDX-License-Identifier: Apache-2.0
 
-package io.github.visorgood.txd
+package io.github.visorgood.txd.explore
+
+import io.github.visorgood.txd.*
 
 /** The state of `explore` and the one function that changes it.
   *
@@ -59,6 +61,9 @@ final case class Explorer(
   def currentTab: Int = tab.map(name => panel.tabs.indexWhere(_.name == name)).filter(_ >= 0).getOrElse(0)
 
   def isLoading: Boolean = loads.inFlight.nonEmpty
+
+/** One line of the tree. */
+final case class Row(node: Node, depth: Int)
 
 object Explorer:
 

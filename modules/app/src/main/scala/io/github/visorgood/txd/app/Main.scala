@@ -6,6 +6,7 @@ package io.github.visorgood.txd.app
 import cats.effect.{IO, Resource}
 import io.github.visorgood.txd.*
 import io.github.visorgood.txd.Render.lines
+import io.github.visorgood.txd.explore.*
 import io.github.visorgood.txd.iceberg.{Iceberg, IcebergTable}
 import io.github.visorgood.txd.iceberg.IcebergRender.given
 

@@ -40,11 +40,11 @@ final class Session(val catalog: CatalogConnection, val registry: Registry):
 
   /** Resolves a name and opens it with the format its reference names. */
   def open(table: String): TableReader =
-    val found = catalog.resolve(table)
+    val tableRef = catalog.resolve(table)
     val format = registry
-      .tableFormat(found.format)
-      .getOrElse(throw IllegalStateException(s"no table format ${found.format} in this build"))
-    format.open(found, this)
+      .tableFormat(tableRef.format)
+      .getOrElse(throw IllegalStateException(s"no table format ${tableRef.format} in this build"))
+    format.open(tableRef, this)
 
   /** What went wrong, in the words the CLI would use for the same failure. */
   def failure(error: Throwable, subject: String): List[String] =

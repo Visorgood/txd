@@ -24,13 +24,16 @@ deletes that apply to them (`R6`), grouped into partitions (`R7`), and a Parquet
 row groups and column chunks — which is part of `R15`, planned for v0.3. 197 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
-**The source is five sbt modules, one per family of dependencies** (`docs/architecture.md`,
-decision 9), under `modules/<name>/src/`. Dependencies point one way: `core` ← the
-implementations ← `app`, and no implementation depends on another.
+**The source is six sbt modules** (`docs/architecture.md`, decision 9), under
+`modules/<name>/src/`: one per family of dependencies, and `explore` for the TUI's runtime.
+Dependencies point one way: `core` ← the implementations ← `app`, and `core` ← `explore` ← `app`.
+No implementation depends on another, nor on `explore` — except in its tests, which walk its tree
+and read its panels as text.
 
 | Module | Package | What lives there |
 |---|---|---|
-| `core` | `io.github.visorgood.txd` | One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (panels as values, pure), `Panels.scala` (shared panel pieces), `Render.scala` (CLI text), `Failure.scala` (exceptions in the user's terms, translated by each module). No format, no cloud. |
+| `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (CLI text), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. |
+| `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure). No TamboUI. |
 | `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala`, `IcebergRender.scala`, `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `aws` | `….txd.aws` | `AwsFailures.scala`; the AWS SDK and iceberg-aws, for `S3FileIO`. |
@@ -72,7 +75,7 @@ development machine and must not be selected.
 
 ```bash
 sbt compile            # compile every module
-sbt core/compile       # one module: core, iceberg, parquet, aws, app
+sbt core/compile       # one module: core, explore, iceberg, parquet, aws, app
 sbt test               # run AFFECTED tests only — sbt 2 delegates this to testQuick
 sbt "testOnly *"       # run every test, in every module
 sbt "iceberg/testOnly *"  # every test of one module
@@ -197,9 +200,9 @@ Not yet established. To be filled in as decisions are made:
   `ContentFile` are Iceberg's.
 - Test framework – **`munit` 1.3.6**, plain `FunSuite` and `FunFixture`; `munit-cats-effect`
   2.2.1 (`CatsEffectSuite`, `ResourceFunFixture`) for tests that run the `explore` loop.
-- Tests live in the module that owns what they test. `core`'s use `Toy`: a catalog, a table
-  format and a file format with no library behind them, so the explorer is tested on the seams
-  alone. `iceberg`'s build the fixture warehouse (`Warehouse`) and serve it over HTTP
+- Tests live in the module that owns what they test. `core`'s tests define `Toy`: a catalog, a
+  table format and a file format with no library behind them, and `explore`'s test the explorer
+  on those seams alone. `iceberg`'s build the fixture warehouse (`Warehouse`) and serve it over HTTP
   (`RestCatalog`); `parquet`'s write their own file with parquet-hadoop. What needs two modules —
   Iceberg's files read as Parquet, the whole CLI, `explore` end to end, S3 — is tested in `app`,
   which sees every module's tests through `test->test`.

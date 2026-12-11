@@ -18,6 +18,7 @@ import dev.tamboui.widgets.paragraph.Paragraph
 import dev.tamboui.widgets.tabs.{Tabs, TabsState}
 import fs2.Stream
 import io.github.visorgood.txd.*
+import io.github.visorgood.txd.explore.*
 
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
