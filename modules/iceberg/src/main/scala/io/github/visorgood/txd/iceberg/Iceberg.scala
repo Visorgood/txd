@@ -13,15 +13,19 @@ import org.apache.iceberg.puffin.Puffin
 import org.apache.iceberg.rest.RESTCatalog
 import org.apache.iceberg.transforms.{Transform, Transforms}
 import org.apache.iceberg.types.{Conversions, Type, TypeUtil}
-import org.apache.iceberg.util.{ContentFileUtil, SnapshotUtil}
+import org.apache.iceberg.expressions.{Expression, Expressions, ManifestEvaluator}
+import org.apache.iceberg.util.{ContentFileUtil, PartitionSet, SnapshotUtil, ThreadPools}
 import org.apache.iceberg.{
   ContentFile,
+  DataFile,
   DeleteFile,
   FileContent,
   HasTableOperations,
   ManifestContent,
   ManifestFile,
   ManifestFiles,
+  ManifestReader,
+  PartitionData,
   PartitionSpec,
   ReachableFileUtil,
   Schema,
@@ -670,43 +674,193 @@ object Iceberg:
 
   // ------------------------------------------------------ R6 + R7: files, partitions
 
-  /** Every live content file of the current snapshot, with its metrics.
+  /** The current snapshot's partitions, summed up, with Iceberg's matching of deletes to data
+    * files (decision 6).
     *
-    * Two reads. Scan planning yields each data file with the delete files that apply to it —
-    * Iceberg's own matching, by partition, sequence number and referenced file, which is not
-    * worth re-deriving. The delete manifests are then read on their own, because planning only
-    * mentions a delete file that applies to something, and one that applies to nothing is
-    * exactly what a reader of this table should see.
-    *
-    * Everything is held in memory, column metrics included: fine for thousands of files, not
-    * for millions. Reading manifest by manifest, on demand, is the fix when it is needed.
+    * Two reads, neither with column metrics — decoding them is most of what reading a manifest
+    * costs. Scan planning yields each data file with the delete files that apply to it, which is
+    * not worth re-deriving; it runs over the manifests in Iceberg's worker pool. The delete
+    * manifests are then read on their own, because planning only mentions a delete file that
+    * applies to something, and one that applies to nothing is exactly what a reader of this table
+    * should see. Each file is added to its partition's sums and dropped.
     */
-  def files(catalog: Catalog, id: TableIdentifier): TableFiles = files(catalog.loadTable(id))
-
-  def files(table: Table): TableFiles =
+  def partitions(table: Table): PartitionIndex =
     val columns = ColumnIndex(table)
     val specs = table.specs.asScala.toMap.map((specId, spec) => specId.intValue -> specText(spec, columns))
     Option(table.currentSnapshot) match
-      case None => TableFiles(None, specs, Vector.empty, Map.empty)
+      case None => PartitionIndex(None, specs, Vector.empty, Map.empty)
       case Some(snapshot) =>
-        val planned = Using.resource(table.newScan().includeColumnStats().planFiles()) { tasks =>
-          // Converted while iterating: what a reader yields is only guaranteed until the next
-          // element, and our own values hold no reference back into Iceberg.
-          tasks.asScala.toVector.map(task =>
-            fileRow(table, columns, task.file) -> task.deletes.asScala.toList.map(_.location)
-          )
-        }
-        val deletes = snapshot.deleteManifests(table.io).asScala.toVector.flatMap { manifest =>
-          Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs)) {
-            _.asScala.toVector.map(fileRow(table, columns, _))
+        val sums = mutable.HashMap.empty[(Int, String), Sum]
+        def sumOf(file: ContentFile[?]): Sum =
+          val spec = table.specs.get(file.specId)
+          sums.getOrElseUpdate((spec.specId, spec.partitionToPath(file.partition)), Sum(spec, file.partition, columns))
+        val deletesOf = Map.newBuilder[String, List[String]]
+        Using.resource(table.newScan().planFiles()) { tasks =>
+          tasks.forEach { task =>
+            sumOf(task.file).add(task.file)
+            if !task.deletes.isEmpty then deletesOf += task.file.location -> task.deletes.asScala.toList.map(_.location)
           }
         }
-        TableFiles(
+        snapshot.deleteManifests(table.io).forEach { manifest =>
+          Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs).select(Light))(
+            _.forEach(file => sumOf(file).add(file))
+          )
+        }
+        PartitionIndex(
           snapshotId = Some(snapshot.snapshotId),
           specs = specs,
-          files = planned.map(_._1) ++ deletes,
-          deletesOf = planned.collect { case (file, applied) if applied.nonEmpty => file.path -> applied }.toMap
+          partitions = sums.values.map(_.summary).toVector.sortBy(p => (p.key.specId, p.key.path)),
+          deletesOf = deletesOf.result()
         )
+
+  /** One partition's sums, added to file by file. Its values are read once, from the first file. */
+  private final class Sum(spec: PartitionSpec, tuple: StructLike, columns: ColumnIndex):
+    private val (key, values) = partitionOf(spec, tuple, columns)
+    // Copied: a reader reuses the struct it hands out for the next file.
+    private val copied = PartitionTuple(spec.javaClasses.toVector.zipWithIndex.map { (javaClass, i) =>
+      tuple.get(i, javaClass.asInstanceOf[Class[Any]]) match
+        case text: CharSequence => text.toString
+        case bytes: ByteBuffer => ByteBuffer.wrap(org.apache.iceberg.util.ByteBuffers.toByteArray(bytes))
+        case other => other
+    })
+    private var data, positional, dvs, equality = 0
+    private var records, bytes, positionDeletes, equalityDeletes = 0L
+
+    def add(file: ContentFile[?]): Unit = file.content match
+      case FileContent.DATA =>
+        data += 1
+        records += file.recordCount
+        bytes += file.fileSizeInBytes
+      case FileContent.EQUALITY_DELETES =>
+        equality += 1
+        equalityDeletes += file.recordCount
+      case _ =>
+        file match
+          case delete: DeleteFile if ContentFileUtil.isDV(delete) => dvs += 1
+          case _ => positional += 1
+        positionDeletes += file.recordCount
+
+    def summary: PartitionSummary =
+      PartitionSummary(
+        key,
+        values,
+        data,
+        records,
+        bytes,
+        positional,
+        dvs,
+        equality,
+        positionDeletes,
+        equalityDeletes,
+        copied
+      )
+
+  /** Every column of a manifest entry's file but the column metrics: what planning reads. */
+  private val Light: java.util.List[String] =
+    (List(
+      DataFile.CONTENT,
+      DataFile.FILE_PATH,
+      DataFile.FILE_FORMAT,
+      DataFile.RECORD_COUNT,
+      DataFile.FILE_SIZE,
+      DataFile.KEY_METADATA,
+      DataFile.SPLIT_OFFSETS,
+      DataFile.EQUALITY_IDS,
+      DataFile.SORT_ORDER_ID,
+      DataFile.FIRST_ROW_ID,
+      DataFile.REFERENCED_DATA_FILE,
+      DataFile.CONTENT_OFFSET,
+      DataFile.CONTENT_SIZE
+    ).map(_.name) :+ DataFile.PARTITION_NAME).asJava
+
+  /** One partition's live files, data and deletes, without their column metrics.
+    *
+    * Only the manifests that can hold it are read: those written under its spec whose partition
+    * bounds include its values — Iceberg's own pruning, the way a query with a filter on the
+    * partition is planned. A table appended to in small batches has manifests that each span
+    * every partition, and then none can be skipped; they are read in the worker pool. Each entry
+    * is matched to the partition by its tuple, so the pruning only decides how much is read.
+    */
+  def partitionFiles(table: Table, key: PartitionKey, tuple: PartitionTuple): PartitionFiles =
+    val columns = ColumnIndex(table)
+    val files = Option(table.currentSnapshot).fold(Vector.empty[FileRow]) { snapshot =>
+      val spec = table.specs.get(key.specId)
+      val wanted = candidates(table, snapshot, spec, tuple)
+      inWorkerPool(wanted) { manifest =>
+        Using.resource(reader(table, manifest, spec, tuple).select(Light))(
+          _.iterator.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false, Some(manifest.path)))
+        )
+      }.flatten
+    }
+    PartitionFiles(key, files.sortBy(file => (file.content.isDelete, file.path)))
+
+  /** One file's column metrics, from the manifest that lists it: read when it is selected.
+    *
+    * A manifest is Avro, read entry by entry; the read stops at the file and keeps nothing of
+    * the entries before it. Kept per file, not per manifest: that would make the next file of
+    * the same manifest free, but hold the metrics of every file it lists — tens of thousands, in
+    * a partition of a hundred thousand files.
+    */
+  def fileMetrics(
+      table: Table,
+      manifestPath: String,
+      key: PartitionKey,
+      tuple: PartitionTuple,
+      path: String
+  ): List[ColumnMetrics] =
+    val columns = ColumnIndex(table)
+    val spec = table.specs.get(key.specId)
+    Option(table.currentSnapshot)
+      .flatMap(_.allManifests(table.io).asScala.find(_.path == manifestPath))
+      .flatMap { manifest =>
+        Using.resource(reader(table, manifest, spec, tuple))(
+          _.iterator.asScala.find(_.location == path).map(metricsOf(_, columns))
+        )
+      }
+      .getOrElse(Nil)
+
+  /** The current snapshot's manifests that can hold a partition: written under its spec, with
+    * partition bounds that include its values. All of that spec's, if its values cannot be put
+    * into a filter.
+    */
+  private def candidates(table: Table, snapshot: Snapshot, spec: PartitionSpec, tuple: PartitionTuple) =
+    val ofSpec = snapshot.allManifests(table.io).asScala.toVector.filter(_.partitionSpecId == spec.specId)
+    Try(ManifestEvaluator.forPartitionFilter(partitionFilter(spec, tuple), spec, true))
+      .fold(_ => ofSpec, evaluator => ofSpec.filter(evaluator.eval))
+
+  /** Each of the partition's fields equal to its value, or null. */
+  private def partitionFilter(spec: PartitionSpec, tuple: PartitionTuple): Expression =
+    spec.fields.asScala.toList.zip(tuple.values).foldLeft[Expression](Expressions.alwaysTrue()) {
+      case (filter, (field, value)) =>
+        Expressions.and(
+          filter,
+          if value == null then Expressions.isNull[Any](field.name) else Expressions.equal[Any](field.name, value)
+        )
+    }
+
+  /** A manifest's live entries that are in the partition: matched by tuple, as Iceberg matches. */
+  private def reader(table: Table, manifest: ManifestFile, spec: PartitionSpec, tuple: PartitionTuple) =
+    val partition = PartitionData(spec.partitionType)
+    tuple.values.zipWithIndex.foreach((value, i) => partition.set(i, value))
+    val only = PartitionSet.create(table.specs)
+    only.add(spec.specId, partition): Unit
+    val opened: ManifestReader[? <: ContentFile[?]] =
+      if manifest.content == ManifestContent.DELETES then
+        ManifestFiles.readDeleteManifest(manifest, table.io, table.specs)
+      else ManifestFiles.read(manifest, table.io, table.specs)
+    opened.filterPartitions(only)
+
+  /** `f` over every item in Iceberg's worker pool, in order. Interrupting the caller cancels
+    * every item still running, which is how a load moved away from stops.
+    */
+  private def inWorkerPool[A, B](items: Vector[A])(f: A => B): Vector[B] =
+    if items.size < 2 then items.map(f)
+    else
+      val tasks = items.map(item => (() => f(item)): java.util.concurrent.Callable[B])
+      ThreadPools.getWorkerPool.invokeAll(tasks.asJava).asScala.toVector.map { future =>
+        try future.get
+        catch case failed: java.util.concurrent.ExecutionException => throw failed.getCause
+      }
 
   /** `day(event_ts), identity(country)`, as `describe` prints a spec's fields. */
   private def specText(spec: PartitionSpec, columns: ColumnIndex): String =
@@ -714,7 +868,13 @@ object Iceberg:
     else
       spec.fields.asScala.map(field => s"${field.transform.toString}(${columns.name(field.sourceId)})").mkString(", ")
 
-  private def fileRow(table: Table, columns: ColumnIndex, file: ContentFile[?]): FileRow =
+  private def fileRow(
+      table: Table,
+      columns: ColumnIndex,
+      file: ContentFile[?],
+      withMetrics: Boolean = true,
+      manifest: Option[String] = None
+  ): FileRow =
     val spec = table.specs.get(file.specId)
     val (key, values) = partitionOf(spec, file.partition, columns)
     val delete = file match
@@ -735,7 +895,7 @@ object Iceberg:
       partitionValues = values,
       recordCount = file.recordCount,
       fileSizeInBytes = file.fileSizeInBytes,
-      columns = metricsOf(file, columns),
+      columns = if withMetrics then metricsOf(file, columns) else Nil,
       encrypted = file.keyMetadata != null,
       splitOffsets = Option(file.splitOffsets).map(_.asScala.toList.map(_.longValue)).getOrElse(Nil),
       equalityIds = Option(file.equalityFieldIds).map(_.asScala.toList.map(_.intValue)).getOrElse(Nil),
@@ -745,7 +905,8 @@ object Iceberg:
       firstRowId = Option(file.firstRowId).map(_.longValue),
       referencedDataFile = delete.flatMap(file => Option(file.referencedDataFile)),
       contentOffset = delete.flatMap(file => Option(file.contentOffset)).map(_.longValue),
-      contentSizeInBytes = delete.flatMap(file => Option(file.contentSizeInBytes)).map(_.longValue)
+      contentSizeInBytes = delete.flatMap(file => Option(file.contentSizeInBytes)).map(_.longValue),
+      manifest = manifest
     )
 
   /** The partition tuple, keyed by Iceberg's path and spelled out field by field. */

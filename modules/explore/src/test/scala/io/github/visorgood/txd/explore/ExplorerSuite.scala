@@ -317,15 +317,19 @@ class ExplorerSuite extends munit.FunSuite:
 
   // -- tabs --------------------------------------------------------------------
 
-  test("Tab and Shift-Tab cycle through a panel's tabs") {
+  test("[ and ] cycle through a panel's tabs from the tree; ← and → do, once the panel has the focus") {
     assertEquals(onFile.panel.tabs.map(_.name), List("File", "Blocks", "Index"))
-    assertEquals(run(onFile, press(Key.NextTab, Key.NextTab)*)._1.currentTab, 2)
-    assertEquals(run(onFile, Msg.Pressed(Key.PreviousTab))._1.currentTab, 2)
-    assertEquals(run(onFile, press(Key.NextTab, Key.NextTab, Key.NextTab)*)._1.currentTab, 0)
+    assertEquals(run(onFile, press(Key.Char(']'), Key.Char(']'))*)._1.currentTab, 2)
+    assertEquals(run(onFile, press(Key.Char('['))*)._1.currentTab, 2)
+    assertEquals(run(onFile, press(Key.Char(']'), Key.Char(']'), Key.Char(']'))*)._1.currentTab, 0)
+    val inPanel = run(onFile, press(Key.NextTab)*)._1
+    assertEquals(inPanel.focus, Focus.Panel)
+    assertEquals(run(inPanel, press(Key.Right, Key.Right)*)._1.currentTab, 2)
+    assertEquals(run(inPanel, press(Key.Left)*)._1.currentTab, 2)
   }
 
   test("the chosen tab stays chosen on the next file, and falls back to the first where it is missing") {
-    val onIndex = run(onFile, press(Key.PreviousTab)*)._1
+    val onIndex = run(onFile, press(Key.Char('['))*)._1
     val (next, _) = run(onIndex, Msg.Pressed(Key.Down))
     assertEquals(next.selected, file("b.blk"))
     assertEquals(next.panel.tabs(next.currentTab).name, "Index")
@@ -334,10 +338,10 @@ class ExplorerSuite extends munit.FunSuite:
     assertEquals(onPuffin.tab, Some("Index"), "still the choice for the next file that has it")
   }
 
-  test("switching tabs resets the scroll; a panel with one tab ignores Tab") {
+  test("switching tabs resets the scroll; a panel with one tab ignores it") {
     val scrolled = onFile.copy(scroll = 3)
-    assertEquals(run(scrolled, Msg.Pressed(Key.NextTab))._1.scroll, 0)
-    assertEquals(run(atFiles, Msg.Pressed(Key.NextTab))._1, atFiles)
+    assertEquals(run(scrolled, press(Key.Char(']'))*)._1.scroll, 0)
+    assertEquals(run(atFiles, press(Key.Char(']'))*)._1, atFiles)
   }
 
   // -- scrolling and quitting ------------------------------------------------
@@ -349,10 +353,103 @@ class ExplorerSuite extends munit.FunSuite:
     assertEquals(run(long, press(Key.PageDown, Key.PageUp, Key.PageUp)*)._1.scroll, 0)
   }
 
+  test("Tab gives the panel the focus: the arrows scroll it a line at a time, and the selection stays") {
+    val (inPanel, _) = run(long, press(Key.NextTab, Key.Down, Key.Down, Key.Char('j'))*)
+    assertEquals((inPanel.focus, inPanel.scroll, inPanel.selected), (Focus.Panel, 3, long.selected))
+    assertEquals(run(inPanel, press(Key.Up, Key.Char('k'))*)._1.scroll, 1)
+    assertEquals(run(inPanel, press(Key.End)*)._1.scroll, 26)
+    assertEquals(run(inPanel, press(Key.Home)*)._1.scroll, 0)
+    val (back, _) = run(inPanel, press(Key.Escape)*)
+    assertEquals((back.focus, back.running, back.scroll), (Focus.Tree, true, 3))
+    assertEquals(run(inPanel, press(Key.NextTab)*)._1.focus, Focus.Tree)
+  }
+
+  test("once the screen says how much fits, scrolling stops at the last screenful, and a page is a screenful") {
+    val (sized, _) = run(long, Msg.Viewport(10), Msg.Pressed(Key.NextTab))
+    assertEquals(sized.maxScroll, 17)
+    assertEquals(run(sized, press(Key.End, Key.Up)*)._1.scroll, 16)
+    assertEquals(run(sized, press(Key.PageDown)*)._1.scroll, 9)
+    // A screen that grows pulls the scroll back with it.
+    val (bottom, _) = run(sized, press(Key.End)*)
+    assertEquals(run(bottom, Msg.Viewport(20))._1.scroll, 7)
+  }
+
+  test("in the panel, / n N and [ ] work as in the tree, and give the focus back to it") {
+    val (inPanel, _) = run(atEvents, press(Key.NextTab)*)
+    val (searching, _) = run(inPanel, press(Key.Char('/'), Key.Char('c'))*)
+    assertEquals((searching.focus, searching.selected), (Focus.Tree, clicks))
+  }
+
+  test("a panel is built once for what it reads: another load answering, or a scroll, keeps it") {
+    val panel = onFile.panel
+    assert(onFile.copy(scroll = 2).panel eq panel)
+    val (other, _) = run(onFile, Msg.Loaded(Listing(session, Namespace.parse("staging")), Right(Nil)))
+    assert(other.panel eq panel)
+  }
+
   test("moving the selection resets the scroll") {
     assertEquals(run(long, press(Key.PageDown, Key.Down)*)._1.scroll, 0)
   }
 
   test("q stops the loop") {
     assertEquals(run(atEvents, Msg.Pressed(Key.Quit))._1.running, false)
+  }
+
+  // -- keys as typed -----------------------------------------------------------
+
+  test("letters do what vi and less have them do: j k h l move, q and Esc quit, Enter opens like →") {
+    assertEquals(run(atEvents, press(Key.Char('j'))*)._1.selected, clicks)
+    assertEquals(run(atEvents, press(Key.Char('j'), Key.Char('k'))*)._1.selected, events)
+    assertEquals(run(atEvents, press(Key.Char('h'))*)._1.expanded(events), false)
+    assertEquals(run(atEvents, press(Key.Char('q'))*)._1.running, false)
+    assertEquals(run(atEvents, press(Key.Escape)*)._1.running, false)
+    assertEquals(run(atEvents, press(Key.Down, Key.Enter)*), run(atEvents, press(Key.Down, Key.Right)*))
+    assertEquals(run(atEvents, press(Key.Char('x'))*)._1, atEvents)
+  }
+
+  // -- search ------------------------------------------------------------------
+
+  test("/ and a few letters move the selection to the first row whose name holds them, whatever the case") {
+    val (state, cmds) = run(atEvents, press(Key.Char('/'), Key.Char('I'), Key.Char('m'))*)
+    assertEquals(state.search.map(_.text), Some("Im"))
+    assertEquals(state.selected, impressions)
+    // `i` stopped on clicks first, and opening it was given up when `m` moved on.
+    assertEquals(
+      cmds,
+      List(Cmd.Load(opened(clicksName)), Cmd.Cancel(opened(clicksName)), Cmd.Load(opened("prod.events.impressions")))
+    )
+  }
+
+  test("each letter searches again from where the search started, the starting row included") {
+    val (state, _) = run(atEvents, press(Key.Char('/'), Key.Char('s'))*)
+    assertEquals(state.selected, events)
+    assertEquals(
+      run(state, press(Key.Char('t'), Key.Char('a'))*)._1.selected,
+      NamespaceNode(session, Namespace.parse("staging"))
+    )
+    assertEquals(run(state, press(Key.Char('t'), Key.Char('a'), Key.Backspace, Key.Backspace)*)._1.selected, events)
+  }
+
+  test("Enter keeps the match and remembers the search; n and N find the next and the previous, round the end") {
+    val (kept, _) = run(atEvents, press(Key.Char('/'), Key.Char('p'), Key.Enter)*)
+    assertEquals((kept.selected, kept.search, kept.query), (impressions, None, Some("p")))
+    val (next, _) = run(kept, press(Key.Char('n'))*)
+    assertEquals(next.selected, prod) // past staging and demo, round to the top
+    assertEquals(run(next, press(Key.Char('N'))*)._1.selected, impressions)
+    // The only match is found again from itself.
+    val (only, _) = run(atEvents, press(Key.Char('/'), Key.Char('c'), Key.Enter, Key.Char('n'))*)
+    assertEquals(only.selected, clicks)
+  }
+
+  test("Esc gives the search up and goes back to where it started; q while searching is a letter") {
+    val (typed, _) = run(atEvents, press(Key.Char('/'), Key.Char('q'))*)
+    assert(typed.running)
+    assertEquals(typed.search.map(_.text), Some("q"))
+    val (back, _) = run(typed, press(Key.Escape)*)
+    assertEquals((back.selected, back.search, back.running), (events, None, true))
+  }
+
+  test("a search finds nothing on a row that is not on screen: what a closed node holds may not be read") {
+    val closed = run(atEvents, press(Key.Left)*)._1
+    assertEquals(run(closed, press(Key.Char('/'), Key.Char('c'), Key.Char('l'))*)._1.selected, events)
   }

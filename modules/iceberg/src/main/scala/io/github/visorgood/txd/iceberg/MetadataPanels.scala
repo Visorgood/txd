@@ -439,7 +439,7 @@ object MetadataPanels:
     val largest = byDirectory.map((_, files) => bytes(files)).maxOption.getOrElse(0L)
     val directories = gridOr("none")(
       "ORPHANS BY DIRECTORY",
-      "",
+      Panels.shown(byDirectory.size, ""),
       List(
         Column("DIRECTORY", shrink = Shrink.KeepEnd),
         right("FILES"),
@@ -448,7 +448,7 @@ object MetadataPanels:
         left("OLDEST"),
         left("NEWEST")
       ),
-      byDirectory.map { (directory, files) =>
+      byDirectory.take(Panels.Shown).map { (directory, files) =>
         val times = files.flatMap(_.modifiedMs)
         List(
           if directory.isEmpty then Cell.dim("(the location itself)") else Cell(directory, Tone.Path),
@@ -462,36 +462,43 @@ object MetadataPanels:
     )
     def stored(title: String, note: String, files: Vector[StoredFile]) = gridOr("none")(
       title,
-      note,
+      Panels.shown(files.size, note),
       List(
         Column("DIRECTORY", shrink = Shrink.KeepEnd),
         Column("FILE", shrink = Shrink.KeepEnd),
         right("SIZE"),
         left("MODIFIED")
       ),
-      files.toList.map(file =>
-        List(directory(file.path), Cell(name(file.path), Tone.Path), Cell.bytes(file.size), modified(file))
-      )
+      files.iterator
+        .take(Panels.Shown)
+        .toList
+        .map(file =>
+          List(directory(file.path), Cell(name(file.path), Tone.Path), Cell.bytes(file.size), modified(file))
+        )
     )
     val missing = gridOr("none")(
       "MISSING",
-      "named by the metadata, not in storage",
+      Panels.shown(report.missing.size, "named by the metadata, not in storage"),
       List(left("NAMED AS"), Column("DIRECTORY", shrink = Shrink.KeepEnd), Column("FILE", shrink = Shrink.KeepEnd)),
-      report.missing.toList.map(file =>
-        List(Cell(file.kind, Tone.Bad), directory(file.path), Cell(name(file.path), Tone.Path))
-      )
+      report.missing.iterator
+        .take(Panels.Shown)
+        .toList
+        .map(file => List(Cell(file.kind, Tone.Bad), directory(file.path), Cell(name(file.path), Tone.Path)))
     )
     val outside = gridOr("none")(
       "OUTSIDE THE LOCATION",
-      "named under another prefix, which this listing does not cover",
+      Panels.shown(report.outside.size, "named under another prefix, which this listing does not cover"),
       List(left("NAMED AS"), Column("PATH", shrink = Shrink.KeepEnd)),
-      report.outside.toList.map(file => List(Cell(file.kind), Cell(file.path, Tone.Path)))
+      report.outside.iterator.take(Panels.Shown).toList.map(file => List(Cell(file.kind), Cell(file.path, Tone.Path)))
     )
     val mismatched = gridOr("none")(
       "OTHER SPELLING",
-      "the same path under another scheme or authority",
+      Panels.shown(report.mismatched.size, "the same path under another scheme or authority"),
       List(Column("LISTED AS", shrink = Shrink.KeepEnd), Column("NAMED AS", shrink = Shrink.KeepEnd)),
-      report.mismatched.toList.map((listed, named) => List(Cell(listed.path, Tone.Path), Cell(named.path, Tone.Path)))
+      report.mismatched.iterator
+        .take(Panels.Shown)
+        .toList
+        .map((listed, named) => List(Cell(listed.path, Tone.Path), Cell(named.path, Tone.Path)))
     )
     StorageTabs
       .zip(

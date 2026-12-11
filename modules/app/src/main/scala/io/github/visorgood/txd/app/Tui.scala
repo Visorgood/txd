@@ -39,16 +39,19 @@ object Tui:
       // JLine reports a resize from its own signal thread; the dispatcher is how a plain Java
       // callback hands an effect to the runtime without blocking that thread.
       dispatcher <- Dispatcher.sequential[IO]
-      resized <- Resource.eval(Queue.unbounded[IO, Unit])
-      _ <- Resource.eval(IO(backend.onResize(() => dispatcher.unsafeRunAndForget(resized.offer(())))))
-    yield TerminalScreen(new Terminal(backend), backend, resized)
+      events <- Resource.eval(Queue.unbounded[IO, Msg])
+      _ <- Resource.eval(IO(backend.onResize(() => dispatcher.unsafeRunAndForget(events.offer(Msg.Redraw)))))
+    yield TerminalScreen(new Terminal(backend), backend, events)
 
-  private final class TerminalScreen(terminal: Terminal[JLineBackend], backend: JLineBackend, resized: Queue[IO, Unit])
+  /** `events` is what the screen itself has to say: that the terminal was resized, and how many
+    * lines of the panel now fit — which only a frame knows, and scrolling has to stop at.
+    */
+  private final class TerminalScreen(terminal: Terminal[JLineBackend], backend: JLineBackend, events: Queue[IO, Msg])
       extends Screen:
 
-    // The tree's scroll offset belongs to the widget, not to the explorer: it depends on the
+    // The tree's scroll offset belongs to the screen, not to the explorer: it depends on the
     // height of the pane, which only the frame knows. So it lives here, from one frame to the next.
-    private val tree = new ListState()
+    private val tree = TreeWindow()
 
     def messages: Stream[IO, Msg] =
       val keys = Stream
@@ -58,12 +61,14 @@ object Tui:
         .map(keyOf)
         .unNone
         .map(Msg.Pressed(_))
-      keys.merge(Stream.fromQueueUnterminated(resized).as(Msg.Redraw))
+      keys.merge(Stream.fromQueueUnterminated(events))
 
     def draw(state: Explorer): IO[Unit] =
       IO.blocking {
-        val _ = terminal.draw(frame => render(frame, state, tree))
-      }
+        var fits = state.viewport
+        val _ = terminal.draw(frame => fits = render(frame, state, tree))
+        fits
+      }.flatMap(fits => if fits != state.viewport then events.offer(Msg.Viewport(fits)) else IO.unit)
 
   private def open(): JLineBackend =
     val backend = new JLineBackend()
@@ -87,7 +92,10 @@ object Tui:
 
   // ---------------------------------------------------------------- input
 
-  /** Arrows, plus the vi keys for the same moves; Enter opens like →; Tab and Shift-Tab switch tabs. */
+  /** The keys as they are: arrows, Enter, Escape, Backspace, Tab and Shift-Tab, and any letter
+    * typed. What a letter does — `j` moves, unless a search is being typed — is the explorer's
+    * to decide.
+    */
   private[txd] def keyOf(event: KeyEvent): Option[Key] =
     event.code match
       // Shift-Tab arrives as TAB with the shift modifier: the terminal sends `ESC [ Z`, and
@@ -96,43 +104,67 @@ object Tui:
       case KeyCode.UP => Some(Key.Up)
       case KeyCode.DOWN => Some(Key.Down)
       case KeyCode.LEFT => Some(Key.Left)
-      case KeyCode.RIGHT | KeyCode.ENTER => Some(Key.Right)
+      case KeyCode.RIGHT => Some(Key.Right)
+      case KeyCode.ENTER => Some(Key.Enter)
       case KeyCode.HOME => Some(Key.Home)
       case KeyCode.END => Some(Key.End)
       case KeyCode.PAGE_UP => Some(Key.PageUp)
       case KeyCode.PAGE_DOWN => Some(Key.PageDown)
-      case KeyCode.ESCAPE => Some(Key.Quit)
+      case KeyCode.ESCAPE => Some(Key.Escape)
+      case KeyCode.BACKSPACE => Some(Key.Backspace)
       case KeyCode.CHAR if event.isCtrlC => Some(Key.Quit)
-      case KeyCode.CHAR => letters.collectFirst { case (letter, key) if event.isChar(letter) => key }
+      case KeyCode.CHAR if !event.hasCtrl && !event.hasAlt && Character.isBmpCodePoint(event.codePoint) =>
+        Some(Key.Char(event.codePoint.toChar))
       case _ => None
-
-  private val letters = List('q' -> Key.Quit, 'k' -> Key.Up, 'j' -> Key.Down, 'h' -> Key.Left, 'l' -> Key.Right)
 
   // ---------------------------------------------------------------- output
 
-  /** One frame: the tree on the left, the selected node's panel on the right, keys at the bottom. */
-  private[txd] def render(frame: Frame, state: Explorer, tree: ListState): Unit =
+  /** Which rows of the tree are on screen, from one frame to the next: the selection stays in
+    * view, and the window moves only when it would leave it.
+    */
+  private[txd] final class TreeWindow:
+    private var top = 0
+
+    /** The first row to draw, for a pane `height` rows high. */
+    def first(selected: Int, rows: Int, height: Int): Int =
+      if selected < top then top = selected
+      else if selected >= top + height then top = selected - height + 1
+      top = top.min((rows - height).max(0)).max(0)
+      top
+
+  /** One frame: the tree on the left, the selected node's panel on the right, keys at the bottom.
+    *
+    * Only what fits is built: the tree's rows in view, the panel's lines in view. Everything
+    * else waits for a frame that shows it (decision 6).
+    */
+  private[txd] def render(frame: Frame, state: Explorer, tree: TreeWindow): Int =
     val screen = Layout.vertical().constraints(Constraint.fill(), Constraint.length(1)).split(frame.area)
     // Wider than a plain file tree needs: a column chunk sits eight levels deep.
     val panes = Layout.horizontal().constraints(Constraint.percentage(35), Constraint.fill()).split(screen.get(0))
     val rows = state.rows
-    tree.select(Integer.valueOf(rows.indexWhere(_.node == state.selected).max(0)))
+    val selected = rows.indexWhere(_.node == state.selected).max(0)
+    val height = (panes.get(0).height - 2).max(1)
+    val first = tree.first(selected, rows.size, height)
+    val shown = rows.slice(first, first + height)
     val treeWidth = (panes.get(0).width - 2).max(0)
-    frame.renderStatefulWidget(treeWidget(state, rows, treeWidth), panes.get(0), tree)
-    renderPanel(frame, state, panes.get(1))
+    val list = new ListState()
+    list.select(Integer.valueOf(selected - first))
+    frame.renderStatefulWidget(treeWidget(state, shown, treeWidth), panes.get(0), list)
+    val fits = renderPanel(frame, state, panes.get(1))
     frame.renderWidget(statusWidget(state), screen.get(1))
+    fits
 
   /** The frame as plain text, one string per row: what a test compares against. */
   private[txd] def snapshot(state: Explorer, width: Int, height: Int): List[String] =
     val buffer = Buffer.empty(Rect.of(width, height))
-    render(Frame.forTesting(buffer), state, new ListState())
+    val _ = render(Frame.forTesting(buffer), state, TreeWindow())
     List.tabulate(height)(y => (0 until width).map(x => buffer.get(x, y).symbol).mkString.stripTrailing)
 
   private def treeWidget(state: Explorer, rows: Vector[Row], width: Int): ListWidget =
     ListWidget
       .builder()
       .items(rows.map(row => ListItem.from(rowLine(state, row, width)))*)
-      .block(pane("catalog"))
+      .block(pane("catalog", state.focus == Focus.Tree))
       .highlightStyle(Style.EMPTY.reversed())
       .highlightSymbol("")
       .build()
@@ -170,10 +202,12 @@ object Tui:
     case Tone.Heading => Style.EMPTY.fg(Color.CYAN)
     case other => styleOf(other)
 
-  /** The panel's frame, its tab bar when it has more than one tab, and the current tab below. */
-  private def renderPanel(frame: Frame, state: Explorer, area: Rect): Unit =
+  /** The panel's frame, its tab bar when it has more than one tab, and the current tab below.
+    * Answers how many lines of the tab fit.
+    */
+  private def renderPanel(frame: Frame, state: Explorer, area: Rect): Int =
     val panel = state.panel
-    val block = pane(panel.title)
+    val block = pane(panel.title, state.focus == Focus.Panel)
     frame.renderWidget(block, area)
     val inner = block.inner(area)
     val current = state.currentTab
@@ -191,18 +225,23 @@ object Tui:
         frame.renderStatefulWidget(tabs, parts.get(0), new TabsState(current))
         parts.get(1)
     panel.tabs.lift(current).foreach { tab =>
-      val lines = View.lines(tab, body.width)
+      val laid = laidOut((tab, body.width))(View.layout(tab, body.width))
       // The explorer keeps scroll within the content; only the frame knows how much of it fits.
-      val scroll = state.scroll.min((lines.size - body.height).max(0))
+      val scroll = state.scroll.min((laid.height - body.height).max(0))
+      val shown = laid.slice(scroll, scroll + body.height)
       val paragraph = Paragraph
         .builder()
-        .text(Text.from(lines.map(line => Line.from(line.map(span)*)).asJava))
+        .text(Text.from(shown.map(line => Line.from(line.map(span)*)).asJava))
         // Clipped, never wrapped: the panels are tables, and a wrapped table is unreadable.
         .overflow(Overflow.CLIP)
-        .scroll(scroll)
         .build()
       frame.renderWidget(paragraph, body)
     }
+    body.height
+
+  // The tab compared by identity: the explorer hands out the same panel, and so the same tabs,
+  // until a key or a load changes it.
+  private val laidOut = Last[(Tab, Int), Laid](16)((a, b) => (a._1 eq b._1) && a._2 == b._2)
 
   private def span(cell: Cell): Span = Span.styled(cell.text, styleOf(cell.tone))
 
@@ -221,9 +260,28 @@ object Tui:
     case Tone.Bad => Style.EMPTY.fg(Color.LIGHT_RED)
 
   private def statusWidget(state: Explorer): Paragraph =
-    val keys = Span.styled(" ↑↓ move  → open  ← back  Tab view  PgUp PgDn scroll  q quit", Style.EMPTY.dim())
-    val busy = Span.styled(if state.isLoading then "   loading…" else "", Style.EMPTY.fg(Color.YELLOW))
-    Paragraph.builder().text(Text.from(Line.from(keys, busy))).build()
+    val line = state.search match
+      case Some(search) =>
+        Line.from(
+          Span.styled(s" /${search.text}", Style.EMPTY.bold()),
+          Span.styled("▏", Style.EMPTY.fg(Color.CYAN)),
+          Span.styled("   Enter keep  Esc back", Style.EMPTY.dim())
+        )
+      case None =>
+        val help = state.focus match
+          case Focus.Tree => " ↑↓ move  → open  ← back  Tab panel  [ ] view  / find  q quit"
+          case Focus.Panel => " ↑↓ PgUp PgDn scroll  ← → view  Tab tree  q quit"
+        val keys = Span.styled(help, Style.EMPTY.dim())
+        val busy = Span.styled(if state.isLoading then "   loading…" else "", Style.EMPTY.fg(Color.YELLOW))
+        Line.from(keys, busy)
+    Paragraph.builder().text(Text.from(line)).build()
 
-  private def pane(title: String): Block =
-    Block.builder().borders(Borders.ALL).borderType(BorderType.ROUNDED).title(s" $title ").build()
+  /** A pane's frame: the one the arrows move in is drawn bright, the other dim. */
+  private def pane(title: String, focused: Boolean): Block =
+    Block
+      .builder()
+      .borders(Borders.ALL)
+      .borderType(BorderType.ROUNDED)
+      .borderStyle(if focused then Style.EMPTY.fg(Color.CYAN) else Style.EMPTY.dim())
+      .title(s" $title ")
+      .build()

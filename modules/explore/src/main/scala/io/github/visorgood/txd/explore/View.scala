@@ -12,6 +12,31 @@ import io.github.visorgood.txd.*
   */
 final case class Panel(title: String, tabs: List[Tab])
 
+/** A laid-out tab: how many lines it has, and any one of them on demand. */
+final class Laid(val height: Int, line: Int => View.Line):
+  def apply(index: Int): View.Line = line(index)
+
+  /** The lines from `from` to `until`, as many of them as there are. */
+  def slice(from: Int, until: Int): Vector[View.Line] =
+    (from.max(0) until until.min(height)).toVector.map(line)
+
+  def all: Vector[View.Line] = slice(0, height)
+
+object Laid:
+  def of(lines: Vector[View.Line]): Laid = Laid(lines.size, lines)
+  val blank: Laid = of(Vector(Nil))
+
+  /** One after another: a line is found in the block it falls in. */
+  def concat(blocks: List[Laid]): Laid =
+    val starts = blocks.scanLeft(0)(_ + _.height).toVector
+    val all = blocks.toVector
+    Laid(
+      starts.last,
+      index =>
+        val block = starts.lastIndexWhere(_ <= index).min(all.size - 1)
+        all(block)(index - starts(block))
+    )
+
 object View:
 
   /** A line of the laid-out tab: runs of text, each in its tone. */
@@ -23,25 +48,36 @@ object View:
   /** The narrowest a shrinking column gets: room for a few characters and the ellipsis. */
   private val MinWidth = 8
 
-  def lines(tab: Tab, width: Int): Vector[Line] =
-    tab.sections
-      .map(section(_, width))
-      .reduceLeftOption((above, below) => (above :+ Nil) ++ below)
-      .getOrElse(Vector.empty)
+  /** A tab laid out at a width, every line of it at once: for tests and the CLI. */
+  def lines(tab: Tab, width: Int): Vector[Line] = layout(tab, width).all
 
-  private def section(section: Section, width: Int): Vector[Line] = section match
+  /** A tab laid out at a width, a line at a time, on demand.
+    *
+    * A grid's column widths are fixed by all of its rows, so they are measured once, up front;
+    * the rows themselves are padded and cut only when drawn. A screen shows forty lines of a
+    * grid of a hundred thousand files, and lays out those forty (decision 6).
+    */
+  def layout(tab: Tab, width: Int): Laid =
+    val blocks = tab.sections.map(section(_, width))
+    // A blank line between sections, as a block of its own.
+    val spaced = blocks.zipWithIndex.flatMap((block, i) => if i == 0 then List(block) else List(Laid.blank, block))
+    Laid.concat(spaced)
+
+  private def section(section: Section, width: Int): Laid = section match
     case Section.Facts(title, note, rows) =>
       val labelWidth = rows.map(_.label.length).maxOption.getOrElse(0)
-      heading(title, note) ++ rows.map { fact =>
+      Laid.of(heading(title, note) ++ rows.map { fact =>
         val label = Cell(Indent + fact.label.padTo(labelWidth, ' ') + Gap, Tone.Dim)
         fit(label :: fact.value, width)
-      }
+      })
     case Section.Grid(title, note, columns, rows) =>
       val widths = columnWidths(columns, rows, width - Indent.length)
       val header = Indent + columns.zip(widths).map((column, w) => pad(column.header, w, column.align)).mkString(Gap)
-      heading(title, note) ++ Vector(List(Cell(header.stripTrailing, Tone.Dim))) ++ rows.map(row(columns, widths, _))
+      val top = heading(title, note) :+ List(Cell(header.stripTrailing, Tone.Dim))
+      val cells = rows.toVector
+      Laid(top.size + cells.size, i => if i < top.size then top(i) else row(columns, widths, cells(i - top.size)))
     case Section.Text(lines) =>
-      lines.toVector.map(line => fit(line, width))
+      Laid.of(lines.toVector.map(line => fit(line, width)))
 
   private def heading(title: String, note: String): Vector[Line] =
     if title.isEmpty then Vector.empty
@@ -62,9 +98,11 @@ object View:
     * which keeps two long columns — a path and a value, say — both partly readable.
     */
   private[txd] def columnWidths(columns: List[Column], rows: List[List[Cell]], width: Int): List[Int] =
-    val natural = columns.zipWithIndex.map { (column, i) =>
-      (column.header.length :: rows.map(_.lift(i).fold(0)(_.text.length))).max
-    }
+    // One pass over the rows, not one per column: a grid can have a hundred thousand.
+    val natural = columns.map(_.header.length).toArray
+    rows.foreach(_.iterator.zipWithIndex.foreach { (cell, i) =>
+      if i < natural.length then natural(i) = natural(i).max(cell.text.length)
+    })
     val floor = columns
       .zip(natural)
       .map((column, w) => if column.shrink == Shrink.Never then w else w.min(MinWidth.max(column.header.length)))
@@ -78,7 +116,7 @@ object View:
         else
           val widest = candidates.maxBy(widths)
           shrink(widths.updated(widest, widths(widest) - 1))
-    shrink(natural)
+    shrink(natural.toList)
 
   private def pad(text: String, width: Int, align: Align): String = align match
     case Align.Left => text.padTo(width, ' ')

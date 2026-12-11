@@ -51,7 +51,12 @@ object Render:
 
   private[txd] def at(epochMs: Long): String = timestamp.format(Instant.ofEpochMilli(epochMs))
 
-  private[txd] def count(value: Long): String = f"$value%,d".replace(',', ' ')
+  private[txd] def count(value: Long): String =
+    // By hand, not `%,d`: the JDK's formatter takes the grouping from the locale — a dot in
+    // German — and is slow enough to show in a grid of a hundred thousand rows.
+    val digits = value.abs.toString
+    val grouped = digits.reverse.grouped(3).mkString(" ").reverse
+    if value < 0 then s"-$grouped" else grouped
 
   /** Milliseconds as the coarsest whole unit that divides them: `7d`, `12h`, `90s`. */
   private[txd] def duration(ms: Long): String =
@@ -64,7 +69,12 @@ object Render:
     val units = List("B", "KiB", "MiB", "GiB", "TiB", "PiB")
     val scale = math.min(if value <= 0 then 0 else (math.log(value.toDouble) / math.log(1024)).toInt, units.size - 1)
     if scale == 0 then s"$value B"
-    else f"${value / math.pow(1024, scale.toDouble)}%.1f ${units(scale)}"
+    else s"${tenths(value / math.pow(1024, scale.toDouble))} ${units(scale)}"
+
+  /** One decimal, rounded half up, and always a point: `%.1f` writes a comma in some locales. */
+  private[txd] def tenths(value: Double): String =
+    val rounded = math.round(value * 10)
+    s"${rounded / 10}.${(rounded % 10).abs}"
 
   /** Joins non-empty groups with a blank line between them. */
   private[txd] def sections(groups: List[List[String]]): List[String] =

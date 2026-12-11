@@ -37,25 +37,25 @@ class TuiSuite extends munit.FunSuite:
 
   // -- keys ------------------------------------------------------------------
 
-  test("arrows move, Enter opens like →, and q, Esc and Ctrl-C all quit") {
+  test("keys arrive as they are: arrows, Enter, Esc, Backspace; only Ctrl-C means quit whatever is going on") {
     assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.UP)), Some(Key.Up))
-    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.ENTER)), Some(Key.Right))
-    assertEquals(Tui.keyOf(KeyEvent.ofChar('q')), Some(Key.Quit))
-    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.ESCAPE)), Some(Key.Quit))
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.ENTER)), Some(Key.Enter))
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.ESCAPE)), Some(Key.Escape))
+    assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.BACKSPACE)), Some(Key.Backspace))
     assertEquals(Tui.keyOf(KeyEvent.ofChar('c', KeyModifiers.CTRL)), Some(Key.Quit))
   }
 
-  test("the vi keys move too; any other letter means nothing") {
+  test("letters arrive as letters: what q or j does is the explorer's to decide, since a search types them") {
     assertEquals(
-      List('h', 'j', 'k', 'l').map(c => Tui.keyOf(KeyEvent.ofChar(c))),
-      List(Key.Left, Key.Down, Key.Up, Key.Right).map(Some(_))
+      List('q', 'j', '/', 'N').map(c => Tui.keyOf(KeyEvent.ofChar(c))),
+      List('q', 'j', '/', 'N').map(c => Some(Key.Char(c)))
     )
-    assertEquals(Tui.keyOf(KeyEvent.ofChar('x')), None)
   }
 
   test("Tab moves to the next tab and Shift-Tab to the previous one") {
     assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.TAB)), Some(Key.NextTab))
     assertEquals(Tui.keyOf(KeyEvent.ofKey(KeyCode.TAB, KeyModifiers.SHIFT)), Some(Key.PreviousTab))
+    assertEquals(List('[', ']').map(c => Tui.keyOf(KeyEvent.ofChar(c))), List(Some(Key.Char('[')), Some(Key.Char(']'))))
   }
 
   // -- frames ----------------------------------------------------------------
@@ -71,7 +71,7 @@ class TuiSuite extends munit.FunSuite:
         "│  ▸ orders         ││  prod    namespace                  │",
         "│                   ││  orders  table                      │",
         "╰───────────────────╯╰─────────────────────────────────────╯",
-        " ↑↓ move  → open  ← back  Tab view  PgUp PgDn scroll  q quit"
+        " ↑↓ move  → open  ← back  Tab panel  [ ] view  / find  q qui"
       )
     )
   }
@@ -161,14 +161,21 @@ object TuiSuite:
       None
     )
     val footer = ParquetFooter(100, 20, None, "unencrypted", Nil, Nil, Vector.empty)
+    val manifest = "memory://staging/pageviews/metadata/m0.avro"
+    val summary = PartitionSummary(key, Nil, 1, 10, 100, 0, 0, 0, 0, 0)
     val loads = Loads.empty
       .updated(
-        IcebergSource.Files(table),
-        Loadable.Loaded(TableFiles(Some(1), Map(0 -> "unpartitioned"), Vector(row), Map.empty))
+        IcebergSource.Partitions(table),
+        Loadable.Loaded(PartitionIndex(Some(1), Map(0 -> "unpartitioned"), Vector(summary), Map.empty))
       )
+      .updated(
+        IcebergSource.Partition(table, key, PartitionTuple.empty),
+        Loadable.Loaded(PartitionFiles(key, Vector(row.copy(manifest = Some(manifest)))))
+      )
+      .updated(IcebergSource.FileMetrics(table, manifest, key, PartitionTuple.empty, path), Loadable.Loaded(Nil))
       .updated(
         FooterSource(ParquetFile(table.storage, path, FileHints(Nil, Some(100)), session)),
         Loadable.Loaded(footer)
       )
     val open = Set(table.root, IcebergNode.Partitions(table), IcebergNode.Partition(table, key))
-    Explorer(table.root, loads, open, IcebergNode.ContentFile(table, path), None, 0, running = true)
+    Explorer(table.root, loads, open, IcebergNode.ContentFile(table, key, path), None, 0, running = true)

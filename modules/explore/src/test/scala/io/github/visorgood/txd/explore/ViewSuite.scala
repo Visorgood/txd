@@ -94,6 +94,23 @@ class ViewSuite extends munit.FunSuite:
     assertEquals(lines.size, tab.height)
   }
 
+  test("a tab laid out on demand gives the same lines as all at once, for any slice") {
+    val big = Grid(
+      "FILES",
+      "",
+      List(Column("FILE", shrink = Shrink.KeepEnd), Column("SIZE", Align.Right)),
+      (1 to 1000).toList.map(i => List(Cell(s"s3://lake/data/file-$i.parquet"), Cell(i.toString)))
+    )
+    val tab = Tab("", List(sizes, big, Text(List(List(Cell("end"))))))
+    val all = View.lines(tab, 40)
+    val laid = View.layout(tab, 40)
+    assertEquals(laid.height, all.size)
+    assertEquals(laid.height, tab.height)
+    assertEquals(laid.slice(500, 510), all.slice(500, 510))
+    assertEquals(laid.slice(laid.height - 3, laid.height + 5), all.takeRight(3))
+    assertEquals(laid.slice(-2, 1), all.take(1))
+  }
+
   test("a bar is drawn in eighths, so small differences still show") {
     assertEquals(Cell.bar(10, 10, width = 4).text, "████")
     assertEquals(Cell.bar(5, 10, width = 4).text, "██")

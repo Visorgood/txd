@@ -32,7 +32,9 @@ trait Node:
   /** What kind of thing it is, for the colour of its row. */
   def tone(@unused loads: Loads): Tone = Tone.Plain
 
-  /** The loads the node's panel is drawn from. */
+  /** The loads the node's panel is drawn from: its title and tabs read no other, which is what
+    * lets the explorer keep a panel until one of them changes.
+    */
   def needs(loads: Loads): List[Source[?]]
 
   /** The load the node's children come from, if they come from one. */
@@ -50,8 +52,8 @@ trait Node:
 /** A read, described: a key in the loads, and the way to perform it.
   *
   * The Command pattern: a source knows how to fetch itself, so the loop runs any source without
-  * knowing which axis it belongs to. Its type parameter is what it yields — `Source[TableFiles]`
-  * — and that ties a load's answer to its key: [[Loads]] hands back a `TableFiles` for it, and a
+  * knowing which axis it belongs to. Its type parameter is what it yields — `Source[ParquetFooter]`
+  * — and that ties a load's answer to its key: [[Loads]] hands back a `ParquetFooter` for it, and a
   * `Msg.Loaded` cannot file an answer of another type under it.
   *
   * Sources are values too, compared as keys: case classes over names and over objects whose

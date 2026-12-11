@@ -60,8 +60,8 @@ class StorageSuite extends munit.FunSuite:
   test("with the keys the catalog vends, a table's files and a file's footer are read from S3") {
     withStorage(keys) { (rest, s3) =>
       Using.resource(Iceberg.open(rest.ref)) { catalog =>
-        val files = Iceberg.files(catalog, id)
-        assertEquals(files.partitions.size, 3)
+        val files = Gathered.of(catalog, id)
+        assertEquals(files.index.partitions.size, 3)
         assert(files.files.forall(_.path.startsWith("s3://lake-")), files.files.map(_.path))
         val late = files.files.find(_.name == "us-late.parquet").get
         val footer = Parquet.footer(FileIOStorage(catalog.loadTable(id).io), late.path)
@@ -80,7 +80,7 @@ class StorageSuite extends munit.FunSuite:
     val stale = S3Server.Keys("expired-key", "expired-secret", "expired-token")
     withStorage(vended = stale, accepted = keys) { (rest, _) =>
       Using.resource(Iceberg.open(rest.ref)) { catalog =>
-        val error = intercept[Exception](Iceberg.files(catalog, id))
+        val error = intercept[Exception](Iceberg.partitions(catalog.loadTable(id)))
         Main.failure(error, Invocation.Describe(rest.ref, Some(TableName.parse(id.toString)))) match
           case Failure.AccessDenied("storage", detail) => assert(detail.contains("403"), detail)
           case other => fail(s"expected access denied by storage, got ${other.toString}")

@@ -109,9 +109,9 @@ class PathSuite extends munit.FunSuite:
   test("opened by path, a table is read through the tool's own storage: files, footers, orphans") {
     opened(CatalogRef.at(directoryOf(Warehouse.parquet).toString)) { table =>
       assertEquals(table.storage, LocalStorage)
-      val files = Iceberg.files(table.loaded)
-      assertEquals(files.partitions.size, 3)
-      val late = files.files.find(_.name == "us-late.parquet").get
+      val files = Gathered.of(table.loaded)
+      assertEquals(files.index.partitions.size, 3)
+      val late = files.named("us-late.parquet")
       assertEquals(Parquet.footer(table.storage, late.path).rowCount, 300L)
       val report = Iceberg.storageReport(table.loaded, table.storage, Instant.now, Duration.ofDays(3))
       assertEquals(report.orphans.map(_.path.split('/').last), Vector("00000-9-failed.parquet", "snap-0-1-failed.avro"))
@@ -172,7 +172,7 @@ class PathSuite extends munit.FunSuite:
         assertEquals(table.name, "pageviews")
         assertEquals(metadataLocation(table.loaded), metadataLocation(written))
         assertEquals(table.loaded.currentSnapshot.snapshotId, written.currentSnapshot.snapshotId)
-        val late = Iceberg.files(table.loaded).files.find(_.name == "us-late.parquet").get
+        val late = Gathered.of(table.loaded).named("us-late.parquet")
         assertEquals(Parquet.footer(table.storage, late.path).rowCount, 300L)
       }
       val requests = s3.requests.all

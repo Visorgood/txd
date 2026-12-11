@@ -228,14 +228,25 @@ final case class FileRow(
     /** A deletion vector names the one data file it deletes from; so may a position-delete file. */
     referencedDataFile: Option[String],
     contentOffset: Option[Long],
-    contentSizeInBytes: Option[Long]
+    contentSizeInBytes: Option[Long],
+    /** The manifest that lists it: where its column metrics are read from when it is opened. */
+    manifest: Option[String] = None
 ):
   def name: String = path.substring(path.lastIndexOf('/') + 1)
+
+/** A partition's values as Iceberg stores them — days since 1970 for `day(event_ts)`, not
+  * `2026-09-07` — in the order of its spec's fields. Iceberg's own code reads them, to find the
+  * partition's files again; nothing shows them.
+  */
+final case class PartitionTuple(values: Vector[Any])
+
+object PartitionTuple:
+  val empty: PartitionTuple = PartitionTuple(Vector.empty)
 
 /** A partition (R7): what the live files that share one tuple under one spec add up to.
   *
   * Partitions are not stored anywhere in Iceberg — this is the grouping its `partitions`
-  * metadata table performs, done over [[TableFiles]] instead of a second scan. Deletion vectors
+  * metadata table performs, done while planning, without keeping the files. Deletion vectors
   * are counted apart from position-delete files, as the snapshot summary counts them.
   */
 final case class PartitionSummary(
@@ -250,29 +261,31 @@ final case class PartitionSummary(
     /** Rows deleted by position, through files and deletion vectors alike. */
     positionDeletes: Long,
     /** Predicates, not rows: the records of the equality-delete files. */
-    equalityDeletes: Long
-)
+    equalityDeletes: Long,
+    tuple: PartitionTuple = PartitionTuple.empty
+):
+  def deleteFiles: Int = positionDeleteFiles + deletionVectors + equalityDeleteFiles
 
-/** Every live content file of the current snapshot, read once per table (R6, R7).
+/** The current snapshot's partitions, each summed up, and nothing of its files but which deletes
+  * apply to which data file (R7; decision 6).
   *
-  * Data files come from scan planning, which also says which delete files apply to each — the
-  * answer to "what does a reader of this file have to merge". Delete files come from the delete
-  * manifests directly, so a delete file that no longer applies to anything is still listed.
+  * One pass of scan planning with no column metrics, summed as it goes: a table of a million
+  * files is a few thousand summaries here, not a million rows. The pairs of data file and delete
+  * files are Iceberg's own matching — by partition, sequence number and referenced file — kept
+  * for the data files that have any. Delete files are counted from the delete manifests
+  * directly, so one that no longer applies to anything is still counted.
   */
-final case class TableFiles(
+final case class PartitionIndex(
     snapshotId: Option[Long],
     /** Every spec the table has had, by id: `day(event_ts), identity(country)`. */
     specs: Map[Int, String],
-    files: Vector[FileRow],
+    /** By spec, then by path. */
+    partitions: Vector[PartitionSummary],
     /** Data file path → the delete files a reader merges into it, as planning matched them. */
     deletesOf: Map[String, List[String]]
 ):
 
-  lazy val byPath: Map[String, FileRow] = files.map(file => file.path -> file).toMap
-
-  /** Data files first, then delete files, each by path: the order the tree lists them in. */
-  lazy val byPartition: Map[PartitionKey, Vector[FileRow]] =
-    files.groupBy(_.partition).view.mapValues(_.sortBy(file => (file.content.isDelete, file.path))).toMap
+  lazy val byKey: Map[PartitionKey, PartitionSummary] = partitions.map(p => p.key -> p).toMap
 
   /** Delete file path → the data files it applies to: [[deletesOf]] turned around. */
   lazy val appliesTo: Map[String, List[String]] =
@@ -283,30 +296,29 @@ final case class TableFiles(
       .mapValues(_.sorted)
       .toMap
 
-  /** One per partition with live files, by spec and then by path. */
-  lazy val partitions: List[PartitionSummary] =
-    byPartition.toList
-      .sortBy((key, _) => (key.specId, key.path))
-      .map { (key, files) =>
-        def of(content: Content) = files.filter(_.content == content)
-        val data = of(Content.Data)
-        val positional = of(Content.PositionDeletes) ++ of(Content.DeletionVector)
-        PartitionSummary(
-          key = key,
-          values = files.head.partitionValues,
-          dataFiles = data.size,
-          recordCount = data.map(_.recordCount).sum,
-          dataSizeInBytes = data.map(_.fileSizeInBytes).sum,
-          positionDeleteFiles = of(Content.PositionDeletes).size,
-          deletionVectors = of(Content.DeletionVector).size,
-          equalityDeleteFiles = of(Content.EqualityDeletes).size,
-          positionDeletes = positional.map(_.recordCount).sum,
-          equalityDeletes = of(Content.EqualityDeletes).map(_.recordCount).sum
-        )
-      }
-
   /** More than one spec has live files, so a partition's path alone does not say which. */
-  def isEvolved: Boolean = files.map(_.partition.specId).distinct.size > 1
+  lazy val isEvolved: Boolean = partitions.map(_.key.specId).distinct.size > 1
+
+  /** The whole table, summed the way each partition is. */
+  lazy val total: PartitionSummary =
+    PartitionSummary(
+      key = PartitionKey(-1, ""),
+      values = Nil,
+      dataFiles = partitions.map(_.dataFiles).sum,
+      recordCount = partitions.map(_.recordCount).sum,
+      dataSizeInBytes = partitions.map(_.dataSizeInBytes).sum,
+      positionDeleteFiles = partitions.map(_.positionDeleteFiles).sum,
+      deletionVectors = partitions.map(_.deletionVectors).sum,
+      equalityDeleteFiles = partitions.map(_.equalityDeleteFiles).sum,
+      positionDeletes = partitions.map(_.positionDeletes).sum,
+      equalityDeletes = partitions.map(_.equalityDeletes).sum
+    )
+
+/** One partition's live files, read when it is opened: data files first, then delete files,
+  * each by path. Without column metrics — those are read per manifest, for a file opened.
+  */
+final case class PartitionFiles(key: PartitionKey, files: Vector[FileRow]):
+  lazy val byPath: Map[String, FileRow] = files.map(file => file.path -> file).toMap
 
 // ---------------------------------------------------------------- the metadata layer
 

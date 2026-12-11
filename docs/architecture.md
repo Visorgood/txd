@@ -53,7 +53,7 @@ Four things vary independently, and a fifth cuts across them all.
 | **Table format** | How is a table's metadata laid out? | Iceberg | — | Delta, Hudi; Paimon |
 | **File format** | What is inside one file? | Parquet, Puffin | ORC, Avro | Lance, Vortex |
 | **Storage** | Where are the bytes, and who may read them? | local, S3 | HDFS | GCS, ADLS |
-| **Scale** | How much of it is there? | thousands of files, held in memory | streamed, paged | millions of files, wide and deep schemas |
+| **Scale** | How much of it is there? | a million files: partitions summed, files read one partition at a time | progress for long loads | wide and deep schemas; tens of millions of files |
 
 They are independent in practice, not only in principle:
 
@@ -700,20 +700,56 @@ iceberg-orc has an ORC one (`FileIOFSUtil`, a Hadoop `FileSystem` over an Iceber
 package-private, so ours is written by hand like the Parquet one. A by-product: Avro as a file
 format opens Iceberg's own manifests up to v3, and Parquet the ones the v4 draft writes.
 
-### 6. Scale: no load holds more than what is shown — **Proposed**
+### 6. Scale: no load holds more than what is shown — **Decided 2026-12-11**
 
-Today one `Files` load holds every live file with its column metrics. The rule instead: **a load
+One `Files` load used to hold every live file with its column metrics. The rule instead: **a load
 holds what is on screen plus running aggregates, never the whole table.**
 
-- Loads that can be large become streams. They answer incrementally — counts so far, partitions
-  found so far — so a million-file table shows progress instead of a frozen panel.
-- Drill-down loads are scoped. The files of one Iceberg partition come from the manifests that
-  can hold it, pruned by the partition summaries in the manifest list, not from a table-wide scan.
-- Where a format keeps an index, it is used: Iceberg's partition statistics files, Hudi's
-  metadata table, Delta's checkpoints.
-- Lists are virtual and searchable: a tree with a hundred thousand partitions renders the rows on
-  screen and finds the rest with `/`.
-- Wide schemas get column filtering and horizontal scrolling; deep ones fold.
+**Built**, for Iceberg, measured on tables `BigTable` generates (metadata only, metrics on ten
+columns, manifests that each span every partition, two cores; `ScaleBench` prints the numbers):
+
+| | 100 000 files, 2 000 partitions | 1 000 000 files, 5 000 partitions |
+|---|---|---|
+| before: every file with its metrics | 5.9 s, 343 MiB kept | out of memory at 3 GiB |
+| the partitions, summed | 1.5 s, 4 MiB | 4.7 s, 23 MiB |
+| one partition's files | 0.35 s | 1.8 s |
+| one file's metrics | 0.5–0.9 s | 0.6 s |
+| a frame, once its panel is built | 1–3 ms | 1–3 ms |
+| going back to a node a moment later | the same | the same |
+
+- **Partitions are summed while planning**, with no column metrics — decoding them is most of
+  what reading a manifest costs — and each file is dropped once it is added up
+  (`PartitionIndex`). What is kept per file is only Iceberg's matching of deletes to data files,
+  for the data files that have any.
+- **A partition's files are read when it is selected**, from the manifests of its spec whose
+  partition bounds include its values — Iceberg's own pruning — in the worker pool. Each entry is
+  matched to the partition by its tuple, kept for the purpose in the summary
+  (`PartitionTuple`), so the pruning only decides how much is read.
+- **A file's metrics are read when it is selected**, from the one manifest that lists it, and
+  kept for that file only: per manifest, the next file would be free but every file's metrics
+  would stay — tens of thousands in a manifest of a big partition.
+- **Drawing builds only what is on screen.** The panel is built once per node and loads (`Last`,
+  a one-entry memo); a tab is laid out a line at a time, the grid's column widths measured once;
+  the tree builds the rows in view. A grid of partitions, files or a storage report's files stops
+  at a thousand rows (`Panels.Shown`), which the panel says: the tree is where every partition and
+  file is walked.
+- **`/` searches the tree**: the rows on screen, which is what is open — a closed node's children
+  may not have been read. `n` and `N` repeat it.
+- **Moving is cheap.** A load that may be cancelled waits 120 ms before it reads, so holding ↓
+  past a thousand partitions reads none of them. A panel is kept, sixteen deep, for what it is
+  drawn from — the node and the answers of the loads it `needs`, by identity — so another load
+  answering does not rebuild it and going back to a node does not either. That holds because a
+  node's panel reads only what it names in `needs`, which `Node` now says.
+- **A file of gigabytes is read at its end only.** A 1.9 GiB file of 119 row groups of 16 MiB:
+  its footer is 146 KiB, read in two requests, in 0.4 s; a column chunk's page index in 0.05 s.
+  Each column's chunks are gathered once, so a footer of many row groups and many columns is not
+  walked once per column. Data pages are never read.
+
+**Not yet, on purpose.** Iceberg's partition statistics file is not used for the sums: it is a
+cache an engine wrote, and whether it agrees with the manifests is itself worth checking — in
+`diagnose`. Loads still answer once, not incrementally: the table-wide planning pass is the one
+long enough to want progress (5 s for a million files, locally), and progress belongs in the
+`Source` protocol, as a method with a default. Wide schemas still get no column filtering.
 
 ### 7. One view model for the TUI and the CLI — **Decided 2026-12-11**
 
@@ -896,8 +932,8 @@ directory is `NoTable`.
 
 The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
 them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
-cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, decision 11 to 260, and
-decision 12 to 273.
+cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, decision 11 to 260,
+decision 12 to 273, and decision 6 to 296.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The
@@ -921,7 +957,7 @@ decision 12 to 273.
    and the footer checked against the table.
 
 Then back to the MVP — Iceberg, Lakekeeper, Parquet, S3 — on the new structure, with the
-streaming of decision 6 where the MVP needs it first: the files of a large table.
+streaming of decision 6 where the MVP needs it first: the files of a large table (built).
 
 ## Not decided here
 

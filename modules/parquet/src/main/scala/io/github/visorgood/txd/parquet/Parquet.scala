@@ -38,6 +38,11 @@ object Parquet:
     Using.resource(ParquetFileReader.open(ParquetInput(storage, path, length))) { reader =>
       val metadata = reader.getFooter
       val file = metadata.getFileMetaData
+      // Each column's chunks across the row groups, gathered once: a wide file of many row groups
+      // has hundreds of thousands, and looking each column up in every row group is quadratic.
+      val chunksOf = metadata.getBlocks.asScala.toList
+        .flatMap(_.getColumns.asScala)
+        .groupBy(_.getPath.toDotString)
       ParquetFooter(
         fileSize = length,
         footerLength = footerSize,
@@ -47,8 +52,7 @@ object Parquet:
         columns = file.getSchema.getColumns.asScala.toList.map { descriptor =>
           val primitive = descriptor.getPrimitiveType
           val path = descriptor.getPath.mkString(".")
-          val chunks =
-            metadata.getBlocks.asScala.toList.flatMap(_.getColumns.asScala.find(_.getPath.toDotString == path))
+          val chunks = chunksOf.getOrElse(path, Nil)
           // The file's own statistics for the column: its chunks' merged, as a reader with no
           // table would see them. Merged by Parquet, by type: the strings would not compare.
           val merged = Statistics.createStats(primitive)

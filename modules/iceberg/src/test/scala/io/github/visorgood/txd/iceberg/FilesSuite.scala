@@ -6,8 +6,10 @@ package io.github.visorgood.txd.iceberg
 import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
+import scala.jdk.CollectionConverters.*
 
-/** `Iceberg.files` (R6) and the partitions grouped from it (R7), against the fixture's tables.
+/** The partitions (R7) and their files (R6), read as `explore` reads them: the index, then one
+  * partition's files, then their metrics (decision 6). Against the fixture's tables.
   *
   * The warehouse is built once for the suite: every test here only reads it.
   */
@@ -24,11 +26,10 @@ class FilesSuite extends munit.FunSuite:
     catalog.close()
     Warehouse.deleteRecursively(dir)
 
-  private lazy val pageviews = Iceberg.files(catalog, Warehouse.parquet)
-  private lazy val lineage = Iceberg.files(catalog, Warehouse.lineage)
+  private lazy val pageviews = Gathered.of(catalog, Warehouse.parquet)
+  private lazy val lineage = Gathered.of(catalog, Warehouse.lineage)
 
-  private def named(files: TableFiles, name: String): FileRow =
-    files.files.find(_.name == name).getOrElse(fail(s"no $name in ${files.files.map(_.name).mkString(", ")}"))
+  private def named(files: Gathered, name: String): FileRow = files.named(name)
 
   // -- what is listed --------------------------------------------------------
 
@@ -47,7 +48,7 @@ class FilesSuite extends munit.FunSuite:
   }
 
   test("a table never written to has a spec but no snapshot and no files") {
-    val plain = Iceberg.files(catalog, Warehouse.plain)
+    val plain = Gathered.of(catalog, Warehouse.plain)
     assertEquals(plain.snapshotId, None)
     assertEquals(plain.files, Vector.empty)
     assertEquals(plain.specs, Map(0 -> "unpartitioned"))
@@ -93,7 +94,7 @@ class FilesSuite extends munit.FunSuite:
 
   test("partitions are keyed by spec as well as by value, and the table knows it has evolved") {
     assertEquals(
-      pageviews.partitions.map(p => p.key -> (p.dataFiles, p.recordCount)),
+      pageviews.index.partitions.toList.map(p => p.key -> (p.dataFiles, p.recordCount)),
       List(
         PartitionKey(0, "country=DE") -> (1, 600L),
         PartitionKey(0, "country=US") -> (1, 400L),
@@ -105,7 +106,7 @@ class FilesSuite extends munit.FunSuite:
   }
 
   test("a partition's values are spelled out field by field, as Iceberg prints them") {
-    val late = pageviews.partitions.last
+    val late = pageviews.index.partitions.last
     assertEquals(
       late.values,
       List(
@@ -116,13 +117,13 @@ class FilesSuite extends munit.FunSuite:
   }
 
   test("deletes are counted per partition by kind: rows by position, predicates by equality") {
-    val byKey = pageviews.partitions.map(p => p.key.path -> p).toMap
+    val byKey = pageviews.index.partitions.map(p => p.key.path -> p).toMap
     val de = byKey("country=DE")
     assertEquals((de.equalityDeleteFiles, de.equalityDeletes, de.positionDeletes), (1, 2L, 0L))
     val late = byKey("country=US/event_ts_day=2026-09-07")
     assertEquals((late.positionDeleteFiles, late.positionDeletes, late.equalityDeletes), (1, 3L, 0L))
-    assertEquals(lineage.partitions.size, 1)
-    val unpartitioned = lineage.partitions.head
+    assertEquals(lineage.index.partitions.size, 1)
+    val unpartitioned = lineage.index.partitions.head
     assertEquals(unpartitioned.key, PartitionKey(0, ""))
     assertEquals(
       (unpartitioned.deletionVectors, unpartitioned.positionDeleteFiles, unpartitioned.positionDeletes),
@@ -131,9 +132,9 @@ class FilesSuite extends munit.FunSuite:
   }
 
   test("a table that only appended under one spec has one partition per tuple") {
-    val clicks = Iceberg.files(catalog, Warehouse.configured)
+    val clicks = Gathered.of(catalog, Warehouse.configured)
     assertEquals(
-      clicks.partitions.map(p => p.key.path -> p.dataFiles),
+      clicks.index.partitions.toList.map(p => p.key.path -> p.dataFiles),
       List("event_ts_day=2026-09-06/country=US" -> 2, "event_ts_day=2026-09-07/country=US" -> 3)
     )
     assert(!clicks.isEvolved)
@@ -157,4 +158,50 @@ class FilesSuite extends munit.FunSuite:
 
   test("an equality-delete file names its equality fields by id") {
     assertEquals(named(pageviews, "eq-deletes.parquet").equalityIds, List(1))
+  }
+
+  // -- reading one partition at a time (decision 6) ------------------------------
+
+  test("the index keeps sums and the delete pairs, and the partition's values as Iceberg stores them") {
+    val late = pageviews.index.byKey(PartitionKey(1, "country=US/event_ts_day=2026-09-07"))
+    // `day` is stored as days since 1970: 2026-09-07 is day 20 703.
+    assertEquals(late.tuple, PartitionTuple(Vector("US", 20703)))
+    assertEquals(pageviews.index.total.dataFiles, 3)
+    assertEquals(pageviews.index.total.deleteFiles, 2)
+  }
+
+  test("a partition's files are read from the manifests of its spec only, without metrics") {
+    val table = catalog.loadTable(Warehouse.parquet)
+    val summary = pageviews.index.byKey(PartitionKey(1, "country=US/event_ts_day=2026-09-07"))
+    val listed = Iceberg.partitionFiles(table, summary.key, summary.tuple)
+    assertEquals(listed.files.map(_.name), Vector("us-late.parquet", "pos-deletes.parquet"))
+    assert(listed.files.forall(_.columns.isEmpty), listed.files)
+    val specOne = table.currentSnapshot.allManifests(table.io).asScala.filter(_.partitionSpecId == 1).map(_.path).toSet
+    assert(listed.files.flatMap(_.manifest).forall(specOne), listed.files.flatMap(_.manifest))
+  }
+
+  test("a partition with the same values under another spec is another partition") {
+    val table = catalog.loadTable(Warehouse.parquet)
+    val us = pageviews.index.byKey(PartitionKey(0, "country=US"))
+    assertEquals(Iceberg.partitionFiles(table, us.key, us.tuple).files.map(_.name), Vector("us.parquet"))
+  }
+
+  test("a file's metrics come from the manifest that lists it; a file not there has none") {
+    val table = catalog.loadTable(Warehouse.parquet)
+    val summary = pageviews.index.byKey(PartitionKey(1, "country=US/event_ts_day=2026-09-07"))
+    val late = Iceberg.partitionFiles(table, summary.key, summary.tuple).files.head
+    val metrics = Iceberg.fileMetrics(table, late.manifest.get, summary.key, summary.tuple, late.path)
+    assertEquals(metrics.map(_.name), List("id", "event_ts", "country", "url"))
+    assertEquals(
+      Iceberg.fileMetrics(table, late.manifest.get, summary.key, summary.tuple, "s3://elsewhere.parquet"),
+      Nil
+    )
+  }
+
+  test("a partition whose values cannot be put into a filter is still found, by reading its spec's manifests") {
+    val table = catalog.loadTable(Warehouse.parquet)
+    val de = pageviews.index.byKey(PartitionKey(0, "country=DE"))
+    val unfilterable = PartitionTuple(Vector(new Object))
+    assertEquals(Iceberg.partitionFiles(table, de.key, de.tuple).files.map(_.name).head, "de.parquet")
+    assertEquals(Iceberg.partitionFiles(table, de.key, unfilterable).files, Vector.empty)
   }

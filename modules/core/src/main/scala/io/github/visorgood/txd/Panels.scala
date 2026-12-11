@@ -32,6 +32,20 @@ object Panels:
 
   def single(sections: Section*): List[Tab] = List(Tab("", sections.toList))
 
+  /** Rows a long grid shows. A panel sums up; the tree is where every one of a hundred thousand
+    * files is walked, and a grid of all of them would take longer to build than to read
+    * (decision 6).
+    */
+  val Shown = 1000
+
+  /** The note of a grid cut at [[Shown]] rows, saying so when it was. */
+  def shown(total: Int, note: String): String =
+    if total <= Shown then note
+    else
+      s"the first ${Render.count(Shown.toLong)} of ${Render.count(total.toLong)}${
+          if note.isEmpty then "" else s", $note"
+        }"
+
   /** A grid, or a line saying there is nothing to put in one. */
   def gridOr(empty: String)(title: String, note: String, columns: List[Column], rows: List[List[Cell]]): Section =
     if rows.isEmpty then Section.text(Cell(title, Tone.Heading), Cell.dim(s"  $empty"))
@@ -51,10 +65,10 @@ object Panels:
 
   /** `1.6x`: how much a codec saved. */
   def ratio(uncompressed: Long, compressed: Long): Cell =
-    if compressed <= 0 then Cell.Dash else Cell(f"${uncompressed.toDouble / compressed}%.1fx", Tone.Number)
+    if compressed <= 0 then Cell.Dash else Cell(s"${Render.tenths(uncompressed.toDouble / compressed)}x", Tone.Number)
 
   def share(part: Long, whole: Long): Cell =
-    if whole <= 0 then Cell.Dash else Cell.dim(f"${100.0 * part / whole}%.1f%%")
+    if whole <= 0 then Cell.Dash else Cell.dim(s"${Render.tenths(100.0 * part / whole)}%")
 
   /** A catalog's listing: namespaces and tables, by full name. */
   def listing(entries: List[CatalogEntry]): List[Tab] =

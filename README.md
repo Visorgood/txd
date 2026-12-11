@@ -111,6 +111,7 @@ first release, because retrofitting them is expensive.
 ([docs/architecture.md](docs/architecture.md), decision 11). `R6`, `R7`, `R15` and `R16` (as a
 report) and `R12` for one commit are there already, and `R13`: any command, `explore` included,
 takes a table's directory or metadata file, local or in S3, instead of a catalog (decision 12).
+A table of a million files explores in a few seconds and a few dozen MiB (decision 6).
 
 **v0.1 — read-only inspection.** `R1`–`R7`, `R9`, `R10`, `R13`. Hadoop and REST catalogs, JSON
 output, profiles. No writes at all: the tool has to be indispensable at reading before it earns

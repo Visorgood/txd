@@ -4,7 +4,7 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.Panels.{bars, gridOr, left, num, opt, right, single, text}
+import io.github.visorgood.txd.Panels.{Shown, bars, gridOr, left, num, opt, right, single, text}
 import io.github.visorgood.txd.Section.{Facts, Grid}
 import org.apache.iceberg.types.{TypeUtil, Types}
 
@@ -294,35 +294,33 @@ object IcebergPanels:
 
   // ---------------------------------------------------------------- partitions
 
-  def partitions(files: TableFiles): List[Tab] =
-    files.snapshotId match
+  def partitions(index: PartitionIndex): List[Tab] =
+    index.snapshotId match
       case None => single(Section.text(Cell.dim("no snapshot — the table has never been written to")))
       case Some(snapshot) =>
-        val all = files.partitions
-        val data = files.files.filter(_.content == Content.Data)
+        val all = index.partitions
+        val total = index.total
         val summary = Facts(
           "FILES",
           s"snapshot $snapshot",
           List(
             Fact("partitions", num(all.size)),
-            Fact("data files", num(data.size)),
-            Fact("records", num(data.map(_.recordCount).sum)),
-            Fact("data size", Cell.bytes(data.map(_.fileSizeInBytes).sum)),
-            Fact("delete files", deleteFiles(files.files.filter(_.content.isDelete))),
-            Fact("deleted", deletedRows(files.files.filter(_.content.isDelete)))
-          ) ::: files.specs.toList.sorted.map((id, fields) =>
-            Fact(
-              s"spec $id",
-              Cell(fields, if files.files.exists(_.partition.specId == id) then Tone.Plain else Tone.Dim)
-            )
+            Fact("data files", num(total.dataFiles)),
+            Fact("records", num(total.recordCount)),
+            Fact("data size", Cell.bytes(total.dataSizeInBytes)),
+            Fact("delete files", deleteFiles(total)),
+            Fact("deleted", deletedRows(total))
+          ) ::: index.specs.toList.sorted.map((id, fields) =>
+            Fact(s"spec $id", Cell(fields, if all.exists(_.key.specId == id) then Tone.Plain else Tone.Dim))
           )
         )
-        val largest = all.map(_.dataSizeInBytes).maxOption.getOrElse(0L)
-        val evolved = files.isEvolved
+        val listed = all.take(Shown)
+        val largest = listed.map(_.dataSizeInBytes).maxOption.getOrElse(0L)
+        val evolved = index.isEvolved
         val columns = List(Column("PARTITION", shrink = Shrink.KeepStart)) :::
           (if evolved then List(right("SPEC")) else Nil) :::
           List(right("DATA FILES"), right("RECORDS"), right("SIZE"), bars, left("DELETE FILES"), left("DELETED"))
-        val rows = all.map { partition =>
+        val rows = listed.toList.map { partition =>
           val values =
             if partition.key.isUnpartitioned then Cell.dim("unpartitioned")
             else Cell(partition.values.map(value => s"${value.field}=${value.value}").mkString("/"), Tone.Accent)
@@ -333,57 +331,64 @@ object IcebergPanels:
               num(partition.recordCount),
               Cell.bytes(partition.dataSizeInBytes),
               Cell.bar(partition.dataSizeInBytes, largest),
-              tagged(
-                List(
-                  "pos" -> partition.positionDeleteFiles,
-                  "dv" -> partition.deletionVectors,
-                  "eq" -> partition.equalityDeleteFiles
-                )
-              ),
-              tagged(List("pos" -> partition.positionDeletes, "eq" -> partition.equalityDeletes))
+              deleteFiles(partition),
+              deletedRows(partition)
             )
         }
-        single(summary, gridOr("no live files")("PARTITIONS", "by spec, then by value", columns, rows))
+        single(summary, gridOr("no live files")("PARTITIONS", shown(all.size, "by spec, then by value"), columns, rows))
+
+  /** A grid the tree lists in full, cut at [[Panels.Shown]] rows. */
+  private def shown(total: Int, order: String): String =
+    if total <= Shown then order else s"${Panels.shown(total, order)} — the tree lists every one"
 
   /** `3 pos, 1 eq` — kinds are never summed: an equality delete is a predicate, not a row. */
   private def tagged(counts: List[(String, Long)]): Cell =
     val parts = counts.collect { case (tag, n) if n > 0 => s"${Render.count(n)} $tag" }
     if parts.isEmpty then Cell.Dash else Cell(parts.mkString(", "), Tone.Bad)
 
-  private def deleteFiles(files: Vector[FileRow]): Cell =
+  private def deleteFiles(sum: PartitionSummary): Cell =
     tagged(
-      List(Content.PositionDeletes, Content.DeletionVector, Content.EqualityDeletes).map(c =>
-        c.tag -> files.count(_.content == c).toLong
+      List(
+        Content.PositionDeletes.tag -> sum.positionDeleteFiles.toLong,
+        Content.DeletionVector.tag -> sum.deletionVectors.toLong,
+        Content.EqualityDeletes.tag -> sum.equalityDeleteFiles.toLong
       )
     )
 
-  private def deletedRows(files: Vector[FileRow]): Cell =
-    val positional = files.filter(f => f.content == Content.PositionDeletes || f.content == Content.DeletionVector)
-    val equality = files.filter(_.content == Content.EqualityDeletes)
-    tagged(List("pos" -> positional.map(_.recordCount).sum, "eq" -> equality.map(_.recordCount).sum))
+  private def deletedRows(sum: PartitionSummary): Cell =
+    tagged(List("pos" -> sum.positionDeletes, "eq" -> sum.equalityDeletes))
 
-  def partition(files: TableFiles, key: PartitionKey): List[Tab] =
-    val in = files.byPartition.getOrElse(key, Vector.empty)
-    val summary = files.partitions.find(_.key == key)
-    val values = in.headOption.fold(Nil)(_.partitionValues).map { value =>
+  /** The partition's sums at once, from the index; its files once they are read. */
+  def partition(index: PartitionIndex, key: PartitionKey, files: Option[Loadable[PartitionFiles]]): List[Tab] =
+    val summary = index.byKey.get(key)
+    val values = summary.fold(Nil)(_.values).map { value =>
       Fact(value.field, Cell(value.value, Tone.Accent), Cell.dim(s"  ${value.transform}(${value.source})"))
     }
     val facts = Facts(
       "PARTITION",
       "",
-      Fact("spec", Cell(key.specId.toString, Tone.Number), Cell.dim(s"  ${files.specs.getOrElse(key.specId, "")}")) ::
+      Fact("spec", Cell(key.specId.toString, Tone.Number), Cell.dim(s"  ${index.specs.getOrElse(key.specId, "")}")) ::
         values :::
         summary.toList.flatMap { s =>
           List(
             Fact("data files", num(s.dataFiles)),
             Fact("records", num(s.recordCount)),
             Fact("data size", Cell.bytes(s.dataSizeInBytes)),
-            Fact("delete files", deleteFiles(in.filter(_.content.isDelete))),
-            Fact("deleted", deletedRows(in.filter(_.content.isDelete)))
+            Fact("delete files", deleteFiles(s)),
+            Fact("deleted", deletedRows(s))
           )
         }
     )
-    val largest = in.map(_.fileSizeInBytes).maxOption.getOrElse(0L)
+    files match
+      case Some(Loadable.Loaded(listed)) => single(facts, filesGrid(index, listed))
+      case pending =>
+        val waiting = Panels.pending(pending).collect { case Section.Text(lines) => lines }.flatten
+        single(facts, Section.Text(List(Cell("FILES", Tone.Heading)) :: waiting))
+
+  private def filesGrid(index: PartitionIndex, listed: PartitionFiles): Section =
+    val in = listed.files
+    val first = in.take(Shown)
+    val largest = first.map(_.fileSizeInBytes).maxOption.getOrElse(0L)
     val columns = List(
       Column("FILE", shrink = Shrink.KeepEnd),
       left("CONTENT"),
@@ -394,7 +399,7 @@ object IcebergPanels:
       right("DELETES"),
       right("APPLIES TO")
     )
-    val rows = in.toList.map { file =>
+    val rows = first.toList.map { file =>
       List(
         Cell(file.name, if file.content.isDelete then Tone.Bad else Tone.Plain),
         content(file.content),
@@ -403,21 +408,29 @@ object IcebergPanels:
         Cell.bytes(file.fileSizeInBytes),
         Cell.bar(file.fileSizeInBytes, largest),
         if file.content.isDelete then Cell("")
-        else files.deletesOf.get(file.path).fold(Cell.Dash)(d => Cell(d.size.toString, Tone.Bad)),
+        else index.deletesOf.get(file.path).fold(Cell.Dash)(d => Cell(d.size.toString, Tone.Bad)),
         if !file.content.isDelete then Cell("")
-        else files.appliesTo.get(file.path).fold(Cell("0", Tone.Warn))(d => Cell(d.size.toString, Tone.Number))
+        else index.appliesTo.get(file.path).fold(Cell("0", Tone.Warn))(d => Cell(d.size.toString, Tone.Number))
       )
     }
-    single(facts, gridOr("no live files")("FILES", "data files first", columns, rows))
+    gridOr("no live files")("FILES", shown(in.size, "data files first"), columns, rows)
 
   // ---------------------------------------------------------------- one file
 
-  /** Iceberg's three tabs for a file, then the ones its format adds — `formatTabs`. */
-  def file(files: TableFiles, path: String, formatTabs: List[Tab]): List[Tab] =
-    files.byPath.get(path) match
-      case None => single(Section.text(Cell("no longer a live file of the current snapshot", Tone.Warn)))
-      case Some(row) =>
-        List(Tab("File", fileFacts(row)), Tab("Columns", List(columnMetrics(row))), linked(files, row)) ::: formatTabs
+  /** Iceberg's three tabs for a file, then the ones its format adds — `formatTabs`. Its column
+    * metrics are read apart from it, so its Columns tab waits for them.
+    */
+  def file(
+      index: PartitionIndex,
+      partition: PartitionFiles,
+      row: FileRow,
+      metrics: Option[Loadable[List[ColumnMetrics]]],
+      formatTabs: List[Tab]
+  ): List[Tab] =
+    val columns = metrics match
+      case Some(Loadable.Loaded(read)) => List(columnMetrics(read))
+      case pending => Panels.pending(pending)
+    List(Tab("File", fileFacts(row)), Tab("Columns", columns), linked(index, partition, row)) ::: formatTabs
 
   private def fileFacts(row: FileRow): List[Section] =
     val partitionText =
@@ -467,7 +480,7 @@ object IcebergPanels:
       Option.when(delete.nonEmpty)(Facts("DELETES", "", delete))
     ).flatten
 
-  private def columnMetrics(row: FileRow): Section =
+  private def columnMetrics(metrics: List[ColumnMetrics]): Section =
     val columns = List(
       right("ID"),
       left("COLUMN"),
@@ -479,7 +492,7 @@ object IcebergPanels:
       Column("LOWER", shrink = Shrink.KeepStart),
       Column("UPPER", shrink = Shrink.KeepStart)
     )
-    val rows = row.columns.map { metrics =>
+    val rows = metrics.map { metrics =>
       List(
         Cell(metrics.fieldId.toString, Tone.Number),
         if metrics.dropped then Cell.dim(s"${metrics.name} (dropped)") else Cell(metrics.name, Tone.Name),
@@ -494,14 +507,21 @@ object IcebergPanels:
     }
     gridOr("none — the table's metrics mode is none")("COLUMN METRICS", "as the manifest records them", columns, rows)
 
-  /** For a data file, the delete files merged into it on read; for a delete file, the reverse. */
-  private def linked(files: TableFiles, row: FileRow): Tab =
+  /** For a data file, the delete files merged into it on read; for a delete file, the reverse.
+    *
+    * The pairs are the index's; the details are the partition's files. A file in another
+    * partition — an equality delete written unpartitioned applies everywhere — is named only.
+    */
+  private def linked(index: PartitionIndex, partition: PartitionFiles, row: FileRow): Tab =
     val columns = List(left("CONTENT"), right("RECORDS"), right("SIZE"), Column("FILE", shrink = Shrink.KeepEnd))
-    def rows(paths: List[String]) = paths.flatMap(files.byPath.get).map { other =>
-      List(content(other.content), num(other.recordCount), Cell.bytes(other.fileSizeInBytes), Cell(other.name))
+    def rows(paths: List[String]) = paths.map { path =>
+      partition.byPath.get(path) match
+        case Some(other) =>
+          List(content(other.content), num(other.recordCount), Cell.bytes(other.fileSizeInBytes), Cell(other.name))
+        case None => List(Cell.Dash, Cell.Dash, Cell.Dash, Cell(name(path)))
     }
     if row.content.isDelete then
-      val targets = files.appliesTo.getOrElse(row.path, Nil)
+      val targets = index.appliesTo.getOrElse(row.path, Nil)
       val empty = Section.text(Cell("DATA FILES", Tone.Heading), Cell("  applies to no live data file", Tone.Warn))
       Tab(
         "Applies to",
@@ -515,7 +535,7 @@ object IcebergPanels:
             "DELETE FILES",
             "merged into this file on read",
             columns,
-            rows(files.deletesOf.getOrElse(row.path, Nil))
+            rows(index.deletesOf.getOrElse(row.path, Nil))
           )
         )
       )

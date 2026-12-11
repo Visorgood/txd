@@ -89,8 +89,8 @@ class ExploreSuite extends CatsEffectSuite:
 
   private def described(name: String)(state: Explorer) =
     table(name)(state).exists(opened => loaded(IcebergSource.Description(opened))(state))
-  private def listedFiles(name: String)(state: Explorer) =
-    table(name)(state).exists(opened => loaded(IcebergSource.Files(opened))(state))
+  private def indexed(name: String)(state: Explorer) =
+    table(name)(state).exists(opened => loaded(IcebergSource.Partitions(opened))(state))
   private def history(name: String)(state: Explorer) =
     table(name)(state).flatMap(opened => state.loads.loaded(IcebergSource.History(opened)))
 
@@ -122,13 +122,13 @@ class ExploreSuite extends CatsEffectSuite:
       Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
       Step(state => history(clicksName)(state).isDefined, Key.Down), // snapshots, then manifests
       Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
-      Step(listedFiles(clicksName), Key.Quit) // partitions
+      Step(indexed(clicksName), Key.Quit) // partitions
     )
     explore(local(dir), script*).map { last =>
       val opened = table(clicksName)(last).get
       assertEquals(last.running, false)
       assertEquals(last.loads.loaded(IcebergSource.Description(opened)).map(_.name), Some("prod.events.clicks"))
-      assertEquals(last.loads.loaded(IcebergSource.Files(opened)).map(_.partitions.size), Some(2))
+      assertEquals(last.loads.loaded(IcebergSource.Partitions(opened)).map(_.partitions.size), Some(2))
       assertEquals(history(clicksName)(last).map(_.size), Some(2), "the fixture's two commits")
     }
   }
@@ -141,27 +141,32 @@ class ExploreSuite extends CatsEffectSuite:
       Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
       Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
       Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
-      Step(listedFiles("pageviews"), Key.Quit)
+      Step(indexed("pageviews"), Key.Quit)
     )
     explore(local(dir.resolve("staging/pageviews")), script*).map { last =>
       val opened = table("pageviews")(last).get
-      assertEquals(last.loads.loaded(IcebergSource.Files(opened)).map(_.partitions.size), Some(3))
+      assertEquals(last.loads.loaded(IcebergSource.Partitions(opened)).map(_.partitions.size), Some(3))
     }
   }
 
   warehouse.test("the walk goes on below a table, through real Parquet files, down to one column chunk") { dir =>
     val name = "staging.pageviews"
+    val deKey = PartitionKey(0, "country=DE")
     def de(state: Explorer) =
-      table(name)(state)
-        .flatMap(opened => state.loads.loaded(IcebergSource.Files(opened)))
-        .flatMap(_.files.find(_.name == "de.parquet"))
-    // Whatever the file's format reads first — for Parquet, its footer — has answered.
-    def footerOf(state: Explorer) =
-      (for
+      for
         opened <- table(name)(state)
-        row <- de(state)
-        file <- opened.openFile(row)
-      yield file.needs(state.loads).forall(loaded(_)(state))).getOrElse(false)
+        index <- state.loads.loaded(IcebergSource.Partitions(opened))
+        summary <- index.byKey.get(deKey)
+        files <- state.loads.loaded(IcebergSource.Partition(opened, deKey, summary.tuple))
+        row <- files.files.find(_.name == "de.parquet")
+      yield opened -> row
+    // Everything the file needs — its partition, its metrics, and what its format reads first,
+    // for Parquet its footer — has answered.
+    def footerOf(state: Explorer) =
+      de(state).exists { (opened, row) =>
+        val needs = IcebergNode.ContentFile(opened, deKey, row.path).needs(state.loads)
+        needs.size > 3 && needs.forall(loaded(_)(state))
+      }
     val script = List(
       Step(listed(None), Key.End), // staging, the last row
       Step(onNamespace("staging"), Key.Right),
@@ -173,9 +178,10 @@ class ExploreSuite extends CatsEffectSuite:
       Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
       Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
       Step(at { case IcebergNode.Partitions(_) => true }, Key.Right), // open them
-      Step(state => listedFiles(name)(state) && state.expanded(state.selected), Key.Right), // country=DE
+      Step(state => indexed(name)(state) && state.expanded(state.selected), Key.Right), // country=DE
       Step(at { case IcebergNode.Partition(_, key) => key.path == "country=DE" }, Key.Right),
-      Step(state => state.expanded(state.selected), Key.Right), // into de.parquet
+      // Its files are read when it is selected; → steps in once they are listed.
+      Step(state => state.expanded(state.selected) && state.children(state.selected).nonEmpty, Key.Right),
       Step(footerOf, Key.Right), // open it: its row groups
       Step(state => footerOf(state) && state.expanded(state.selected), Key.Right), // row group 0
       Step(at { case ParquetNode.RowGroup(_, 0) => true }, Key.Right),
@@ -184,7 +190,7 @@ class ExploreSuite extends CatsEffectSuite:
     )
     explore(local(dir), script*).map { last =>
       last.selected match
-        case ParquetNode.ColumnChunk(file, 0, "id") => assertEquals(Some(file.path), de(last).map(_.path))
+        case ParquetNode.ColumnChunk(file, 0, "id") => assertEquals(Some(file.path), de(last).map(_._2.path))
         case other => fail(s"stopped on ${other.toString}")
       val shown = last.panel.tabs.flatMap(tab => View.lines(tab, 120).map(View.plain))
       assert(shown.exists(_.startsWith("  bloom filter")), shown.mkString("\n"))
@@ -204,7 +210,8 @@ class ExploreSuite extends CatsEffectSuite:
   warehouse.test("over REST, files need storage: the test server has none, and the panel says what failed") { dir =>
     val server = Resource.make(IO.blocking(RestCatalog.start(dir, "demo")))(s => IO.blocking(s.close()))
     server.use { rest =>
-      def filesFailed(state: Explorer) = table(clicksName)(state).exists(t => failed(IcebergSource.Files(t))(state))
+      def filesFailed(state: Explorer) =
+        table(clicksName)(state).exists(t => failed(IcebergSource.Partitions(t))(state))
       val script = toClicks ++ List(
         Step(described(clicksName), Key.Right),
         Step(onTable(clicksName), Key.Right), // into metadata
@@ -225,15 +232,16 @@ class ExploreSuite extends CatsEffectSuite:
   // -- cancellation ----------------------------------------------------------
 
   warehouse.test("moving off a table mid-load interrupts the load, and its answer never lands") { dir =>
-    val interrupted = new AtomicBoolean(false)
+    val started, interrupted = new AtomicBoolean(false)
     val slow = Resource.fromAutoCloseable(
-      IO.blocking(IcebergConnection(local(dir), SlowCatalog.open(dir, clicksName, interrupted)))
+      IO.blocking(IcebergConnection(local(dir), SlowCatalog.open(dir, clicksName, started, interrupted)))
     )
     def opening(state: Explorer) =
       state.loads(Opened(session(state), TableName.parse(clicksName))).contains(Loadable.Loading)
     val script = toClicks ++ List(
-      // Down again while `clicks` is still opening: the load is cancelled, `impressions` starts.
-      Step(state => onTable(clicksName)(state) && opening(state), Key.Down),
+      // Down again once `clicks` has begun to open — past the wait every load starts with — and
+      // while it still is: the load is cancelled, `impressions` starts.
+      Step(state => onTable(clicksName)(state) && opening(state) && started.get, Key.Down),
       // Quit only once the interrupt has happened. Leaving would interrupt the load anyway — the
       // supervisor cancels what is left — so waiting for it here is what proves it was `Cancel`.
       Step(state => described(impressionsName)(state) && interrupted.get, Key.Quit)
@@ -245,9 +253,11 @@ class ExploreSuite extends CatsEffectSuite:
   }
 
   /** A HadoopCatalog that never finishes loading one table unless the thread is interrupted. */
-  private final class SlowCatalog(slowTable: String, interrupted: AtomicBoolean) extends HadoopCatalog:
+  private final class SlowCatalog(slowTable: String, started: AtomicBoolean, interrupted: AtomicBoolean)
+      extends HadoopCatalog:
     override def loadTable(id: TableIdentifier): Table =
       if id.toString == slowTable then
+        started.set(true)
         try Thread.sleep(60_000)
         catch
           case stopped: InterruptedException =>
@@ -256,8 +266,8 @@ class ExploreSuite extends CatsEffectSuite:
       super.loadTable(id)
 
   private object SlowCatalog:
-    def open(dir: Path, slowTable: String, interrupted: AtomicBoolean): SlowCatalog =
-      val catalog = SlowCatalog(slowTable, interrupted)
+    def open(dir: Path, slowTable: String, started: AtomicBoolean, interrupted: AtomicBoolean): SlowCatalog =
+      val catalog = SlowCatalog(slowTable, started, interrupted)
       catalog.setConf(new Configuration())
       catalog.initialize("slow", Map("warehouse" -> dir.toString).asJava)
       catalog

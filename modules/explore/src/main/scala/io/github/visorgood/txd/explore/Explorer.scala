@@ -28,11 +28,25 @@ final case class Explorer(
     tab: Option[String],
     /** How far the current tab is scrolled, in lines. Reset whenever the selection or tab changes. */
     scroll: Int,
-    running: Boolean
+    running: Boolean,
+    /** What is being typed after `/`, while it is. */
+    search: Option[Search] = None,
+    /** The last search confirmed, which `n` and `N` look for again. */
+    query: Option[String] = None,
+    /** Which pane the arrows move in: the tree's selection, or the panel's lines. */
+    focus: Focus = Focus.Tree,
+    /** Lines of the panel the screen shows at once, as it last said; 0 before it has. */
+    viewport: Int = 0,
+    /** The panels built so far, shared by every state that came from this one. */
+    built: PanelMemo = PanelMemo()
 ):
 
-  /** The tree as it is drawn: every node whose ancestors are all expanded, depth first. */
-  def rows: Vector[Row] =
+  /** The tree as it is drawn: every node whose ancestors are all expanded, depth first.
+    *
+    * Once per state: a partition open on a hundred thousand files is that many rows, and a key
+    * press, a frame and a finished load each need them.
+    */
+  lazy val rows: Vector[Row] =
     def walk(node: Node, depth: Int): Vector[Row] =
       val below = if expanded(node) then children(node).toVector.flatMap(walk(_, depth + 1)) else Vector.empty
       Row(node, depth) +: below
@@ -54,8 +68,23 @@ final case class Explorer(
       .collectFirst { case failed: Loadable.Failed[?] => failed }
       .orElse(states.collectFirst { case Loadable.Loading => Loadable.Loading })
 
-  /** What the details pane shows for the selected node. */
-  def panel: Panel = Panel(title(selected), selected.tabs(loads))
+  /** What the details pane shows for the selected node.
+    *
+    * Built once for what it is drawn from — the node, and the answers of the loads it needs —
+    * not once per state: a key that only scrolls makes a new state, another load answering
+    * makes new loads, and neither changes this panel. The last few are kept, so going back to a
+    * node does not build its panel again.
+    */
+  def panel: Panel =
+    val drawnFrom = PanelKey(selected, (needs(selected) ++ feeds(selected)).distinct.map(loads(_)))
+    built(drawnFrom)(Panel(title(selected), selected.tabs(loads)))
+
+  /** The furthest the current tab scrolls: its last screenful at the top, once the screen has
+    * said how much fits; until then, its last line.
+    */
+  def maxScroll: Int =
+    val height = panel.tabs.lift(currentTab).fold(0)(_.height)
+    if viewport > 0 then (height - viewport).max(0) else (height - 1).max(0)
 
   /** The tab on screen: the one last chosen, if this panel has it, or else its first. */
   def currentTab: Int = tab.map(name => panel.tabs.indexWhere(_.name == name)).filter(_ >= 0).getOrElse(0)
@@ -64,6 +93,37 @@ final case class Explorer(
 
 /** One line of the tree. */
 final case class Row(node: Node, depth: Int)
+
+/** A search being typed: the text so far, and where it started from, to go back to. */
+final case class Search(text: String, from: Node)
+
+/** The pane the arrows move in. */
+enum Focus:
+  case Tree, Panel
+
+/** The last panels built, by what each was drawn from.
+  *
+  * Memoization carried in the state: every state `copy` makes shares it, so one exploration
+  * keeps one, and two never mix. It is not part of what a state is, so any two are equal.
+  */
+final class PanelMemo:
+  private val last = Last[PanelKey, Panel](16)(_ sameAs _)
+  private[explore] def apply(key: PanelKey)(build: => Panel): Panel = last(key)(build)
+  override def equals(other: Any): Boolean = other.isInstanceOf[PanelMemo]
+  override def hashCode: Int = 0
+  override def toString: String = "PanelMemo"
+
+/** What a panel is drawn from: a node, and how each load it reads stands. Two are the same when
+  * the node is, and every answer is the very same object — compared by identity, since an
+  * answer can be a table's every partition.
+  */
+private[explore] final case class PanelKey(node: Node, reads: List[Option[Loadable[Any]]]):
+  def sameAs(other: PanelKey): Boolean =
+    node == other.node && reads.size == other.reads.size && reads.lazyZip(other.reads).forall {
+      case (None, None) => true
+      case (Some(a), Some(b)) => a eq b
+      case _ => false
+    }
 
 object Explorer:
 
@@ -76,6 +136,7 @@ object Explorer:
     ensureLoaded(empty, empty.needs(root))
 
   def update(state: Explorer, msg: Msg): (Explorer, List[Cmd]) = msg match
+    case Msg.Pressed(key) if state.search.isDefined => searching(state, state.search.get, key)
     case Msg.Loaded(source, result) =>
       // Kept even if the user has moved on and the entry was dropped: a load that finished
       // before its cancellation landed is still a correct answer, and revisiting is free.
@@ -85,6 +146,10 @@ object Explorer:
       val open = next.rows.map(_.node).filter(next.expanded)
       ensureLoaded(next, next.needs(next.selected) ++ open.flatMap(next.feeds))
     case Msg.Redraw => (state, Nil)
+    case Msg.Viewport(lines) =>
+      val sized = state.copy(viewport = lines)
+      (sized.copy(scroll = sized.scroll.min(sized.maxScroll)), Nil)
+    case Msg.Pressed(key) if state.focus == Focus.Panel => inPanel(state, key)
     case Msg.Pressed(key) => pressed(state, key)
 
   private def pressed(state: Explorer, key: Key): (Explorer, List[Cmd]) =
@@ -92,18 +157,25 @@ object Explorer:
     val at = rows.indexWhere(_.node == state.selected).max(0)
     def moveTo(index: Int) = select(state, rows(index.max(0).min(rows.size - 1)).node)
     key match
+      case Key.Char(letter) =>
+        letters.get(letter) match
+          case Some(meant) => pressed(state, meant)
+          case None if letter == '/' => (state.copy(search = Some(Search("", state.selected))), Nil)
+          case None if letter == '[' || letter == ']' => (switchTab(state, if letter == ']' then 1 else -1), Nil)
+          case None if letter == 'n' || letter == 'N' =>
+            state.query
+              .flatMap(found(state, _, at, if letter == 'n' then 1 else -1))
+              .fold((state, Nil))(select(state, _))
+          case None => (state, Nil)
+      case Key.Enter => pressed(state, Key.Right)
+      case Key.Escape => pressed(state, Key.Quit)
+      case Key.Backspace => (state, Nil)
       case Key.Up => moveTo(at - 1)
       case Key.Down => moveTo(at + 1)
       case Key.Home => moveTo(0)
       case Key.End => moveTo(rows.size - 1)
-      case Key.PageUp => (state.copy(scroll = (state.scroll - Page).max(0)), Nil)
-      case Key.PageDown =>
-        // Bounded by the content, so Page Up always comes straight back. How much of it fits
-        // on screen is the frame's business, not the state's.
-        val height = state.panel.tabs.lift(state.currentTab).fold(0)(_.height)
-        (state.copy(scroll = (state.scroll + Page).min((height - 1).max(0))), Nil)
-      case Key.NextTab => (switchTab(state, +1), Nil)
-      case Key.PreviousTab => (switchTab(state, -1), Nil)
+      case Key.PageUp | Key.PageDown => (scrolled(state, key), Nil)
+      case Key.NextTab | Key.PreviousTab => (state.copy(focus = Focus.Panel), Nil)
       case Key.Quit => (state.copy(running = false), Nil)
       case Key.Right =>
         val node = state.selected
@@ -118,6 +190,71 @@ object Explorer:
           // The parent is the nearest row above that sits one level shallower.
           val depth = rows(at).depth
           rows.take(at).findLast(_.depth == depth - 1).fold((state, Nil))(row => select(state, row.node))
+
+  /** The letters that move, as in vi and less; `/`, `n` and `N` search; `[` and `]` switch tabs. */
+  private val letters = Map('q' -> Key.Quit, 'k' -> Key.Up, 'j' -> Key.Down, 'h' -> Key.Left, 'l' -> Key.Right)
+
+  /** With the panel in focus the arrows scroll it and switch its tabs; Tab and Esc give the
+    * focus back to the tree. The selection stays where it is.
+    */
+  private def inPanel(state: Explorer, key: Key): (Explorer, List[Cmd]) = key match
+    case Key.Up | Key.Down | Key.PageUp | Key.PageDown | Key.Home | Key.End => (scrolled(state, key), Nil)
+    case Key.Left => (switchTab(state, -1), Nil)
+    case Key.Right => (switchTab(state, +1), Nil)
+    case Key.NextTab | Key.PreviousTab | Key.Escape => (state.copy(focus = Focus.Tree), Nil)
+    case Key.Quit => (state.copy(running = false), Nil)
+    case Key.Char(letter) =>
+      letters.get(letter) match
+        case Some(meant) => inPanel(state, meant)
+        case None if "/nN[]".contains(letter) => pressed(state.copy(focus = Focus.Tree), key)
+        case None => (state, Nil)
+    case Key.Enter | Key.Backspace => (state, Nil)
+
+  /** The panel scrolled by a line, a screenful, or to an end; never past its last screenful,
+    * so scrolling back up moves at once.
+    */
+  private def scrolled(state: Explorer, key: Key): Explorer =
+    val page = if state.viewport > 1 then state.viewport - 1 else Page
+    val to = key match
+      case Key.Up => state.scroll - 1
+      case Key.Down => state.scroll + 1
+      case Key.PageUp => state.scroll - page
+      case Key.PageDown => state.scroll + page
+      case Key.Home => 0
+      case _ => state.maxScroll
+    state.copy(scroll = to.max(0).min(state.maxScroll))
+
+  /** Typing a search: each letter moves the selection to the first row that matches so far,
+    * Enter keeps it, Escape goes back to where the search started.
+    */
+  private def searching(state: Explorer, search: Search, key: Key): (Explorer, List[Cmd]) =
+    def typed(text: String) =
+      val start = state.rows.indexWhere(_.node == search.from).max(0)
+      val next = state.copy(search = Some(search.copy(text = text)))
+      if text.isEmpty then select(next, search.from)
+      else found(next, text, start, 1, inclusive = true).fold((next, Nil))(select(next, _))
+    key match
+      case Key.Char(letter) => typed(search.text + letter)
+      case Key.Backspace => typed(search.text.dropRight(1))
+      case Key.Enter =>
+        (state.copy(search = None, query = Some(search.text).filter(_.nonEmpty).orElse(state.query)), Nil)
+      case Key.Escape =>
+        val (back, cmds) = select(state, search.from)
+        (back.copy(search = None), cmds)
+      case Key.Quit => (state.copy(running = false), Nil)
+      case _ => (state, Nil)
+
+  /** The next row, from `at` in the direction of `step` and round the end, whose label holds
+    * `text`, whatever the case. Only rows on screen are searched: what a closed node holds may
+    * not have been read.
+    */
+  private def found(state: Explorer, text: String, at: Int, step: Int, inclusive: Boolean = false): Option[Node] =
+    val rows = state.rows
+    val wanted = text.toLowerCase
+    val first = if inclusive then 0 else 1
+    (first until first + rows.size).iterator
+      .map(offset => rows(Math.floorMod(at + step * offset, rows.size)).node)
+      .find(node => state.label(node).toLowerCase.contains(wanted))
 
   private def switchTab(state: Explorer, step: Int): Explorer =
     val tabs = state.panel.tabs
@@ -149,9 +286,14 @@ object Explorer:
       else (current.copy(loads = current.loads.started(source)), cmds :+ Cmd.Load(source))
     }
 
-/** A key, in the explorer's terms. The screen decides which physical keys produce which. */
+/** A key, in the explorer's terms. The screen decides which physical keys produce which.
+  *
+  * Letters arrive as they are typed, not as what they do: `q` quits, but typed after `/` it is
+  * part of a search, and only the explorer knows which it is.
+  */
 enum Key:
-  case Up, Down, Left, Right, Home, End, PageUp, PageDown, NextTab, PreviousTab, Quit
+  case Up, Down, Left, Right, Home, End, PageUp, PageDown, NextTab, PreviousTab, Quit, Enter, Escape, Backspace
+  case Char(letter: scala.Char)
 
 /** Everything that can change the state. */
 enum Msg:
@@ -162,6 +304,9 @@ enum Msg:
 
   /** The terminal changed size: nothing in the state changes, but the frame has to be redrawn. */
   case Redraw
+
+  /** How many lines of the panel the screen shows, when that changes: what scrolling stops at. */
+  case Viewport(lines: Int)
 
 /** A load the state asks for, described rather than run. */
 enum Cmd:

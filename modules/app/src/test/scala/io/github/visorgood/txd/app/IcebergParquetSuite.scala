@@ -31,10 +31,10 @@ class IcebergParquetSuite extends munit.FunSuite:
     Warehouse.deleteRecursively(dir)
 
   private lazy val table: Table = catalog.loadTable(Warehouse.parquet)
-  private lazy val files = Iceberg.files(catalog, Warehouse.parquet)
+  private lazy val files = Gathered.of(catalog, Warehouse.parquet)
   private lazy val storage = FileIOStorage(table.io)
 
-  private def rowOf(name: String) = files.files.find(_.name == name).get
+  private def rowOf(name: String) = files.named(name)
   private def footerOf(name: String) = Parquet.footer(storage, rowOf(name).path)
 
   private lazy val late = footerOf("us-late.parquet")

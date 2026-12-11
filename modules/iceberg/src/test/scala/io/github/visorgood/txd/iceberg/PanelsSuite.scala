@@ -26,7 +26,7 @@ class PanelsSuite extends munit.FunSuite:
   private val pageviews = Warehouse.parquet.toString
   private val lineage = Warehouse.lineage.toString
 
-  private def filesOf(table: String) = Iceberg.files(catalog, org.apache.iceberg.catalog.TableIdentifier.parse(table))
+  private def filesOf(table: String) = Gathered.of(catalog, org.apache.iceberg.catalog.TableIdentifier.parse(table))
 
   private lazy val files = filesOf(pageviews)
   private def path(name: String) = files.files.find(_.name == name).get.path
@@ -43,7 +43,7 @@ class PanelsSuite extends munit.FunSuite:
     }
 
   test("the partitions panel sums the files and lists each partition with its spec, since the table has two") {
-    val lines = text(IcebergPanels.partitions(files), "")
+    val lines = text(IcebergPanels.partitions(files.index), "")
     assert(lines.exists(_.matches("  partitions +3")), lines.mkString("\n"))
     assert(lines.exists(_.matches("  records +1 300")), lines.mkString("\n"))
     assert(lines.exists(_.matches("  delete files +1 pos, 1 eq")), lines.mkString("\n"))
@@ -61,7 +61,7 @@ class PanelsSuite extends munit.FunSuite:
 
   test("a partition lists its files with what each one is, and how many deletes touch it") {
     val key = PartitionKey(0, "country=DE")
-    val lines = text(IcebergPanels.partition(files, key), "")
+    val lines = text(IcebergPanels.partition(files.index, key, Some(Loadable.Loaded(files.partitions(key)))), "")
     val de = lines.find(_.contains("de.parquet")).get
     val eq = lines.find(_.contains("eq-deletes.parquet")).get
     assert(de.contains("data") && de.trim.endsWith("1"), de)
@@ -69,7 +69,7 @@ class PanelsSuite extends munit.FunSuite:
   }
 
   test("a data file's Deletes tab names the delete files merged into it") {
-    val lines = text(IcebergPanels.file(files, path("us-late.parquet"), Nil), "Deletes")
+    val lines = text(files.fileTabs(path("us-late.parquet")), "Deletes")
     assert(
       lines.exists(line => line.contains("position deletes") && line.contains("pos-deletes.parquet")),
       lines.mkString("\n")
@@ -77,7 +77,7 @@ class PanelsSuite extends munit.FunSuite:
   }
 
   test("a file's columns show their metrics, and a dash where the metrics mode kept none") {
-    val lines = text(IcebergPanels.file(files, path("us-late.parquet"), Nil), "Columns")
+    val lines = text(files.fileTabs(path("us-late.parquet")), "Columns")
     val url = lines.find(_.trim.startsWith("4  url")).get
     assertEquals(url.trim.split(" +").takeRight(2).toList, List("—", "—"), url)
     val id = lines.find(_.trim.startsWith("1  id")).get
@@ -87,7 +87,7 @@ class PanelsSuite extends munit.FunSuite:
   test("a deletion vector shows the data file it deletes from") {
     val dvs = filesOf(lineage)
     val dv = dvs.files.find(_.content == Content.DeletionVector).get
-    val tabs = IcebergPanels.file(dvs, dv.path, Nil)
+    val tabs = dvs.fileTabs(dv.path)
     assertEquals(tabs.map(_.name), List("File", "Columns", "Applies to"))
     assert(text(tabs, "File").exists(_.startsWith("  referenced file")), text(tabs, "File").mkString("\n"))
   }
@@ -107,14 +107,32 @@ class PanelsSuite extends munit.FunSuite:
     assert(text(tabs, "Partitioning").exists(_.contains("event_ts_day")))
   }
 
-  test("a file's own tabs come first, then the ones its format adds; a file no longer live has none") {
+  test("a file's own tabs come first, then the ones its format adds") {
     val extra = List(Tab("Row groups", Nil))
     assertEquals(
-      IcebergPanels.file(files, path("de.parquet"), extra).map(_.name),
+      files.fileTabs(path("de.parquet"), extra).map(_.name),
       List("File", "Columns", "Deletes", "Row groups")
     )
-    assertEquals(
-      text(IcebergPanels.file(files, "s3://gone.parquet", extra), ""),
-      List("no longer a live file of the current snapshot")
-    )
+  }
+
+  test("a partition's sums show at once; its files wait for their read, and its Columns for theirs") {
+    val key = PartitionKey(0, "country=DE")
+    val waiting = text(IcebergPanels.partition(files.index, key, Some(Loadable.Loading)), "")
+    assert(waiting.exists(_.matches("  data files +1")), waiting.mkString("\n"))
+    assertEquals(waiting.takeRight(2), List("FILES", "loading…"))
+    val de = files.partitionOf(path("de.parquet"))
+    val tabs = IcebergPanels.file(files.index, de, de.byPath(path("de.parquet")), Some(Loadable.Loading), Nil)
+    assertEquals(text(tabs, "Columns"), List("loading…"))
+  }
+
+  test("a delete file lists the data files it applies to; one outside the partition read is named only") {
+    val eq = files.named("eq-deletes.parquet")
+    val lines = text(files.fileTabs(eq.path), "Applies to")
+    val de = lines.find(_.contains("de.parquet")).get
+    assert(de.contains("data") && de.contains("600"), de)
+    // As an equality delete written unpartitioned would be: its targets in other partitions.
+    val alone = PartitionFiles(eq.partition, Vector(eq))
+    val named =
+      text(IcebergPanels.file(files.index, alone, eq, None, Nil), "Applies to").find(_.contains("de.parquet")).get
+    assertEquals(named.trim.split(" +").toList, List("—", "—", "—", "de.parquet"))
   }

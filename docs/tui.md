@@ -30,7 +30,7 @@ which only name snapshots.
 | snapshots | — | the history; each snapshot opens on its own |
 | snapshot | Snapshot, Changes, Manifests | every summary key; the files it added and removed; its manifest list |
 | manifests, manifest | Manifest, Entries | the current manifest list; a manifest's partition summaries, and every entry with its status — added, existing, or deleted (a tombstone) — and the snapshot that wrote it |
-| partitions, partition | — | the live files of the current snapshot, grouped as Iceberg's `partitions` table groups them |
+| partitions, partition | — | the current snapshot's partitions, summed as Iceberg's `partitions` table sums them; a partition's sums at once, its files once read |
 | file | File, Columns, Deletes; then its format's: Row groups, Footer, Check | the manifest entry; the footer; the two set side by side: records, value and null counts, bounds |
 | row group | — | its column chunks and their statistics |
 | column chunk | Chunk, Pages | storage, statistics, whether the dictionary filled up and fell back to plain; the page index: each page's rows, offset, size, nulls and bounds |
@@ -122,11 +122,11 @@ and below a file, to the file's format.
 
 **Loads are keyed by where they come from.** A `Source[A]` is a read described as a value — a
 Command: it is the key its answer is filed under, and `fetch()` performs it. Its type parameter
-is what it yields: `IcebergSource.Files(table)` is a `Source[TableFiles]`, `FooterSource(file)` a
-`Source[ParquetFooter]`. The state keeps one map from source to `Loadable[A]` (`Loads`), and
-several nodes read the same entry: every partition, file, row group and column chunk of a table
-draws from that table's one `Files` load, and a file's row groups and column chunks from its one
-footer load. A node does not own a load; it names the sources it `needs` for its panel and the
+is what it yields: `IcebergSource.Partitions(table)` is a `Source[PartitionIndex]`,
+`FooterSource(file)` a `Source[ParquetFooter]`. The state keeps one map from source to
+`Loadable[A]` (`Loads`), and several nodes read the same entry: every partition of a table draws
+from its one `Partitions` load, every file of a partition from that partition's load, and a
+file's row groups and column chunks from its one footer load. A node does not own a load; it names the sources it `needs` for its panel and the
 one that `feeds` its children.
 
 | Source | Module | Read | Cost |
@@ -184,8 +184,9 @@ Rules the loop keeps:
 - `ParquetTreeSuite` (`parquet`) — a Parquet file's row groups and column chunks over a made-up
   footer, and its tabs before, after and instead of the footer.
 - `PanelsSuite` (`iceberg`) — what Iceberg's panels say, built from the fixture's real files.
-- `FilesSuite` (`iceberg`), `ParquetSuite` (`parquet`) — the two reads below a table,
-  `Iceberg.files` and `Parquet.footer`; the second on a file parquet-hadoop writes there.
+- `FilesSuite` (`iceberg`), `ParquetSuite` (`parquet`) — the reads below a table:
+  `Iceberg.partitions`, `partitionFiles` and `fileMetrics`, and `Parquet.footer` on a file
+  parquet-hadoop writes there.
 - `IcebergParquetSuite` (`app`) — Iceberg's files read as Parquet: what the manifests record
   agrees with what the footers say.
 - `StorageSuite` (`app`) — the same reads from S3: a REST catalog vending keys, `S3FileIO`
@@ -223,14 +224,47 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 
 ## Keys
 
-| Key | Does |
+The arrows move in one pane at a time: the tree, or the panel. The pane they move in has the
+bright frame, and the status line lists its keys.
+
+| In the tree | Does |
 |---|---|
 | ↑ ↓ `j` `k`, Home, End | move |
 | → `l` Enter | open; on an open node, step into its first child |
 | ← `h` | close; on a closed node, go to the parent |
-| Tab, Shift-Tab | next and previous tab of the panel |
+| Tab | the panel takes the arrows |
+| `[`, `]` | previous and next tab of the panel |
 | Page Up, Page Down | scroll the panel |
-| `q`, Esc, Ctrl-C | quit |
+| `/` and text | go to the first row on screen whose name holds it, whatever the case; Enter keeps it, Esc goes back |
+| `n`, `N` | the next and the previous row the last search finds, round the end |
+| `q`, Esc, Ctrl-C | quit; while a search is typed, `q` is a letter and Esc gives the search up |
+
+| In the panel | Does |
+|---|---|
+| ↑ ↓ `j` `k` | scroll a line |
+| Page Up, Page Down, Home, End | scroll a screenful, or to an end |
+| ← → `h` `l`, `[` `]` | previous and next tab |
+| Tab, Esc | the tree takes the arrows back; the selection is where it was |
+| `/`, `n`, `N` | search the tree, which takes the arrows |
+| `q`, Ctrl-C | quit |
+
+A trackpad or wheel scrolls whichever pane has the arrows: Terminal and iTerm2 send it as ↑ and
+↓ on the full-screen view.
+
+**Moving is cheap.** A load waits a moment (120 ms) before it reads, and one the selection leaves
+in that time is cancelled having read nothing: holding ↓ through a thousand partitions reads
+none of them. A panel is kept for what it is drawn from — the node and the answers of the loads
+it needs — so going back to a node a moment later shows it at once, storage included.
+
+**Big tables** (decision 6). Opening `partitions` sums them in one planning pass and keeps no
+file; a partition's files are read when it is selected, and a file's column metrics when it is.
+A grid of partitions, files or a storage report's files stops at a thousand rows and says so; the
+tree lists every partition and file, and only the rows in view are drawn. To try it on a million files:
+
+```
+sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 1000000 5000 1000"
+txd explore /tmp/big/big/events
+```
 
 ## Not yet
 
@@ -241,9 +275,8 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
   is authentication to the catalog.
   When storage refuses, the panel says `access denied by storage`, with the store's own answer
   (`Forbidden … Status Code: 403`) under it.
-- **Everything below a table is held in memory.** One `Files` load keeps every live file with
-  its column metrics: fine for thousands of files, not for millions. Reading manifest by manifest,
-  on demand, is the fix when it is needed.
+- **No progress for long loads.** Summing a million files' partitions takes seconds, and the
+  panel says `loading…` until it is done.
 - **Only the current snapshot's files.** A snapshot opens onto the files it changed and its
   manifests, not onto the table as it was then.
 - **Pages are known from the page index only.** A file written without one shows no pages: reading
@@ -251,7 +284,7 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 - **Parquet and Puffin only.** ORC and Avro files have no row groups shown. A Puffin file shows
   its blobs as its footer describes them; a blob's bytes — a sketch, a deletion vector's
   bitmap — are not decoded.
-- **No search or filter** (`/`), no mouse, no focus switching between panes.
-- **No debounce.** Holding ↓ starts and cancels a load per row passed; harmless with cancellation,
-  wasteful against a slow catalog.
+- **Search finds what is on screen only**: an open node's children, not a closed one's, which may
+  not have been read. No filter, no mouse.
+- **A grid's header scrolls away** with its rows; it does not stay at the top.
 - **A grid wider than the pane even at its narrowest is clipped** at the right edge.

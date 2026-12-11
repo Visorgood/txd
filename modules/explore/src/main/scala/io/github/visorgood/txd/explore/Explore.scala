@@ -9,6 +9,8 @@ import cats.syntax.all.*
 import fs2.Stream
 import io.github.visorgood.txd.{Node, Source}
 
+import scala.concurrent.duration.*
+
 /** What `explore` needs from a terminal: input to read, and somewhere to draw.
   *
   * A trait so the loop can be driven by a scripted screen in tests; the TUI in `app` is the real one.
@@ -28,6 +30,12 @@ object Explore:
 
   /** Polls for input this often, so stopping the loop never waits long on a blocked read. */
   val PollMs = 100
+
+  /** How long a load that may be cancelled waits before it reads. Holding ↓ through a thousand
+    * partitions starts a load on each and cancels it on the next; one cancelled while it waits
+    * has read nothing. Short enough not to be seen on the one the selection stops at.
+    */
+  val Settle: FiniteDuration = 120.millis
 
   def loop(root: Node, screen: Screen): IO[Explorer] =
     // Every load runs under the supervisor, so leaving `explore` cancels whatever is still in
@@ -76,7 +84,8 @@ object Explore:
       * finish; its answer is then dropped by the cancelled fiber, never shown.
       */
     private def load[A](source: Source[A]): IO[Unit] =
-      val answer = IO.interruptible(source.fetch()).attempt
+      val settled = if source.cancellable then IO.sleep(Settle) else IO.unit
+      val answer = (settled *> IO.interruptible(source.fetch())).attempt
       val offer = answer.flatMap(result => results.offer(Msg.Loaded(source, result.left.map(source.failure))))
       for
         token <- IO.unique
