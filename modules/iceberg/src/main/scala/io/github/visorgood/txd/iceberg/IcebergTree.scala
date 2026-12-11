@@ -13,12 +13,13 @@ object IcebergFormat extends TableFormat:
   def open(ref: TableRef, session: Session): TableReader = ref match
     case loaded: IcebergTableRef => IcebergTable(loaded, session)
     // The one downcast on this axis: a reference is opened by the format that made it.
-    case other => throw IllegalArgumentException(s"${other.name} was not loaded by an Iceberg catalog")
+    case other => throw IllegalArgumentException(s"${other.name.toString} was not loaded by an Iceberg catalog")
 
 /** An Iceberg table, opened: what its nodes read, and the way down into its files. */
 final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends TableReader:
 
-  def name: String = ref.name
+  /** As a person types it: `prod.events.clicks`. */
+  def name: String = ref.name.toString
 
   /** The table as the catalog loaded it. */
   def loaded: org.apache.iceberg.Table = ref.table
@@ -36,9 +37,14 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
   def openFile(row: FileRow): Option[File] =
     session.registry.fileFormat(row.format).map(_.open(storage, row.path, hints(row), session))
 
-  /** What the table knows about the file's columns: their names and types now, by field id. */
+  /** What the table knows about the file: its columns' names and types now, by field id — the
+    * only way Iceberg finds a column — and the file's size, so the store is not asked for it.
+    */
   private def hints(row: FileRow): FileHints =
-    FileHints(row.columns.map(column => column.fieldId -> ColumnHint(column.name, column.typeName)).toMap)
+    FileHints(
+      columns = row.columns.map(column => ColumnHint(Some(column.fieldId), None, column.name, column.typeName)),
+      size = Some(row.fileSizeInBytes)
+    )
 
   def failure(error: Throwable): List[String] = session.failure(error, name)
 
@@ -79,7 +85,7 @@ object IcebergNode:
   final case class Table(table: IcebergTable) extends IcebergNode:
     private def description = IcebergSource.Description(table)
 
-    def label(loads: Loads): String = table.name.split('.').last
+    def label(loads: Loads): String = table.ref.name.name
     def title(loads: Loads): String = table.name
     def needs(loads: Loads): List[Source[?]] = List(description)
     override def isExpandable(loads: Loads): Boolean = true

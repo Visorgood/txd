@@ -36,8 +36,8 @@ class IcebergTreeSuite extends munit.FunSuite:
 
   private val registry =
     Registry(List(HadoopConnector), List(IcebergFormat), List(StandIn), Nil, List(IcebergFailures, JvmFailures))
-  private val session = Session(IcebergConnection(CatalogRef("memory", None), memory), registry)
-  private val table = IcebergTable(IcebergTableRef(tableName, loaded), session)
+  private val session = Session(IcebergConnection(CatalogRef.at("memory"), memory), registry)
+  private val table = IcebergTable(IcebergTableRef(TableName.parse(tableName), loaded), session)
   private val root = table.root
 
   /** Stands in for Parquet: two tabs, drawn from one load, and nothing below the file. */
@@ -201,7 +201,7 @@ class IcebergTreeSuite extends munit.FunSuite:
   test("the format is handed what the table knows of the file's columns, by field id") {
     assertEquals(
       table.openFile(files.byPath(dePath)),
-      Some(StandInFile(dePath, FileHints(Map(1 -> ColumnHint("id", "long")))))
+      Some(StandInFile(dePath, FileHints(List(ColumnHint(Some(1), None, "id", "long")), Some(1000))))
     )
     assertEquals(table.openFile(files.byPath(dvPath)), None)
   }

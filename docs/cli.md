@@ -59,12 +59,24 @@ txd ls http://localhost:8181/catalog --warehouse demo prod.events  # REST: a URI
 A REST catalog serves several warehouses and needs `--warehouse` to pick one; a directory *is*
 its warehouse, and the flag is ignored there.
 
+`--type` names the connector when the location does not tell — `hadoop` or `rest` in this build —
+and `-p key=value`, repeatable, passes any other property to it: the catalog's own settings, or
+its credentials until profiles hold them. A type this build lacks is an error that lists the ones
+it has.
+
+```bash
+txd ls http://localhost:8181/catalog --warehouse demo -p token=…  # a property for the client
+txd ls /tmp/wh --type glue                                         # error: no catalog type glue in this build
+```
+
 ## Options
 
 | Option | |
 |---|---|
 | `--catalog <name>` | which configured catalog; otherwise the default |
 | `--warehouse <name>` | which warehouse of a REST catalog; required there |
+| `--type <name>` | which connector, when the location does not say |
+| `-p`, `--property <key=value>` | a property for the catalog's client; repeatable |
 | `--snapshot <id>` · `--ref <name>` · `--as-of <ts>` | what to read at; `main` by default |
 | `--depth metadata\|manifest-lists\|manifests\|data` | how deep to read |
 | `--format human\|json\|ndjson` | `human` by default |
@@ -108,62 +120,81 @@ between runs.
 
 ### `describe`
 
+`describe`, `snapshots` and `refs` print the panels `explore` shows — for the table, and for its
+`snapshots` and `refs` nodes: the title, then the sections of every tab in turn
+([architecture.md](architecture.md), decision 7). A format's panels are written once, and a table
+whose format has no `snapshots` says so and points at `describe`.
+
 ```
 $ txd describe prod.events.clicks
-
 prod.events.clicks
-  format version    2
-  location          s3://lake/warehouse/events/clicks
-  current snapshot  8231847263847   2026-09-06 08:14:22  append
 
-SCHEMA  current-schema-id 3
-  1  event_id     string       required
-  2  user_id      long         required
-  3  event_ts     timestamptz  required
-  7  country      string       optional
-  identifier      event_id
+TABLE
+  format version  2
+  location        s3://lake/warehouse/events/clicks
+  uuid            4b7c2a10-8f3e-4d2b-9a61-0c5e7d3f1a22
+  last updated    2026-09-06 08:14:22Z
+  partitioned by  day(event_ts), identity(country)
+  sorted by       event_ts asc, user_id asc
+  snapshots       1 204
+  refs            main, backfill, weekly-2026-08
 
-PARTITION SPEC  default-spec-id 1
-  1000  event_ts_day   day(event_ts)
-  1001  country        identity(country)
+CURRENT SNAPSHOT  8231847263847
+  committed         2026-09-06 08:14:22Z
+  operation         overwrite
+  data files        4 812
+  delete files      127
+  records           1 204 882 113
+  position deletes  4 120
+  equality deletes  17
+  total size        38.4 GiB
 
-SORT ORDER  default-sort-order-id 2
-  event_ts  asc  nulls-last
-  user_id   asc  nulls-last
+SCHEMA  schema-id 3, identifier event_id
+  ID  NAME      TYPE         NULLABILITY  DOC
+   1  event_id  string       required
+   2  user_id   long         required
+   3  event_ts  timestamptz  required
+   7  country   string       optional
 
-PROPERTIES  4 set
-  write.target-file-size-bytes        536870912
+PARTITION SPEC  spec-id 1
+  FIELD ID  NAME          TRANSFORM  SOURCE
+      1000  event_ts_day  day        event_ts
+      1001  country       identity   country
+
+SORT ORDER  order-id 2
+  TERM      DIRECTION  NULLS
+  event_ts  asc        nulls last
+  user_id   asc        nulls last
+
+PROPERTIES
+  KEY                                 VALUE
+  gc.enabled                          true
   history.expire.max-snapshot-age-ms  604800000
   write.format.default                parquet
-  gc.enabled                          true
-
-SIZE  depth manifest-lists
-  data files      4,812    38.4 GB
-  delete files      127     1.2 GB
-  manifests          41    12.8 MB
-  snapshots       1,204
-  refs                3    main, backfill, weekly-2026-08
+  write.target-file-size-bytes        536870912
 ```
 
-`--section schema` narrows it to one block.
+`--section schema` narrows it to one block; `--depth` will add what deeper reads find — manifests
+and their sizes — as a section of its own.
 
 Under merge-on-read, `records` still counts the rows a delete removed: Iceberg's `total-records`
 sums the data files, and the removed rows are counted again in `total-position-deletes`. The
 snapshot block therefore shows `position deletes` and `equality deletes` right under `records`,
 and never subtracts them — in a v2 table two position-delete files may delete the same row. For a
-v3 table the storage block adds `next-row-id`, the counter row lineage numbers new rows from.
+v3 table the `TABLE` block adds `next-row-id`, the counter row lineage numbers new rows from.
 
 ### `snapshots`
 
 ```
 $ txd snapshots prod.events.clicks --limit 3
+prod.events.clicks · snapshots
 
-SNAPSHOT ID    PARENT         COMMITTED             OPERATION  SEQ  DATA FILES  RECORDS     DELETE FILES  DELETES             ENGINE       REFS
-8231847263847  8231847263801  2026-09-06 08:14:22Z  overwrite  412  +12         +1 204 882  +3 dv, +1 eq  +4 120 pos, +17 eq  spark 4.1.3  main
-8231847263801  8231847263755  2026-09-06 07:14:19Z  delete     411  —           —           +5 dv         +9 310 pos          spark 4.1.3
-8231847263755  8231847263702  2026-09-06 06:14:20Z  append     410  +11         +1 198 043  —             —                   spark 4.1.3
-
-showing 3 of 1 204 — raise --limit to see the rest
+SNAPSHOTS  1204, newest first
+  SNAPSHOT ID    PARENT         COMMITTED             OPERATION  SEQ  DATA FILES     RECORDS  DELETE FILES  DELETES             ENGINE       REFS
+  8231847263847  8231847263801  2026-09-06 08:14:22Z  overwrite  412         +12  +1 204 882  +3 dv, +1 eq  +4 120 pos, +17 eq  spark 4.1.3  main
+  8231847263801  8231847263755  2026-09-06 07:14:19Z  delete     411           —           —  +5 dv         +9 310 pos          spark 4.1.3
+  8231847263755  8231847263702  2026-09-06 06:14:20Z  append     410         +11  +1 198 043  —             —                   spark 4.1.3
+showing 3 of 1204 — raise --limit to see the rest
 ```
 
 Every count is the commit's own delta from its summary, not a running total. Deletes are split
@@ -176,11 +207,13 @@ as Iceberg's own summary counts them.
 
 ```
 $ txd refs prod.events.clicks
+prod.events.clicks · refs
 
-NAME             TYPE    SNAPSHOT ID    MIN SNAPSHOTS  MAX SNAPSHOT AGE  MAX REF AGE
-main             branch  8231847263847              1                7d            –
-backfill         branch  8231847001122              5               30d           90d
-weekly-2026-08   tag     8230118273641              –                 –          365d
+REFS
+  NAME            TYPE    SNAPSHOT ID    MIN SNAPSHOTS  MAX SNAPSHOT AGE  MAX REF AGE
+  main            branch  8231847263847              —                 —            —
+  backfill        branch  8231847001122              5               30d          90d
+  weekly-2026-08  tag     8230118273641              —                 —         365d
 ```
 
 ### `files`

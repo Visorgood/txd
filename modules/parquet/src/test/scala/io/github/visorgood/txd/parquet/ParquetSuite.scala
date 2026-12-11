@@ -3,6 +3,8 @@
 
 package io.github.visorgood.txd.parquet
 
+import io.github.visorgood.txd.{Failure, FailureException, FileInfo, LocalStorage, SeekableInputStream, Storage}
+
 import java.nio.file.{Files, NoSuchFileException, Path}
 import java.nio.{ByteBuffer, ByteOrder}
 import java.util.Comparator
@@ -69,4 +71,26 @@ class ParquetSuite extends munit.FunSuite:
 
   test("a file that is not there fails with what the storage threw") {
     intercept[NoSuchFileException](Parquet.footer(LocalStorage, dir.resolve("missing.parquet").toString))
+  }
+
+  test("a file that is not Parquet is reported as corrupt, by its own last bytes") {
+    val notParquet = dir.resolve("not.parquet")
+    Files.writeString(notParquet, "a CSV file, renamed\n1,2,3\n")
+    val thrown = intercept[FailureException](Parquet.footer(LocalStorage, notParquet.toString))
+    thrown.failure match
+      case Failure.Corrupt(subject, detail) =>
+        assertEquals(subject, notParquet.toString)
+        assert(detail.startsWith("not a Parquet file"), detail)
+      case other => fail(s"not corrupt: ${other.toString}")
+  }
+
+  test("a size the table already knows saves asking the store for it") {
+    var asked = 0
+    val counting = new Storage:
+      def length(path: String): Long = { asked += 1; LocalStorage.length(path) }
+      def open(path: String): SeekableInputStream = LocalStorage.open(path)
+      def list(prefix: String): Iterator[FileInfo] = LocalStorage.list(prefix)
+    val known = Parquet.footer(counting, path.toString, Some(Files.size(path)))
+    assertEquals(asked, 0)
+    assertEquals(known, footer)
   }

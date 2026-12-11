@@ -3,7 +3,7 @@
 
 package io.github.visorgood.txd.iceberg
 
-import io.github.visorgood.txd.{CatalogEntry, CatalogRef}
+import io.github.visorgood.txd.{CatalogEntry, CatalogRef, TableName}
 import org.apache.hadoop.conf.Configuration
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 import org.apache.iceberg.hadoop.HadoopCatalog
@@ -52,25 +52,31 @@ object Iceberg:
     * That FileIO is `ResolvingFileIO` unless the catalog names another, and it picks by scheme
     * when the first file is read: `S3FileIO` from iceberg-aws for `s3://`.
     *
-    * `properties` are what the connector's strategies add: how to authenticate, and how the
-    * table's files are to be reached.
+    * `properties` are Iceberg's own catalog properties — `uri`, `warehouse`, `token`, `header.*`
+    * — as the reference carries them, with whatever the connector's strategies add.
     */
-  def rest(ref: CatalogRef, properties: Map[String, String]): RESTCatalog =
+  def rest(properties: Map[String, String]): RESTCatalog =
     val catalog = new RESTCatalog()
-    catalog.initialize("rest", (Map("uri" -> ref.location) ++ ref.warehouse.map("warehouse" -> _) ++ properties).asJava)
+    catalog.initialize("rest", properties.asJava)
     catalog
 
-  def hadoop(warehouse: String): HadoopCatalog =
+  def hadoop(properties: Map[String, String]): HadoopCatalog =
+    val warehouse = properties.getOrElse(CatalogRef.Warehouse, "")
     // Checked here rather than left to surface from a listing: Iceberg reports a missing
     // directory as "Namespace does not exist: " with an empty name, which names nothing.
     if !warehouse.contains("://") && !Files.isDirectory(Path.of(warehouse)) then throw WarehouseMissing(warehouse)
     val catalog = new HadoopCatalog()
     catalog.setConf(new Configuration())
-    catalog.initialize("local", Map("warehouse" -> warehouse).asJava)
+    catalog.initialize("local", properties.asJava)
     catalog
 
-  /** `prod.events` as Iceberg's namespace: one level per dot. */
-  def namespace(text: String): Namespace = Namespace.of(text.split('.').filter(_.nonEmpty)*)
+  /** The tool's namespace as Iceberg's: level for level, nothing split or joined. */
+  def namespace(namespace: io.github.visorgood.txd.Namespace): Namespace = Namespace.of(namespace.levels*)
+
+  def identifier(table: TableName): TableIdentifier = TableIdentifier.of(namespace(table.namespace), table.name)
+
+  private def nameOf(id: TableIdentifier): TableName =
+    TableName(io.github.visorgood.txd.Namespace(id.namespace.levels.toList), id.name)
 
   // ---------------------------------------------------------------- R1: ls
 
@@ -84,7 +90,7 @@ object Iceberg:
       .listNamespaces(ns)
       .asScala
       .toList
-      .map(child => CatalogEntry(child.toString, CatalogEntry.Kind.Namespace))
+      .map(child => CatalogEntry.NamespaceEntry(io.github.visorgood.txd.Namespace(child.levels.toList)))
 
     // Neither catalog has tables at the root. HadoopCatalog rejects listTables there — in its
     // layout a table lives inside a namespace directory — and the REST client refuses an empty
@@ -96,9 +102,9 @@ object Iceberg:
           .listTables(ns)
           .asScala
           .toList
-          .map(id => CatalogEntry(id.toString, CatalogEntry.Kind.Table))
+          .map(id => CatalogEntry.TableEntry(nameOf(id)))
 
-    (namespaces ::: tables).sortBy(entry => (entry.kind.ordinal, entry.name))
+    (namespaces ::: tables).sortBy(entry => (entry.ordinal, entry.fullName))
 
   // ------------------------------------------------------- R2 + R3: describe
 

@@ -6,10 +6,9 @@ package io.github.visorgood.txd.app
 import io.github.visorgood.txd.*
 import io.github.visorgood.txd.explore.*
 import dev.tamboui.tui.event.{KeyCode, KeyEvent, KeyModifiers}
-import io.github.visorgood.txd.CatalogEntry.Kind
 import io.github.visorgood.txd.iceberg.*
 import io.github.visorgood.txd.parquet.{FooterSource, ParquetFile, ParquetFooter}
-import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
+import org.apache.iceberg.catalog.TableIdentifier
 import org.apache.iceberg.inmemory.InMemoryCatalog
 import org.apache.iceberg.types.Types
 import org.apache.iceberg.{PartitionSpec, Schema}
@@ -21,8 +20,16 @@ class TuiSuite extends munit.FunSuite:
 
   private val session = Toy.session()
 
+  private enum Kind:
+    case Namespace, Table
+
   private def listed(state: Explorer, namespace: Option[String], names: (String, Kind)*): Explorer =
-    Explorer.update(state, Msg.Loaded(Listing(session, namespace), Right(names.toList.map(CatalogEntry(_, _)))))._1
+    val entries = names.toList.map {
+      case (name, Kind.Namespace) => CatalogEntry.NamespaceEntry(Namespace.parse(name))
+      case (name, Kind.Table) => CatalogEntry.TableEntry(TableName.parse(name))
+    }
+    val listing = Listing(session, namespace.fold(Namespace.root)(Namespace.parse))
+    Explorer.update(state, Msg.Loaded(listing, Right(entries)))._1
 
   private val opened: Explorer =
     val (start, _) = Explorer.start(CatalogRoot(session))
@@ -79,7 +86,10 @@ class TuiSuite extends munit.FunSuite:
   test("a failed load is marked in the tree and its failure fills the panel") {
     val waiting = Explorer.update(opened, Msg.Pressed(Key.Down))._1
     val broken = Explorer
-      .update(waiting, Msg.Loaded(Listing(session, Some("prod")), Left(List("error: cannot reach the catalog"))))
+      .update(
+        waiting,
+        Msg.Loaded(Listing(session, Namespace.parse("prod")), Left(List("error: cannot reach the catalog")))
+      )
       ._1
     val frame = Tui.snapshot(broken, width = 80, height = 6)
     assert(frame.exists(_.contains("▸ prod ✗")), frame.mkString("\n"))
@@ -89,7 +99,10 @@ class TuiSuite extends munit.FunSuite:
   test("a panel with several tabs shows them in a bar above the current one") {
     val table = Explorer.update(opened, Msg.Pressed(Key.End))._1
     val described = Explorer
-      .update(table, Msg.Loaded(Opened(session, "orders"), Left(List("error: table not found: orders"))))
+      .update(
+        table,
+        Msg.Loaded(Opened(session, TableName.parse("orders")), Left(List("error: table not found: orders")))
+      )
       ._1
     // A failure is one view, so no bar: the tab bar is for a node that has loaded.
     assert(!Tui.snapshot(described, 100, 8).exists(_.contains("Overview")))
@@ -121,11 +134,11 @@ object TuiSuite:
     val path = "s3://lake/pageviews/data/de.parquet"
     val memory = InMemoryCatalog()
     memory.initialize("memory", Map.empty[String, String].asJava)
-    memory.createNamespace(Namespace.of("staging"))
+    memory.createNamespace(org.apache.iceberg.catalog.Namespace.of("staging"))
     val schema = Schema(Types.NestedField.required(1, "id", Types.LongType.get))
     val loaded = memory.createTable(TableIdentifier.parse(name), schema, PartitionSpec.unpartitioned)
-    val session = Session(IcebergConnection(CatalogRef("memory", None), memory), Modules.registry)
-    val table = IcebergTable(IcebergTableRef(name, loaded), session)
+    val session = Session(IcebergConnection(CatalogRef.at("memory"), memory), Modules.registry)
+    val table = IcebergTable(IcebergTableRef(TableName.parse(name), loaded), session)
     val key = PartitionKey(0, "")
     val row = FileRow(
       Content.Data,
@@ -153,6 +166,9 @@ object TuiSuite:
         IcebergSource.Files(table),
         Loadable.Loaded(TableFiles(Some(1), Map(0 -> "unpartitioned"), Vector(row), Map.empty))
       )
-      .updated(FooterSource(ParquetFile(table.storage, path, FileHints.none, session)), Loadable.Loaded(footer))
+      .updated(
+        FooterSource(ParquetFile(table.storage, path, FileHints(Nil, Some(100)), session)),
+        Loadable.Loaded(footer)
+      )
     val open = Set(table.root, IcebergNode.Partitions(table), IcebergNode.Partition(table, key))
     Explorer(table.root, loads, open, IcebergNode.ContentFile(table, path), None, 0, running = true)

@@ -79,8 +79,9 @@ class ExploreSuite extends CatsEffectSuite:
   private def failed(source: Source[?])(state: Explorer) =
     state.loads(source).exists(_.isInstanceOf[Loadable.Failed[?]])
 
-  private def listed(namespace: Option[String])(state: Explorer) = loaded(Listing(session(state), namespace))(state)
-  private def opening(table: String)(state: Explorer) = Opened(session(state), table)
+  private def listed(namespace: Option[String])(state: Explorer) =
+    loaded(Listing(session(state), namespace.fold(Namespace.root)(Namespace.parse)))(state)
+  private def opening(table: String)(state: Explorer) = Opened(session(state), TableName.parse(table))
 
   /** The table, once opened: what every source below it is keyed by. */
   private def table(name: String)(state: Explorer): Option[IcebergTable] =
@@ -94,8 +95,8 @@ class ExploreSuite extends CatsEffectSuite:
     table(name)(state).flatMap(opened => state.loads.loaded(IcebergSource.History(opened)))
 
   private def at(place: PartialFunction[Node, Boolean])(state: Explorer) = place.applyOrElse(state.selected, _ => false)
-  private def onTable(name: String) = at { case TableNode(_, `name`) => true }
-  private def onNamespace(name: String) = at { case NamespaceNode(_, `name`) => true }
+  private def onTable(name: String) = at { case TableNode(_, table) => table.toString == name }
+  private def onNamespace(name: String) = at { case NamespaceNode(_, namespace) => namespace.toString == name }
 
   /** Down to `prod.events`, open it, and stop on `clicks`. */
   private val toClicks = List(
@@ -110,7 +111,7 @@ class ExploreSuite extends CatsEffectSuite:
     Resource.make(IO.blocking(Warehouse.createTemporary()))(dir => IO.blocking(Warehouse.deleteRecursively(dir)))
   )
 
-  private def local(dir: Path): CatalogRef = CatalogRef(dir.toString, None)
+  private def local(dir: Path): CatalogRef = CatalogRef.at(dir.toString)
 
   // -- browsing --------------------------------------------------------------
 
@@ -204,7 +205,8 @@ class ExploreSuite extends CatsEffectSuite:
     val slow = Resource.fromAutoCloseable(
       IO.blocking(IcebergConnection(local(dir), SlowCatalog.open(dir, clicksName, interrupted)))
     )
-    def opening(state: Explorer) = state.loads(Opened(session(state), clicksName)).contains(Loadable.Loading)
+    def opening(state: Explorer) =
+      state.loads(Opened(session(state), TableName.parse(clicksName))).contains(Loadable.Loading)
     val script = toClicks ++ List(
       // Down again while `clicks` is still opening: the load is cancelled, `impressions` starts.
       Step(state => onTable(clicksName)(state) && opening(state), Key.Down),
@@ -213,7 +215,7 @@ class ExploreSuite extends CatsEffectSuite:
       Step(state => described(impressionsName)(state) && interrupted.get, Key.Quit)
     )
     explore(slow, script*).map { last =>
-      assertEquals(last.loads(Opened(session(last), clicksName)), None)
+      assertEquals(last.loads(Opened(session(last), TableName.parse(clicksName))), None)
       assert(described(impressionsName)(last))
     }
   }

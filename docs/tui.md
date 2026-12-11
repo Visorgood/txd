@@ -183,8 +183,9 @@ target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd explore /tmp/wh
 - **Storage access is vended credentials only.** Partitions, files and footers are read through
   the table's `FileIO`: local paths directly, `s3://` with `S3FileIO` and the keys a REST
   catalog vends with each table. Remote signing and keys from the client's environment are the
-  other two `StorageAccess` strategies, not built yet; nor is authentication to the catalog.
-  When storage refuses, the panel shows the store's own answer (`Forbidden … Status Code: 403`).
+  other two `AccessDelegation` strategies, not built yet; nor is authentication to the catalog.
+  When storage refuses, the panel says `access denied by storage`, with the store's own answer
+  (`Forbidden … Status Code: 403`) under it.
 - **Everything below a table is held in memory.** One `Files` load keeps every live file with
   its column metrics: fine for thousands of files, not for millions. Reading manifest by manifest,
   on demand, is the fix when it is needed.

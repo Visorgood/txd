@@ -5,7 +5,6 @@ package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
 import org.apache.iceberg.Table
-import org.apache.iceberg.catalog.{Namespace, TableIdentifier}
 
 /** An Iceberg catalog library behind the catalog axis: the factory for an [[IcebergConnection]].
   *
@@ -27,23 +26,26 @@ object IcebergConnector:
   def default(ref: CatalogRef): IcebergConnector =
     defaults.find(_.accepts(ref)).getOrElse(throw IllegalArgumentException(s"no connector for ${ref.location}"))
 
-/** A directory of tables and no server: Iceberg's `HadoopCatalog`. Anything that is not a URI. */
+/** A directory of tables and no server: Iceberg's `HadoopCatalog`. Takes a warehouse with no
+  * server: a path, or a directory on HDFS or an object store.
+  */
 object HadoopConnector extends IcebergConnector:
   val name = "hadoop"
-  def accepts(ref: CatalogRef): Boolean = !ref.isUri
-  def client(ref: CatalogRef): Iceberg.Client = Iceberg.hadoop(ref.location)
+  def accepts(ref: CatalogRef): Boolean = ref.uri.isEmpty && ref.warehouse.isDefined
+  def client(ref: CatalogRef): Iceberg.Client = Iceberg.hadoop(ref.properties)
 
 /** Any server that speaks the Iceberg REST spec: Lakekeeper, Polaris, Gravitino, Nessie, …
+  * Takes a reference with an `http` or `https` URI.
   *
   * Two strategies, both of which end up as properties of Iceberg's client: how it gets into the
-  * catalog ([[CatalogAuth]]), and how it gets at the table's files once the catalog has said
-  * where they are ([[StorageAccess]]).
+  * catalog ([[CatalogAuth]]), and how it asks for the table's files ([[AccessDelegation]]). The
+  * reference's own properties come last, so a `-p token=…` on the command line wins over both.
   */
-final case class RestConnector(access: StorageAccess = VendedCredentials, auth: CatalogAuth = Anonymous)
+final case class RestConnector(delegation: AccessDelegation = VendedCredentials, auth: CatalogAuth = Anonymous)
     extends IcebergConnector:
   val name = "rest"
-  def accepts(ref: CatalogRef): Boolean = ref.isUri
-  def client(ref: CatalogRef): Iceberg.Client = Iceberg.rest(ref, auth.properties ++ access.properties)
+  def accepts(ref: CatalogRef): Boolean = ref.uri.exists(uri => uri.startsWith("http://") || uri.startsWith("https://"))
+  def client(ref: CatalogRef): Iceberg.Client = Iceberg.rest(auth.properties ++ delegation.properties ++ ref.properties)
 
 object RestConnector:
   /** A property named `header.<name>` is sent as that HTTP header on every request
@@ -64,7 +66,7 @@ case object Anonymous extends CatalogAuth:
   * A catalog serves metadata; manifests and data files are read by the client, straight from
   * object storage, with credentials from somewhere. The REST spec lets the client ask the catalog
   * to arrange that, through the `X-Iceberg-Access-Delegation` header, in one of two ways — or the
-  * client brings keys of its own. Three strategies, then, of which this one is built:
+  * client brings keys of its own, and asks for nothing. Of the three, this one is built:
   *
   *   - `vended-credentials`: the catalog hands out keys with each table;
   *   - `remote-signing`: the catalog signs every storage request, and its keys never leave it;
@@ -75,16 +77,15 @@ case object Anonymous extends CatalogAuth:
   * other catalogs may vend nothing. Asking explicitly makes the choice ours, and the same against
   * every catalog. A local warehouse needs none of this.
   */
-case object VendedCredentials extends StorageAccess:
+case object VendedCredentials extends AccessDelegation:
   def properties: Map[String, String] = Map(RestConnector.AccessDelegation -> "vended-credentials")
 
 /** A connection to an Iceberg catalog: listing and resolving through Iceberg's own client. */
 final class IcebergConnection(val ref: CatalogRef, val client: Iceberg.Client) extends CatalogConnection:
 
-  def list(namespace: Option[String]): List[CatalogEntry] =
-    Iceberg.list(client, namespace.fold(Namespace.empty)(Iceberg.namespace))
+  def list(namespace: Namespace): List[CatalogEntry] = Iceberg.list(client, Iceberg.namespace(namespace))
 
-  def resolve(table: String): TableRef = IcebergTableRef(table, client.loadTable(TableIdentifier.parse(table)))
+  def resolve(table: TableName): TableRef = IcebergTableRef(table, client.loadTable(Iceberg.identifier(table)))
 
   def close(): Unit = client.close()
 
@@ -94,6 +95,6 @@ final class IcebergConnection(val ref: CatalogRef, val client: Iceberg.Client) e
   * path with no catalog — will hand over a metadata location instead, and [[IcebergFormat]] will
   * load the table from that itself.
   */
-final case class IcebergTableRef(name: String, table: Table) extends TableRef:
+final case class IcebergTableRef(name: TableName, table: Table) extends TableRef:
   def format: String = IcebergFormat.name
   def location: String = table.location

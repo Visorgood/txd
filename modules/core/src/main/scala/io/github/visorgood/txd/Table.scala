@@ -13,9 +13,15 @@ package io.github.visorgood.txd
   * location. The format that made a reference is the one that opens it.
   */
 trait TableRef:
-  def name: String
+  def name: TableName
   def format: String
   def location: String
+
+  /** What the catalog said about reaching the table's files: keys it vended for this table, an
+    * endpoint. Added to the catalog's own properties when the table's [[Storage]] is opened
+    * (`Session.storage`). Empty for a format whose library brings its own I/O, as Iceberg's does.
+    */
+  def properties: Map[String, String] = Map.empty
 
 /** A table format, and the factory for its tables. */
 trait TableFormat:

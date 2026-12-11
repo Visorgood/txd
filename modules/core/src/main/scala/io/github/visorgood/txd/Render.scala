@@ -46,16 +46,12 @@ object Render:
         row.zip(widths).map((cell, width) => cell.padTo(width, ' ')).mkString("  ").stripTrailing
       }
 
-  private[txd] def indent(lines: List[String]): List[String] = lines.map("  " + _)
-
   private val timestamp =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss'Z'").withZone(ZoneOffset.UTC)
 
   private[txd] def at(epochMs: Long): String = timestamp.format(Instant.ofEpochMilli(epochMs))
 
   private[txd] def count(value: Long): String = f"$value%,d".replace(',', ' ')
-
-  private[txd] val dash = "\u2014"
 
   /** Milliseconds as the coarsest whole unit that divides them: `7d`, `12h`, `90s`. */
   private[txd] def duration(ms: Long): String =
@@ -79,7 +75,7 @@ object Render:
   /** A whole listing at once, so columns can be aligned across its rows. */
   given catalogListing: Render[List[CatalogEntry]] = new Render[List[CatalogEntry]]:
     def lines(entries: List[CatalogEntry]): List[String] =
-      columns(entries.map(entry => List(entry.name, entry.kind.toString.toLowerCase)))
+      columns(entries.map(entry => List(entry.fullName, entry.kind)))
 
   /** Two lines at most: what went wrong, then what to do about it. */
   given failure: Render[Failure] = new Render[Failure]:
@@ -95,16 +91,29 @@ object Render:
           advice(s"list what is there: ${lsCommand(catalog, Failure.parentOf(namespace))}")
         )
       case Failure.WarehouseNotFound(catalog) =>
-        if catalog.isUri then
-          List(
-            problem(s"no such warehouse: ${catalog.warehouseName}"),
-            advice(s"the catalog at ${catalog.location} has none by that name")
-          )
-        else List(problem(s"not a warehouse: ${catalog.location}"), advice("no such directory"))
+        catalog.uri match
+          case Some(server) =>
+            List(
+              problem(s"no such warehouse: ${catalog.label}"),
+              advice(s"the catalog at $server has none by that name")
+            )
+          case None => List(problem(s"not a warehouse: ${catalog.location}"), advice("no such directory"))
       case Failure.CatalogUnreachable(catalog, detail) =>
         List(problem(s"cannot reach the catalog: $catalog"), advice(detail))
+      case Failure.AccessDenied(by, detail) =>
+        List(problem(s"access denied by $by"), advice(detail))
       case Failure.StorageUnreadable(detail) =>
         List(problem("cannot read from storage"), advice(detail))
+      case Failure.Unsupported(what, name, supported) =>
+        val known = if supported.isEmpty then "none" else supported.mkString(", ")
+        List(problem(s"no $what $name in this build"), advice(s"this build has: $known"))
+      case Failure.NotInFormat(what, format, table, catalog) =>
+        List(
+          problem(s"$format tables have no $what"),
+          advice(s"see what this one has: ${Txd.ProgramName} describe ${catalog.asArguments} $table")
+        )
+      case Failure.Corrupt(subject, detail) =>
+        List(problem(s"cannot make sense of $subject"), advice(detail))
       case Failure.Unexpected(kind, detail) =>
         // No verdict on whose fault it is: a permission or network problem lands here too.
         List(problem(s"unexpected $kind"), advice(detail))
@@ -117,8 +126,3 @@ object Render:
   private def lsCommand(catalog: CatalogRef, namespace: String): String =
     if namespace.isEmpty then s"${Txd.ProgramName} ls ${catalog.asArguments}"
     else s"${Txd.ProgramName} ls ${catalog.asArguments} $namespace"
-
-  // Anonymous givens are named after the type constructor, so two Render[List[?]]
-// instances would both be called given_Render_List. Name them.
-  given anyList[A](using inner: Render[A]): Render[List[A]] = new Render[List[A]]:
-    def lines(values: List[A]): List[String] = values.flatMap(inner.lines)

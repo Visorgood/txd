@@ -109,20 +109,20 @@ object Loadable:
 // ---------------------------------------------------------------- the catalog's own nodes
 
 /** What a namespace, or the warehouse root, contains. Never cancelled: it also builds the tree. */
-final case class Listing(session: Session, namespace: Option[String]) extends Source[List[CatalogEntry]]:
+final case class Listing(session: Session, namespace: Namespace) extends Source[List[CatalogEntry]]:
   def fetch(): List[CatalogEntry] = session.catalog.list(namespace)
-  def failure(error: Throwable): List[String] = session.failure(error, namespace.getOrElse(""))
+  def failure(error: Throwable): List[String] = session.failure(error, namespace.toString)
   override def cancellable: Boolean = false
 
 /** A table, resolved by its catalog and opened by its format: the root of everything below it. */
-final case class Opened(session: Session, table: String) extends Source[TableReader]:
+final case class Opened(session: Session, table: TableName) extends Source[TableReader]:
   def fetch(): TableReader = session.open(table)
-  def failure(error: Throwable): List[String] = session.failure(error, table)
+  def failure(error: Throwable): List[String] = session.failure(error, table.toString)
 
 /** The warehouse, or a namespace in it: a listing, shown as its children and as its panel. */
 sealed trait Listed extends Node:
   def session: Session
-  def namespace: Option[String]
+  def namespace: Namespace
 
   private def listing = Listing(session, namespace)
 
@@ -133,24 +133,22 @@ sealed trait Listed extends Node:
   override def children(loads: Loads): List[Node] =
     loads
       .loaded(listing)
-      .fold(Nil)(_.map { entry =>
-        entry.kind match
-          case CatalogEntry.Kind.Namespace => NamespaceNode(session, entry.name)
-          case CatalogEntry.Kind.Table => TableNode(session, entry.name)
+      .fold(Nil)(_.map {
+        case CatalogEntry.NamespaceEntry(child) => NamespaceNode(session, child)
+        case CatalogEntry.TableEntry(table) => TableNode(session, table)
       })
 
   def tabs(loads: Loads): List[Tab] = Panels.from(loads, listing)(Panels.listing)
 
 final case class CatalogRoot(session: Session) extends Listed:
-  def namespace: Option[String] = None
-  def label(loads: Loads): String = session.ref.warehouseName
+  def namespace: Namespace = Namespace.root
+  def label(loads: Loads): String = session.ref.label
   def title(loads: Loads): String = session.ref.asArguments
   override def tone(loads: Loads): Tone = Tone.Name
 
-final case class NamespaceNode(session: Session, name: String) extends Listed:
-  def namespace: Option[String] = Some(name)
-  def label(loads: Loads): String = name.split('.').last
-  def title(loads: Loads): String = name
+final case class NamespaceNode(session: Session, namespace: Namespace) extends Listed:
+  def label(loads: Loads): String = namespace.name
+  def title(loads: Loads): String = namespace.toString
   override def tone(loads: Loads): Tone = Tone.Path
 
 /** A table as the catalog lists it. Once opened, its format's root node answers for it.
@@ -158,13 +156,13 @@ final case class NamespaceNode(session: Session, name: String) extends Listed:
   * The one place the catalog axis hands over to the table format axis: everything below a table
   * — and its panel — comes from whatever `TableFormat` opened it.
   */
-final case class TableNode(session: Session, name: String) extends Node:
+final case class TableNode(session: Session, table: TableName) extends Node:
 
-  private def opened = Opened(session, name)
+  private def opened = Opened(session, table)
   private def root(loads: Loads): Option[Node] = loads.loaded(opened).map(_.root)
 
-  def label(loads: Loads): String = name.split('.').last
-  def title(loads: Loads): String = name
+  def label(loads: Loads): String = table.name
+  def title(loads: Loads): String = table.toString
   override def hint(loads: Loads): Option[String] = root(loads).flatMap(_.hint(loads))
 
   def needs(loads: Loads): List[Source[?]] = opened :: root(loads).fold(Nil)(_.needs(loads))

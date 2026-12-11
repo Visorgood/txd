@@ -21,7 +21,8 @@ the root package was `io.github.visorgood.icebergdoctor`.
 and REST catalogs. `explore` walks the same reads interactively, and goes below `metadata.json`
 where no command does yet: the live files of the current snapshot with their metrics and the
 deletes that apply to them (`R6`), grouped into partitions (`R7`), and a Parquet file's footer —
-row groups and column chunks — which is part of `R15`, planned for v0.3. 197 tests.
+row groups and column chunks — which is part of `R15`, planned for v0.3. The CLI prints the
+panels the TUI shows (`docs/architecture.md`, decision 7), so a format writes them once. 221 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -32,17 +33,18 @@ and read its panels as text.
 
 | Module | Package | What lives there |
 |---|---|---|
-| `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (CLI text), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. |
-| `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure). No TamboUI. |
-| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala`, `IcebergRender.scala`, `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`). |
+| `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`. `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
+| `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure; `View.text`, a panel as the CLI prints it). No TamboUI. |
+| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala`, `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `aws` | `….txd.aws` | `AwsFailures.scala`; the AWS SDK and iceberg-aws, for `S3FileIO`. |
 | `app` | `….txd.app` | `Main.scala`, `Cli.scala`, `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
 
 **A production catalog is one step away: credentials.** A REST catalog that asks for none —
 Lakekeeper in its default setup — works end to end. Files and footers in `s3://` are read with
-`S3FileIO` (iceberg-aws) and the keys the catalog vends with each table: `StorageAccess` (a trait
-in `core`) is the strategy, and `VendedCredentials` (in `iceberg`) the one built. Still to come:
+`S3FileIO` (iceberg-aws) and the keys the catalog vends with each table: `AccessDelegation` (a
+trait in `core`, on the catalog axis) is the strategy, and `VendedCredentials` (in `iceberg`) the
+one built. Still to come:
 the two other strategies — remote signing, and keys from the client's environment — and
 authentication to the catalog itself, which hosted catalogs require: an OAuth2 or bearer token
 (Polaris, Unity) or an AWS SigV4 signature (Glue, S3 Tables). `CatalogAuth` is the trait for it;
@@ -190,7 +192,8 @@ speed is not.** This changes what good help looks like here:
 Not yet established. To be filled in as decisions are made:
 
 - Names say what a thing is to the tool (`docs/architecture.md`, decision 2). An address is a
-  `…Ref` and a value: `CatalogRef`, `TableRef`. A factory is named for its axis:
+  `…Ref` and a value: `CatalogRef`, `TableRef`. A name in a catalog is structured, never a dotted
+  string: `Namespace` (levels), `TableName` (a namespace and a name). A factory is named for its axis:
   `CatalogConnector`, `TableFormat`, `FileFormat`, `StorageProvider`. What it opens is named for
   what it does: `CatalogConnection` (JDBC's `Driver.connect` → `Connection`), `TableReader`,
   `File`, `Storage`. An implementation is prefixed with its format or library:
@@ -212,8 +215,9 @@ Not yet established. To be filled in as decisions are made:
 - Compiler flags – written by hand in `build.sbt`, not delegated to `sbt-tpolecat`. Since
   Scala 3.10 a single `-Wall` enables every `-W` setting the compiler has, which was most of
   what the plugin bought. No `-Werror` yet: add it to CI only, when there is a CI.
-- Error modelling – exceptions surface for now; typed errors when there is something to
-  distinguish
+- Error modelling – libraries throw, and each module's `FailureTranslation` turns what its
+  library throws into a `Failure`, once, at the edge. A check of the tool's own throws
+  `FailureException` with the `Failure` already stated.
 - Effect abstraction – concrete `IO`, in `explore` only. No tagless final: there is one
   interpreter and nothing to abstract over yet
 - Output rendering – must support both human-readable and `--json` from the first command

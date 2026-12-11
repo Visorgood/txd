@@ -25,14 +25,31 @@ trait File:
   def parts(loads: Loads): List[Node]
   def tabs(loads: Loads): List[Tab]
 
-/** What the table knows about a file's columns, by field id: what they are called and typed now.
+/** What the table knows about a file before anyone reads it.
   *
-  * A file keeps the ids it was written with, and a table may have renamed a column since; the
-  * table's name is the one a reader of the table knows it by.
+  *   - `columns`: what each column is called and typed in the table now. A file keeps the names
+  *     and ids it was written with, and the table may have renamed a column since.
+  *   - `size`: the file's length, which the table's metadata records — so the store need not be
+  *     asked for it.
+  *   - `properties`: anything else a format may need to read the file — encryption keys, say.
   */
-final case class FileHints(columns: Map[Int, ColumnHint])
+final case class FileHints(
+    columns: List[ColumnHint] = Nil,
+    size: Option[Long] = None,
+    properties: Map[String, String] = Map.empty
+):
+
+  /** The column as the table knows it: by field id where the file has one, else by its name in
+    * the file. Iceberg finds columns by id; Delta, in column mapping `name` mode, by the physical
+    * name it gave them (`col-…`); Hudi and plain Hive tables by name.
+    */
+  def column(fieldId: Option[Int], physicalName: String): Option[ColumnHint] =
+    fieldId
+      .flatMap(id => columns.find(_.fieldId.contains(id)))
+      .orElse(columns.find(_.physicalName.contains(physicalName)))
 
 object FileHints:
-  val none: FileHints = FileHints(Map.empty)
+  val none: FileHints = FileHints()
 
-final case class ColumnHint(name: String, typeName: String)
+/** One column as the table knows it, with what a file may know it by: an id, a physical name. */
+final case class ColumnHint(fieldId: Option[Int], physicalName: Option[String], name: String, typeName: String)

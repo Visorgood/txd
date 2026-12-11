@@ -5,9 +5,11 @@ package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.{Failure, FailureContext, FailureTranslation}
 import org.apache.iceberg.exceptions.{
+  ForbiddenException,
   NoSuchNamespaceException,
   NoSuchTableException,
   NoSuchWarehouseException,
+  NotAuthorizedException,
   NotFoundException
 }
 
@@ -28,5 +30,9 @@ object IcebergFailures extends FailureTranslation:
     case _: NoSuchWarehouseException => Failure.WarehouseNotFound(context.catalog)
     case _: NoSuchTableException => Failure.TableNotFound(context.subject, context.catalog)
     case _: NoSuchNamespaceException => Failure.NamespaceNotFound(context.subject, context.catalog)
+    // The REST client's names for 401 and 403: no credentials or bad ones, and credentials that
+    // do not reach this warehouse or table.
+    case failed: NotAuthorizedException => Failure.AccessDenied(context.catalog.location, Failure.describe(failed))
+    case failed: ForbiddenException => Failure.AccessDenied(context.catalog.location, Failure.describe(failed))
     // A file the metadata names but storage does not have.
     case failed: NotFoundException => Failure.StorageUnreadable(Failure.describe(failed))

@@ -77,7 +77,7 @@ object ParquetPanels:
       "leaf columns",
       List(left("COLUMN"), right("FIELD ID"), left("IN TABLE"), left("PHYSICAL"), left("LOGICAL"), left("REPETITION")),
       footer.columns.map { column =>
-        val current = column.fieldId.flatMap(hints.columns.get).map(_.name)
+        val current = hints.column(column.fieldId, column.path).map(_.name)
         List(
           Cell(column.path, Tone.Name),
           column.fieldId.fold(Cell.Dash)(id => Cell(id.toString, Tone.Number)),
@@ -186,8 +186,9 @@ object ParquetPanels:
     chunk match
       case None => single(Section.text(Cell(s"no column $path in row group $ordinal", Tone.Warn)))
       case Some(chunk) =>
-        // The column as the table knows it now, by the field id the file was written with.
-        val known = column.flatMap(_.fieldId).flatMap(hints.columns.get)
+        // The column as the table knows it now: by the field id the file was written with, or by
+        // the name it was written under.
+        val known = column.flatMap(c => hints.column(c.fieldId, c.path))
         def location(index: Option[IndexLocation]) = index.fold(List(Cell.dim("none"))) { at =>
           at.length.fold(List(Cell(s"at ${Render.count(at.offset)}", Tone.Number))) { length =>
             List(Cell.bytes(length.toLong), Cell.dim(s"  at ${Render.count(at.offset)}"))

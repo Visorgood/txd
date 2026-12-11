@@ -76,14 +76,14 @@ class StorageSuite extends munit.FunSuite:
     }
   }
 
-  test("keys the store refuses fail as unreadable storage, in the store's own words") {
+  test("keys the store refuses fail as access denied by storage, in the store's own words") {
     val stale = S3Server.Keys("expired-key", "expired-secret", "expired-token")
     withStorage(vended = stale, accepted = keys) { (rest, _) =>
       Using.resource(Iceberg.open(rest.ref)) { catalog =>
         val error = intercept[Exception](Iceberg.files(catalog, id))
-        Main.failure(error, Invocation.Describe(rest.ref, id.toString)) match
-          case Failure.StorageUnreadable(detail) => assert(detail.contains("403"), detail)
-          case other => fail(s"expected unreadable storage, got ${other.toString}")
+        Main.failure(error, Invocation.Describe(rest.ref, TableName.parse(id.toString))) match
+          case Failure.AccessDenied("storage", detail) => assert(detail.contains("403"), detail)
+          case other => fail(s"expected access denied by storage, got ${other.toString}")
       }
     }
   }

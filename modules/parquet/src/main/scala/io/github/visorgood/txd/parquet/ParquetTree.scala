@@ -37,7 +37,7 @@ final case class ParquetFile(storage: Storage, path: String, hints: FileHints, s
 
 /** One Parquet file's footer: shared by the file, its row groups and their column chunks. */
 final case class FooterSource(file: ParquetFile) extends Source[ParquetFooter]:
-  def fetch(): ParquetFooter = Parquet.footer(file.storage, file.path)
+  def fetch(): ParquetFooter = Parquet.footer(file.storage, file.path, file.hints.size)
   def failure(error: Throwable): List[String] = file.session.failure(error, file.path)
 
 /** A place inside a Parquet file. Everything here is drawn from the one footer. */

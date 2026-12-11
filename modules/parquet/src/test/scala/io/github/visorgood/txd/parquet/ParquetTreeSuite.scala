@@ -11,7 +11,8 @@ class ParquetTreeSuite extends munit.FunSuite:
 
   private val session = Toy.session()
   // The table renamed `ts` since the file was written; it still knows it by its field id.
-  private val hints = FileHints(Map(1 -> ColumnHint("id", "long"), 2 -> ColumnHint("event_ts", "timestamptz")))
+  private val hints =
+    FileHints(List(ColumnHint(Some(1), None, "id", "long"), ColumnHint(Some(2), None, "event_ts", "timestamptz")))
   private val file = ParquetFormat.open(Toy.NoStorage, "s3://lake/t/data/de.parquet", hints, session)
   private val parquet = ParquetFile(Toy.NoStorage, "s3://lake/t/data/de.parquet", hints, session)
 

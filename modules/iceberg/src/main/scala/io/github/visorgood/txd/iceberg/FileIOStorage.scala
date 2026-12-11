@@ -3,9 +3,10 @@
 
 package io.github.visorgood.txd.iceberg
 
-import io.github.visorgood.txd.{SeekableInputStream, Storage, FileInfo}
+import io.github.visorgood.txd.{FileInfo, SeekableInputStream, Storage}
 import org.apache.iceberg.io.{FileIO, SupportsPrefixOperations}
 
+import java.time.Instant
 import scala.jdk.CollectionConverters.*
 
 /** A table's own `FileIO`, as the tool's [[Storage]].
@@ -30,7 +31,14 @@ final case class FileIOStorage(io: FileIO) extends Storage:
   /** Every implementation the tool reaches through — `S3FileIO`, `HadoopFileIO`,
     * `ResolvingFileIO` — can list a prefix; an in-memory one cannot.
     */
-  def list(prefix: String): List[FileInfo] = io match
+  def list(prefix: String): Iterator[FileInfo] = io match
     case prefixed: SupportsPrefixOperations =>
-      prefixed.listPrefix(prefix).asScala.toList.map(info => FileInfo(info.location, info.size))
+      // Lazy all the way: S3FileIO pages through the listing as the iterator is drawn on.
+      prefixed.listPrefix(prefix).iterator.asScala.map { info =>
+        FileInfo(
+          info.location,
+          info.size,
+          Option.when(info.createdAtMillis > 0)(Instant.ofEpochMilli(info.createdAtMillis))
+        )
+      }
     case other => throw UnsupportedOperationException(s"${other.getClass.getSimpleName} cannot list $prefix")

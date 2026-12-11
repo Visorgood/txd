@@ -3,7 +3,7 @@
 
 package io.github.visorgood.txd.app
 
-import io.github.visorgood.txd.{JvmFailures, Registry}
+import io.github.visorgood.txd.{JvmFailures, LocalStorage, Registry}
 import io.github.visorgood.txd.aws.AwsFailures
 import io.github.visorgood.txd.iceberg.{HadoopConnector, IcebergFailures, IcebergFormat, RestConnector}
 import io.github.visorgood.txd.parquet.ParquetFormat
@@ -19,8 +19,8 @@ object Modules:
     connectors = List(HadoopConnector, RestConnector()),
     tableFormats = List(IcebergFormat),
     fileFormats = List(ParquetFormat),
-    // Storage is reached through each table format's own I/O for now: Iceberg's FileIO.
-    storages = Nil,
+    // For a format with no I/O of its own. Iceberg brings its FileIO, which covers s3:// too.
+    storages = List(LocalStorage),
     // In order: the libraries' own exceptions before the JDK's, which they often wrap or extend.
     failures = List(IcebergFailures, AwsFailures, JvmFailures)
   )

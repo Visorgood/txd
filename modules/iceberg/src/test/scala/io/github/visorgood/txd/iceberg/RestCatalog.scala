@@ -53,7 +53,7 @@ final class RestCatalog private (
   val uri: String = s"http://127.0.0.1:${server.getAddress.getPort}/catalog"
 
   /** This catalog as the CLI addresses it. */
-  def ref: CatalogRef = CatalogRef(uri, Some(warehouse))
+  def ref: CatalogRef = CatalogRef.at(uri, Some(warehouse))
 
   def close(): Unit =
     server.stop(0)

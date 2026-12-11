@@ -7,9 +7,11 @@ import io.github.visorgood.txd.*
 import io.github.visorgood.txd.Render.lines
 import io.github.visorgood.txd.iceberg.{RestCatalog, Warehouse, WarehouseMissing}
 import org.apache.iceberg.exceptions.{
+  ForbiddenException,
   NoSuchNamespaceException,
   NoSuchTableException,
   NoSuchWarehouseException,
+  NotAuthorizedException,
   NotFoundException
 }
 
@@ -20,10 +22,10 @@ import java.nio.file.Path
 class FailureSuite extends munit.FunSuite:
 
   /** A filesystem warehouse, which is what most of these cases are about. */
-  private def at(location: String) = CatalogRef(location, None)
+  private def at(location: String) = CatalogRef.at(location)
 
-  private val describing = Invocation.Describe(at("/wh"), "prod.events.clicks")
-  private val listing = Invocation.Ls(at("/wh"), Some("prod.events"), 10)
+  private val describing = Invocation.Describe(at("/wh"), TableName.parse("prod.events.clicks"))
+  private val listing = Invocation.Ls(at("/wh"), Namespace.parse("prod.events"), 10)
 
   /** The fixture warehouse, served over HTTP: for the failures only a REST catalog has. */
   private case class Served(dir: Path, server: RestCatalog)
@@ -42,10 +44,10 @@ class FailureSuite extends munit.FunSuite:
 
   test("every invocation exposes the catalog it was pointed at") {
     val all = List(
-      Invocation.Ls(at("/wh"), None, 10),
-      Invocation.Describe(at("/wh"), "a.b"),
-      Invocation.Snapshots(at("/wh"), "a.b", 10),
-      Invocation.Refs(at("/wh"), "a.b", 10)
+      Invocation.Ls(at("/wh"), Namespace.root, 10),
+      Invocation.Describe(at("/wh"), TableName.parse("a.b")),
+      Invocation.Snapshots(at("/wh"), TableName.parse("a.b"), 10),
+      Invocation.Refs(at("/wh"), TableName.parse("a.b"), 10)
     )
     assertEquals(all.map(_.catalog.location).distinct, List("/wh"))
   }
@@ -53,7 +55,7 @@ class FailureSuite extends munit.FunSuite:
   test("the subject is the namespace for ls and the table for the rest") {
     assertEquals(listing.subject, "prod.events")
     assertEquals(describing.subject, "prod.events.clicks")
-    assertEquals(Invocation.Ls(at("/wh"), None, 10).subject, "")
+    assertEquals(Invocation.Ls(at("/wh"), Namespace.root, 10).subject, "")
   }
 
   // -- classification --------------------------------------------------------
@@ -76,7 +78,7 @@ class FailureSuite extends munit.FunSuite:
     // The catalog comes from the invocation, not from the exception: `NoSuchWarehouseException`
     // carries no path, and `WarehouseMissing` is only ever thrown for the location just asked
     // for. So the two always agree, and the invocation is the one that knows both kinds.
-    val pointed = Invocation.Ls(at("/nope"), None, 10)
+    val pointed = Invocation.Ls(at("/nope"), Namespace.root, 10)
     assertEquals(
       Main.failure(WarehouseMissing("/nope"), pointed),
       Failure.WarehouseNotFound(at("/nope"))
@@ -92,6 +94,35 @@ class FailureSuite extends munit.FunSuite:
     val fromJava = Main.failure(new IOException("disk on fire"), describing)
     assertEquals(fromIceberg, Failure.StorageUnreadable("gone"))
     assertEquals(fromJava, Failure.StorageUnreadable("disk on fire"))
+  }
+
+  test("a catalog refusing the credentials is access denied, whether 401 or 403") {
+    val rest = CatalogRef.at("https://catalog.example/api", Some("lake"))
+    val describe = Invocation.Describe(rest, TableName.parse("prod.events.clicks"))
+    for error <- List(
+        new NotAuthorizedException("Not authorized: token expired"),
+        new ForbiddenException("Forbidden: no grant")
+      )
+    do
+      Main.failure(error, describe) match
+        case Failure.AccessDenied(by, detail) =>
+          assertEquals(by, "https://catalog.example/api")
+          assertEquals(detail, error.getMessage)
+        case other => fail(s"not access denied: ${other.toString}")
+    assertEquals(
+      Failure.AccessDenied("https://catalog.example/api", "Not authorized: token expired").lines,
+      List("error: access denied by https://catalog.example/api", "       Not authorized: token expired")
+    )
+  }
+
+  test("a corrupt file names the file, and what is wrong with it") {
+    assertEquals(
+      Failure.Corrupt("s3://lake/t/data/a.parquet", "not a Parquet file: it ends in abcd, not PAR1").lines,
+      List(
+        "error: cannot make sense of s3://lake/t/data/a.parquet",
+        "       not a Parquet file: it ends in abcd, not PAR1"
+      )
+    )
   }
 
   test("a wrapped exception is classified by what it wraps") {
@@ -151,11 +182,11 @@ class FailureSuite extends munit.FunSuite:
     val warehouse = Warehouse.createTemporary()
     try
       assertEquals(
-        Main.attempt(Invocation.Describe(at(warehouse.toString), "prod.events.nosuch")),
+        Main.attempt(Invocation.Describe(at(warehouse.toString), TableName.parse("prod.events.nosuch"))),
         Left(Failure.TableNotFound("prod.events.nosuch", at(warehouse.toString)))
       )
       assertEquals(
-        Main.attempt(Invocation.Ls(at("/tmp/no-such-warehouse-here"), None, 10)),
+        Main.attempt(Invocation.Ls(at("/tmp/no-such-warehouse-here"), Namespace.root, 10)),
         Left(Failure.WarehouseNotFound(at("/tmp/no-such-warehouse-here")))
       )
     finally Warehouse.deleteRecursively(warehouse)
@@ -163,12 +194,16 @@ class FailureSuite extends munit.FunSuite:
 
   test("a command that works reports no failure") {
     val warehouse = Warehouse.createTemporary()
-    try assertEquals(Main.attempt(Invocation.Refs(at(warehouse.toString), "prod.events.clicks", 10)), Right(()))
+    try
+      assertEquals(
+        Main.attempt(Invocation.Refs(at(warehouse.toString), TableName.parse("prod.events.clicks"), 10)),
+        Right(())
+      )
     finally Warehouse.deleteRecursively(warehouse)
   }
 
   test("advice for a REST catalog repeats --warehouse, so the command it suggests parses") {
-    val rest = CatalogRef("http://localhost:8181/catalog", Some("demo"))
+    val rest = CatalogRef.at("http://localhost:8181/catalog", Some("demo"))
     assertEquals(
       Failure.NamespaceNotFound("prod", rest).lines.last,
       "       list what is there: txd ls http://localhost:8181/catalog --warehouse demo"
@@ -176,18 +211,18 @@ class FailureSuite extends munit.FunSuite:
   }
 
   test("a refused connection blames the catalog, not storage") {
-    val rest = CatalogRef("http://localhost:9/catalog", Some("demo"))
+    val rest = CatalogRef.at("http://localhost:9/catalog", Some("demo"))
     assertEquals(
-      Main.failure(new java.net.ConnectException("Connection refused"), Invocation.Ls(rest, None, 10)),
+      Main.failure(new java.net.ConnectException("Connection refused"), Invocation.Ls(rest, Namespace.root, 10)),
       Failure.CatalogUnreachable("http://localhost:9/catalog", "Connection refused")
     )
   }
 
   test("a warehouse the REST catalog rejects is the same failure, worded for a catalog") {
-    val rest = CatalogRef("http://localhost:8181/catalog", Some("nosuchwh"))
+    val rest = CatalogRef.at("http://localhost:8181/catalog", Some("nosuchwh"))
     val failure = Main.failure(
       new NoSuchWarehouseException("A warehouse 'nosuchwh' does not exist"),
-      Invocation.Ls(rest, None, 10)
+      Invocation.Ls(rest, Namespace.root, 10)
     )
     assertEquals(failure, Failure.WarehouseNotFound(rest))
     assertEquals(
@@ -202,26 +237,29 @@ class FailureSuite extends munit.FunSuite:
   // -- against a REST catalog, end to end ------------------------------------
 
   rest.test("a warehouse the catalog does not have") { served =>
-    val wrong = served.server.ref.copy(warehouse = Some("nosuch"))
-    assertEquals(Main.attempt(Invocation.Ls(wrong, None, 10)), Left(Failure.WarehouseNotFound(wrong)))
+    val wrong = served.server.ref.updated(CatalogRef.Warehouse, "nosuch")
+    assertEquals(Main.attempt(Invocation.Ls(wrong, Namespace.root, 10)), Left(Failure.WarehouseNotFound(wrong)))
   }
 
   rest.test("a table that does not exist") { served =>
     val ref = served.server.ref
     assertEquals(
-      Main.attempt(Invocation.Describe(ref, "prod.events.nosuch")),
+      Main.attempt(Invocation.Describe(ref, TableName.parse("prod.events.nosuch"))),
       Left(Failure.TableNotFound("prod.events.nosuch", ref))
     )
   }
 
   rest.test("a namespace that does not exist") { served =>
     val ref = served.server.ref
-    assertEquals(Main.attempt(Invocation.Ls(ref, Some("nowhere"), 10)), Left(Failure.NamespaceNotFound("nowhere", ref)))
+    assertEquals(
+      Main.attempt(Invocation.Ls(ref, Namespace.parse("nowhere"), 10)),
+      Left(Failure.NamespaceNotFound("nowhere", ref))
+    )
   }
 
   test("a catalog nobody is listening on") {
     // Port 9 is `discard`, which nothing runs nowadays, so the connection is refused at once.
-    val ref = CatalogRef("http://127.0.0.1:9/catalog", Some("demo"))
-    val result = Main.attempt(Invocation.Ls(ref, None, 10))
+    val ref = CatalogRef.at("http://127.0.0.1:9/catalog", Some("demo"))
+    val result = Main.attempt(Invocation.Ls(ref, Namespace.root, 10))
     assert(clue(result).left.exists(_.isInstanceOf[Failure.CatalogUnreachable]))
   }

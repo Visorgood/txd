@@ -4,9 +4,7 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.iceberg.IcebergRender.given
-import io.github.visorgood.txd.CatalogEntry.Kind
-import io.github.visorgood.txd.Render.lines
+import io.github.visorgood.txd.explore.{Panel, View}
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces}
 
 import java.nio.file.Path
@@ -39,7 +37,7 @@ class RestSuite extends munit.FunSuite:
 
   /** One read, done through both catalogs: first from disk, then over HTTP. */
   private def both[A](fixture: Fixture)(read: Catalog & SupportsNamespaces => A): (A, A) =
-    val fromDisk = Using.resource(Iceberg.open(CatalogRef(fixture.dir.toString, None)))(read)
+    val fromDisk = Using.resource(Iceberg.open(CatalogRef.at(fixture.dir.toString)))(read)
     val overHttp = Using.resource(Iceberg.open(fixture.server.ref))(read)
     (fromDisk, overHttp)
 
@@ -56,13 +54,19 @@ class RestSuite extends munit.FunSuite:
     val (_, overHttp) = both(fixture)(Iceberg.list(_, Namespace.of("prod", "events")))
     assertEquals(
       overHttp,
-      List(CatalogEntry("prod.events.clicks", Kind.Table), CatalogEntry("prod.events.impressions", Kind.Table))
+      List(
+        CatalogEntry.TableEntry(TableName.parse("prod.events.clicks")),
+        CatalogEntry.TableEntry(TableName.parse("prod.events.impressions"))
+      )
     )
   }
 
   rest.test("describe renders the same tables") { fixture =>
     for table <- tables do
-      val (fromDisk, overHttp) = both(fixture)(Iceberg.describe(_, table).lines)
+      val (fromDisk, overHttp) = both(fixture) { catalog =>
+        val description = Iceberg.describe(catalog, table)
+        View.text(Panel(description.name, IcebergPanels.table(description)))
+      }
       assertEquals(overHttp, fromDisk, table.toString)
   }
 

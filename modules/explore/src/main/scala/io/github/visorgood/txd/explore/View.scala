@@ -112,3 +112,21 @@ object View:
 
   /** A line as plain text, for tests and for anything that cannot show colour. */
   def plain(line: Line): String = line.map(_.text).mkString
+
+  /** A whole panel as plain text, the way the CLI prints it: the title, then every section of
+    * every tab in turn, laid out with no width to fit, `limit` keeping the first rows of each
+    * grid (0 keeps them all).
+    *
+    * The tabs are the ones the TUI shows, so a format writes its panels once and both ends read
+    * them (docs/architecture.md, decision 7).
+    */
+  def text(panel: Panel, limit: Int = 0): List[String] =
+    val sections = panel.tabs.flatMap(_.sections).map {
+      case grid: Section.Grid if limit > 0 && grid.rows.size > limit =>
+        plainLines(grid.copy(rows = grid.rows.take(limit))) ::: Render.limitNote(grid.rows.size, limit).toList
+      case section => plainLines(section)
+    }
+    Render.sections(List(panel.title).filter(_.nonEmpty) :: sections)
+
+  private def plainLines(section: Section): List[String] =
+    lines(Tab("", List(section)), Int.MaxValue).toList.map(plain)

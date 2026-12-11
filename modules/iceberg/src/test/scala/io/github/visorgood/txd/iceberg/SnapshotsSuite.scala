@@ -4,13 +4,12 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.iceberg.IcebergRender.given
-import io.github.visorgood.txd.Render.lines
+import io.github.visorgood.txd.explore.{Panel, View}
 import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
 
-/** Tests `Iceberg.snapshots` and its `Render` instance — R4. */
+/** Tests `Iceberg.snapshots` and the history panel `snapshots` prints — R4. */
 class SnapshotsSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -50,10 +49,14 @@ class SnapshotsSuite extends munit.FunSuite:
 
   // -- rendering -------------------------------------------------------------
 
+  /** The history as `snapshots` prints it. */
+  extension (rows: List[SnapshotRow])
+    private def lines: List[String] = View.text(Panel("", IcebergPanels.history(rows)))
+
   test("an empty history says so rather than printing a bare header") {
     assertEquals(
       List.empty[SnapshotRow].lines,
-      List("no snapshots — the table has never been written to")
+      List("SNAPSHOTS  none — the table has never been written to")
     )
   }
 
@@ -151,10 +154,11 @@ class SnapshotsSuite extends munit.FunSuite:
     assertEquals(update.deletes.equalityDeletes, added(3))
 
     val rendered = List(update, delete, append).lines
-    assert(rendered(1).contains("+1 dv, +1 eq"), rendered.mkString("\n"))
-    assert(rendered(1).contains("+1 pos, +3 eq"), rendered.mkString("\n"))
-    assert(rendered(2).contains("+1 dv"), rendered.mkString("\n"))
-    assert(rendered(2).contains("+5 pos"), rendered.mkString("\n"))
+    val rows = rendered.drop(2) // under the heading and the column header
+    assert(rows(0).contains("+1 dv, +1 eq"), rendered.mkString("\n"))
+    assert(rows(0).contains("+1 pos, +3 eq"), rendered.mkString("\n"))
+    assert(rows(1).contains("+1 dv"), rendered.mkString("\n"))
+    assert(rows(1).contains("+5 pos"), rendered.mkString("\n"))
   }
 
   warehouse.test("a table that was never written to has no snapshots") { fixture =>

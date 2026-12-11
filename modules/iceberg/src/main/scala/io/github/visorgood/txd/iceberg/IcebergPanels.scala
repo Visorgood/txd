@@ -188,10 +188,10 @@ object IcebergPanels:
         Cell(Render.at(row.timestampMs)),
         operation(row.operation),
         Cell(row.sequenceNumber.toString, Tone.Number),
-        text(IcebergRender.signed(Change(row.addedFiles, row.removedFiles)), Tone.Number),
-        text(IcebergRender.signed(Change(row.addedRecords, row.removedRecords)), Tone.Number),
-        deletes(IcebergRender.deleteFilesCell(row.deletes)),
-        deletes(IcebergRender.deletesCell(row.deletes)),
+        text(signed(Change(row.addedFiles, row.removedFiles)), Tone.Number),
+        text(signed(Change(row.addedRecords, row.removedRecords)), Tone.Number),
+        text(deleteFilesChange(row.deletes), Tone.Bad),
+        text(deletesChange(row.deletes), Tone.Bad),
         text(row.engine, Tone.Dim),
         Cell(row.refs.mkString(", "), Tone.Accent)
       )
@@ -200,7 +200,37 @@ object IcebergPanels:
       gridOr("none — the table has never been written to")("SNAPSHOTS", s"${rows.size}, newest first", columns, cells)
     )
 
-  private def deletes(value: String): Cell = if value == Render.dash then Cell.Dash else Cell(value, Tone.Bad)
+  /** A commit's change to a counter: `+3`, `+8 -8`, or nothing at all. */
+  private[iceberg] def signed(change: Change): Option[String] =
+    val parts = List(
+      change.added.filter(_ > 0).map(value => s"+${Render.count(value)}"),
+      change.removed.filter(_ > 0).map(value => s"-${Render.count(value)}")
+    ).flatten
+    Option.when(parts.nonEmpty)(parts.mkString(" "))
+
+  /** Several counters in one cell, each tagged with its kind: `+1 dv`, `+2 pos, -2 eq`.
+    *
+    * The tags are the abbreviations Iceberg's own summary keys and docs use, not new words.
+    */
+  private def byKind(changes: List[(String, Change)]): Option[String] =
+    val parts = changes.flatMap((kind, change) => signed(change).map(value => s"$value $kind"))
+    Option.when(parts.nonEmpty)(parts.mkString(", "))
+
+  /** Delete files by kind. A writer that sets only the all-kinds key still gets its count shown,
+    * untagged, rather than a dash that would claim the commit added none.
+    */
+  private[iceberg] def deleteFilesChange(deletes: DeleteChanges): Option[String] =
+    byKind(
+      List(
+        "dv" -> deletes.deletionVectors,
+        "pos" -> deletes.positionDeleteFiles,
+        "eq" -> deletes.equalityDeleteFiles
+      )
+    ).orElse(signed(deletes.deleteFiles))
+
+  /** Deleted rows for `pos`, delete predicates for `eq` — which is why they are never summed. */
+  private[iceberg] def deletesChange(deletes: DeleteChanges): Option[String] =
+    byKind(List("pos" -> deletes.positionDeletes, "eq" -> deletes.equalityDeletes))
 
   def refs(rows: List[RefRow]): List[Tab] =
     val columns =

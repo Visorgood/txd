@@ -4,15 +4,14 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.iceberg.IcebergRender.given
-import io.github.visorgood.txd.Render.lines
+import io.github.visorgood.txd.explore.{Panel, View}
 import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.types.Types
 import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}
 
 import java.nio.file.Path
 
-/** Tests `Iceberg.describe` and the `Render` instances behind it — R2 and R3. */
+/** Tests `Iceberg.describe` and the table panel `describe` prints — R2 and R3. */
 class DescribeSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -52,31 +51,41 @@ class DescribeSuite extends munit.FunSuite:
   ) =
     TableDescription("db.plain", layout, schema, PartitionSpec.unpartitioned, SortOrder.unsorted, properties)
 
+  /** The table's panel as `describe` prints it. */
+  private def described(description: TableDescription): List[String] =
+    View.text(Panel(description.name, IcebergPanels.table(description)))
+
+  extension (description: TableDescription) private def lines: List[String] = described(description)
+  extension (layout: TableLayout) private def lines: List[String] = described(description(layout = layout))
+
   test("a table with nothing configured still renders every section") {
     assertEquals(
       description().lines,
       List(
         "db.plain",
         "",
-        "SCHEMA  current-schema-id 0",
-        "  1  id    long    required",
-        "  2  name  string  optional",
+        "TABLE",
+        "  format version  2",
+        "  location        file:/wh/db/plain",
+        "  uuid            3f1b0c8a-0000-0000-0000-000000000001",
+        "  last updated    2026-09-07 12:00:00Z",
+        "  partitioned by  unpartitioned",
+        "  sorted by       unsorted",
+        "  snapshots       0",
+        "  refs            none",
+        "",
+        "CURRENT SNAPSHOT  none — the table has never been written to",
+        "",
+        "SCHEMA  schema-id 0",
+        "  ID  NAME  TYPE    NULLABILITY  DOC",
+        "   1  id    long    required",
+        "   2  name  string  optional",
         "",
         "PARTITION SPEC  unpartitioned",
         "",
         "SORT ORDER  unsorted",
         "",
-        "PROPERTIES  none set",
-        "",
-        "STORAGE",
-        "  format version  2",
-        "  location        file:/wh/db/plain",
-        "  uuid            3f1b0c8a-0000-0000-0000-000000000001",
-        "  last updated    2026-09-07 12:00:00Z",
-        "  snapshots       0",
-        "  refs            none",
-        "",
-        "SNAPSHOT  none — the table has never been written to"
+        "PROPERTIES  none set"
       )
     )
   }
@@ -101,18 +110,17 @@ class DescribeSuite extends munit.FunSuite:
     )
     val rendered = description(layout = written).lines
     assertEquals(
-      rendered.dropWhile(_ != "SNAPSHOT"),
+      rendered.dropWhile(!_.startsWith("CURRENT SNAPSHOT")).takeWhile(_.nonEmpty),
       List(
-        "SNAPSHOT",
-        "  current-snapshot-id  8231847263847",
-        "  committed            2026-09-07 12:00:00Z",
-        "  operation            append",
-        "  data files           5",
-        "  delete files         2",
-        "  records              150 000",
-        "  position deletes     1 200",
-        "  equality deletes     0",
-        "  total size           60.0 MiB"
+        "CURRENT SNAPSHOT  8231847263847",
+        "  committed         2026-09-07 12:00:00Z",
+        "  operation         append",
+        "  data files        5",
+        "  delete files      2",
+        "  records           150 000",
+        "  position deletes  1 200",
+        "  equality deletes  0",
+        "  total size        60.0 MiB"
       )
     )
   }
@@ -130,7 +138,7 @@ class DescribeSuite extends munit.FunSuite:
       )
     )
     val rendered = partial.lines
-    assert(rendered.contains("  data files           3"), rendered.mkString("\n"))
+    assert(rendered.exists(_.matches("  data files +3")), rendered.mkString("\n"))
     assert(!rendered.exists(_.contains("records")), rendered.mkString("\n"))
   }
 
@@ -141,6 +149,7 @@ class DescribeSuite extends munit.FunSuite:
       rendered.dropWhile(_ != "PROPERTIES").takeWhile(_.nonEmpty),
       List(
         "PROPERTIES",
+        "  KEY                           VALUE",
         "  gc.enabled                    true",
         "  write.target-file-size-bytes  134217728"
       )
@@ -156,7 +165,7 @@ class DescribeSuite extends munit.FunSuite:
       java.util.Set.of(Integer.valueOf(1))
     )
     val rendered = description(schema = keyed).lines
-    assert(rendered.contains("  identifier  id"), rendered.mkString("\n"))
+    assert(rendered.contains("SCHEMA  schema-id 0, identifier id"), rendered.mkString("\n"))
   }
 
   // -- describe against a real catalog ---------------------------------------
@@ -166,11 +175,11 @@ class DescribeSuite extends munit.FunSuite:
     val rendered = described.lines
 
     assertEquals(described.name, "prod.events.clicks")
-    assert(rendered.contains("  1000  event_ts_day  day(event_ts)"), rendered.mkString("\n"))
-    assert(rendered.contains("  1001  country       identity(country)"), rendered.mkString("\n"))
+    assert(rendered.contains("      1000  event_ts_day  day        event_ts"), rendered.mkString("\n"))
+    assert(rendered.contains("      1001  country       identity   country"), rendered.mkString("\n"))
     // Sort order shows the plain column name; the identity transform is not spelled out.
-    assert(rendered.contains("  country   asc   nulls first"), rendered.mkString("\n"))
-    assert(rendered.contains("  event_ts  desc  nulls last"), rendered.mkString("\n"))
+    assert(rendered.contains("  country   asc        nulls first"), rendered.mkString("\n"))
+    assert(rendered.contains("  event_ts  desc       nulls last"), rendered.mkString("\n"))
     Warehouse.properties.foreach { (key, value) =>
       assert(described.properties.get(key).contains(value), s"$key missing from properties")
     }

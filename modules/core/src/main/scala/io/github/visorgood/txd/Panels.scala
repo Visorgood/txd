@@ -53,11 +53,11 @@ object Panels:
 
   /** A catalog's listing: namespaces and tables, by full name. */
   def listing(entries: List[CatalogEntry]): List[Tab] =
-    val namespaces = entries.count(_.kind == CatalogEntry.Kind.Namespace)
+    val namespaces = entries.count(_.isInstanceOf[CatalogEntry.NamespaceEntry])
     val tables = entries.size - namespaces
-    val rows = entries.map { entry =>
-      val namespace = entry.kind == CatalogEntry.Kind.Namespace
-      List(Cell(entry.name, if namespace then Tone.Accent else Tone.Name), Cell.dim(entry.kind.toString.toLowerCase))
+    val rows = entries.map {
+      case entry @ CatalogEntry.NamespaceEntry(_) => List(Cell(entry.fullName, Tone.Accent), Cell.dim(entry.kind))
+      case entry @ CatalogEntry.TableEntry(_) => List(Cell(entry.fullName, Tone.Name), Cell.dim(entry.kind))
     }
     single(
       gridOr("empty")("CONTENTS", s"$namespaces namespaces, $tables tables", List(left("NAME"), left("KIND")), rows)

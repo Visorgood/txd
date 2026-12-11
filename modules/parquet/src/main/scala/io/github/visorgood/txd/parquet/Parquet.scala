@@ -3,11 +3,12 @@
 
 package io.github.visorgood.txd.parquet
 
-import io.github.visorgood.txd.Storage
+import io.github.visorgood.txd.{Failure, FailureException, Storage}
 import org.apache.parquet.hadoop.ParquetFileReader
 import org.apache.parquet.hadoop.metadata.{BlockMetaData, ColumnChunkMetaData}
 import org.apache.parquet.io.{DelegatingSeekableInputStream, InputFile, SeekableInputStream}
 
+import java.nio.charset.StandardCharsets
 import java.nio.{ByteBuffer, ByteOrder}
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
@@ -23,14 +24,18 @@ import scala.util.Using
   */
 object Parquet:
 
-  def footer(storage: Storage, path: String): ParquetFooter =
-    val length = storage.length(path)
+  /** `size` is the file's length when the table already knows it, which saves asking the store. */
+  def footer(storage: Storage, path: String, size: Option[Long] = None): ParquetFooter =
+    val length = size.getOrElse(storage.length(path))
+    // Read first, and checked here: parquet-hadoop reports a file that is not Parquet as a bare
+    // RuntimeException, which would be indistinguishable from any other.
+    val footerSize = footerLength(storage, path, length)
     Using.resource(ParquetFileReader.open(ParquetInput(storage, path, length))) { reader =>
       val metadata = reader.getFooter
       val file = metadata.getFileMetaData
       ParquetFooter(
         fileSize = length,
-        footerLength = footerLength(storage, path, length),
+        footerLength = footerSize,
         createdBy = Option(file.getCreatedBy),
         encryption = file.getEncryptionType.toString.toLowerCase.replace('_', ' '),
         keyValueMetadata = file.getKeyValueMetaData.asScala.toList.sortBy(_._1),
@@ -57,9 +62,14 @@ object Parquet:
     * carry a footer of megabytes, and every reader fetches it before anything else.
     */
   private def footerLength(storage: Storage, path: String, length: Long): Long =
+    def corrupt(detail: String) = FailureException(Failure.Corrupt(path, detail))
+    if length < 12 then throw corrupt(s"${length.toString} bytes: too short for a Parquet file")
     Using.resource(storage.open(path)) { stream =>
       stream.seek(length - 8)
       val tail = stream.readNBytes(8)
+      val magic = new String(tail, 4, 4, StandardCharsets.US_ASCII)
+      if magic != "PAR1" && magic != "PARE" then
+        throw corrupt(s"not a Parquet file: it ends in ${magic.map(c => if c.isControl then '.' else c)}, not PAR1")
       ByteBuffer.wrap(tail, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt & 0xffffffffL
     }
 

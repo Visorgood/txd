@@ -4,7 +4,6 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.CatalogEntry.Kind
 import io.github.visorgood.txd.Render.lines
 import org.apache.iceberg.catalog.Namespace
 import org.apache.iceberg.hadoop.HadoopCatalog
@@ -26,19 +25,22 @@ class LsSuite extends munit.FunSuite:
       Warehouse.deleteRecursively(fixture.dir)
   )
 
+  private def namespaceEntry(text: String) = CatalogEntry.NamespaceEntry(io.github.visorgood.txd.Namespace.parse(text))
+  private def tableEntry(text: String) = CatalogEntry.TableEntry(TableName.parse(text))
+
   // -- listing one level at a time -------------------------------------------
 
   warehouse.test("the root lists top-level namespaces only") { fixture =>
     assertEquals(
       Iceberg.list(fixture.catalog, Namespace.empty),
-      List(CatalogEntry("prod", Kind.Namespace), CatalogEntry("staging", Kind.Namespace))
+      List(namespaceEntry("prod"), namespaceEntry("staging"))
     )
   }
 
   warehouse.test("a namespace lists its own children, not its grandchildren") { fixture =>
     assertEquals(
       Iceberg.list(fixture.catalog, Namespace.of("prod")),
-      List(CatalogEntry("prod.events", Kind.Namespace))
+      List(namespaceEntry("prod.events"))
     )
   }
 
@@ -46,8 +48,8 @@ class LsSuite extends munit.FunSuite:
     assertEquals(
       Iceberg.list(fixture.catalog, Namespace.of("prod", "events")),
       List(
-        CatalogEntry("prod.events.clicks", Kind.Table),
-        CatalogEntry("prod.events.impressions", Kind.Table)
+        tableEntry("prod.events.clicks"),
+        tableEntry("prod.events.impressions")
       )
     )
   }
@@ -55,19 +57,19 @@ class LsSuite extends munit.FunSuite:
   test("namespaces sort above tables, so the limit keeps the same rows each run") {
     // The catalog returns filesystem order; the ordering below is ours.
     val mixed = List(
-      CatalogEntry("a.t", Kind.Table),
-      CatalogEntry("a.z", Kind.Namespace),
-      CatalogEntry("a.b", Kind.Namespace)
-    ).sortBy(entry => (entry.kind.ordinal, entry.name))
-    assertEquals(mixed.map(_.name), List("a.b", "a.z", "a.t"))
+      tableEntry("a.t"),
+      namespaceEntry("a.z"),
+      namespaceEntry("a.b")
+    ).sortBy(entry => (entry.ordinal, entry.fullName))
+    assertEquals(mixed.map(_.fullName), List("a.b", "a.z", "a.t"))
   }
 
   // -- rendering and paging --------------------------------------------------
 
   test("a listing renders as aligned name and kind") {
     val entries = List(
-      CatalogEntry("prod.events", Kind.Namespace),
-      CatalogEntry("prod.events.clicks", Kind.Table)
+      namespaceEntry("prod.events"),
+      tableEntry("prod.events.clicks")
     )
     assertEquals(
       entries.lines,

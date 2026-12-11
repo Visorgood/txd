@@ -4,14 +4,15 @@ How `txd` is put together so that it can inspect any open table format, in any s
 through any catalog, at any size — while the first release is still one combination of each:
 Iceberg, a REST catalog (Lakekeeper), Parquet, S3.
 
-**Status, 2026-12-11.** Decisions 1, 2, 3 and 9 are decided; 4 to 8 are proposed and wait for the
-author. Each decision records the options, the outcome and the reason. Library facts were checked
+**Status, 2026-12-11.** Decisions 1, 2, 3, 7, 9 and 10 are decided; 4, 5, 6 and 8 are proposed
+and wait for the author. Each decision records the options, the outcome and the reason. Library facts were checked
 on that date against Maven Central and the libraries' sources, and say so.
 
 **The skeleton is built** (steps 1, 2, 5 and 6 of the order of work, at the end): six sbt
 modules, the axis traits in `core`, Iceberg, Parquet and the AWS failures behind them, the
-explorer generic over the navigation protocol, and toy implementations in the tests. Where the
-built code refines a decision, the decision says so under **Built**.
+explorer generic over the navigation protocol, and toy implementations in the tests. `core`'s
+surface was then reviewed against the formats, catalogs and stores still to come, and settled
+(decision 10). Where the built code refines a decision, the decision says so under **Built**.
 
 Read with [model.md](model.md), whose "two planes and one seam" this generalises, and
 [tui.md](tui.md), whose loop and panels stay as they are.
@@ -80,10 +81,11 @@ flowchart TB
 
   subgraph CAT["catalog axis"]
     direction LR
-    CC["CatalogConnector"] -- authenticates with --> CA["CatalogAuth"]
+    CA["CatalogAuth"] -- authenticates --> CC["CatalogConnector"]
+    CC -- asks for storage access with --> AD["AccessDelegation"]
   end
 
-  TH(["<b>TableRef</b><br/>name · format · location"])
+  TH(["<b>TableRef</b><br/>name · format · location · properties"])
 
   subgraph TF["table format axis"]
     direction LR
@@ -97,7 +99,7 @@ flowchart TB
 
   subgraph ST["storage axis"]
     direction LR
-    SA["StorageAccess"] -- credentials for --> SP["StorageProvider"] -- open --> S["Storage"]
+    SP["StorageProvider"] -- open --> S["Storage"]
   end
 
   subgraph CORE["the tool: navigation and presentation"]
@@ -120,9 +122,11 @@ flowchart TB
 
 - **Registry** — the composition root in `app` builds one value holding every implementation this
   build includes, and hands each axis its own (decision 2).
-- **Catalog** — the first `CatalogConnector` that accepts the `CatalogRef` connects to the
-  catalog, authenticated by a `CatalogAuth`. The `CatalogConnection` lists, and it resolves a
-  name — or, for the path connector, a location — to a **`TableRef`**: which format, and where.
+- **Catalog** — the `CatalogConnector` the `CatalogRef`'s `type` names, or else the first that
+  accepts it, connects to the catalog, authenticated by a `CatalogAuth`, and asks it for access to
+  storage the way an `AccessDelegation` says. The `CatalogConnection` lists, and it resolves a
+  `TableName` — or, for the path connector, a location — to a **`TableRef`**: which format, where,
+  and what the catalog said about the table.
 - **Table format** — the `TableFormat` the reference names opens it into a `TableReader`: the
   format's own model and reads, exposed to the rest of the tool as the root `Node` of its
   subtree.
@@ -131,10 +135,12 @@ flowchart TB
   (`FileHints`). It opens into a `File`: the file's loads, parts and tabs.
 - **Storage** — every byte any stage reads goes through a `Storage`. A table format supplies one
   for its files — Iceberg wraps the table's own `FileIO`, keys and all. A `StorageProvider`,
-  chosen by the location's scheme with the credentials a `StorageAccess` arranges, is for reads
-  that have no table to supply one: a table by path.
+  chosen by the location's scheme and opened with the catalog's properties and the table's (the
+  session's `storage`), is for reads that have no library to supply one: a table by path, a format
+  whose library takes bytes.
 - **The tool** — the explorer (`explore`) and the CLI (`app`) walk `Node`s and run `Source`s, and
-  know nothing else; the protocol itself is `core`'s. A **`Session`** — the opened catalog and the
+  know nothing else; the protocol itself is `core`'s. The CLI prints the panels the TUI shows
+  (decision 7). A **`Session`** — the opened catalog and the
   registry — is what every load reads through.
 
 `model.md` put the seam between the catalog plane and the table plane at "a table identifier
@@ -155,20 +161,26 @@ classDiagram
   direction LR
   class CatalogConnector {
     <<trait>>
+    name
     accepts(ref) Boolean
     connect(ref) CatalogConnection
   }
   class CatalogConnection {
     <<trait>>
-    list(namespace) entries
-    resolve(name) TableRef
+    list(Namespace) entries
+    resolve(TableName) TableRef
   }
   CatalogConnection <.. CatalogConnector : connects
   class CatalogAuth {
     <<trait>>
     properties
   }
+  class AccessDelegation {
+    <<trait>>
+    properties
+  }
   CatalogConnector --> CatalogAuth : authenticates with
+  CatalogConnector --> AccessDelegation : asks for storage access with
 
   class HadoopDir["Hadoop directory"] {
     HadoopConnector · HadoopCatalog
@@ -220,6 +232,19 @@ classDiagram
   CatalogAuth <|.. SigV4
   CatalogAuth <|.. Google
 
+  class Vended["vended credentials"] {
+    the catalog hands out keys
+  }
+  class Signing["remote signing"] {
+    the catalog signs requests
+  }
+  class ClientKeys["client's own keys"] {
+    no delegation
+  }
+  AccessDelegation <|.. Vended
+  AccessDelegation <|.. Signing
+  AccessDelegation <|.. ClientKeys
+
   style PathOnly fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style HiveMetastore fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Glue fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
@@ -229,14 +254,22 @@ classDiagram
   style OAuth2 fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style SigV4 fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Google fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
+  style Signing fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
+  style ClientKeys fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
 ```
 
-Two strategies on one axis: where the tables are (`CatalogConnector`), and how the catalog lets the
-tool in (`CatalogAuth`). Each implementation is a thin wrapper over a mature client — Iceberg's
+Three strategies on one axis: where the tables are (`CatalogConnector`), how the catalog lets the
+tool in (`CatalogAuth`), and what the catalog is asked to do about storage (`AccessDelegation` —
+the REST spec's `X-Iceberg-Access-Delegation`). Each implementation is a thin wrapper over a mature client — Iceberg's
 `HadoopCatalog`, `RESTCatalog`, `HiveCatalog`, `GlueCatalog` — and each auth strategy only names the
 `rest.auth.type` properties Iceberg already implements (decision 4). `connect` is the factory method
 for a `CatalogConnection`, and `resolve` the one for a `TableRef`. Iceberg's two connectors differ
 only in how they build Iceberg's client; listing and resolving are shared.
+
+A `CatalogRef` is a map of properties, as Iceberg's own catalog configuration is: `type` picks the
+connector, `uri` and `warehouse` are the common ones, and the rest — a Unity workspace, a Glue
+account, a Nessie branch — pass to the connector as they are. Names are structured: a `Namespace`
+is a list of levels, and a `TableName` a namespace and a name (decision 10).
 
 The path connector is dashed: it was planned for the skeleton phase and moves to step 4, with the
 `StorageProvider`s it is the first to need.
@@ -378,8 +411,9 @@ classDiagram
 Each format reads through its own project's library, given bytes by an adapter over `Storage`, and
 lays out its own parts: row groups for Parquet, stripes for ORC, blocks for Avro, blobs for Puffin
 (decision 5). `open` reads nothing — the file is a value, and its loads run when the explorer asks
-— and `hints` carry what the table knows of the file's columns by field id, so a file format can
-show a column under the name the table gives it now without knowing which table format that is.
+— and `hints` carry what the table knows of the file: its columns, by field id or by physical name,
+its size, and properties of the format's own. So a file format can show a column under the name the
+table gives it now, and skip a request for the size, without knowing which table format that is.
 
 ### Storage
 
@@ -389,27 +423,22 @@ classDiagram
   class StorageProvider {
     <<trait>>
     schemes
-    open(access) Storage
+    open(properties) Storage
   }
   class Storage {
     <<trait>>
     length(path)
     open(path) SeekableInputStream
-    list(prefix)
-  }
-  class StorageAccess {
-    <<trait>>
-    properties
+    list(prefix) Iterator
   }
   class FileIOStorage["FileIO storage"] {
     wraps an Iceberg FileIO
   }
   StorageProvider ..> Storage : creates
-  StorageProvider --> StorageAccess : credentials from
   Storage <|.. FileIOStorage
 
   class Local["local"] {
-    HadoopFileIO
+    LocalStorage, java.nio
   }
   class Hdfs["HDFS"] {
     HadoopFileIO
@@ -428,19 +457,6 @@ classDiagram
   S3 ..|> StorageProvider
   Gcs ..|> StorageProvider
   Adls ..|> StorageProvider
-
-  class Vended["vended credentials"] {
-    asks the catalog for keys
-  }
-  class Signing["remote signing"] {
-    asks the catalog to sign
-  }
-  class ClientKeys["client's own keys"] {
-    from the environment or a profile
-  }
-  StorageAccess <|.. Vended
-  StorageAccess <|.. Signing
-  StorageAccess <|.. ClientKeys
 
   class ParquetInput["ParquetInput"] {
     Parquet InputFile
@@ -463,13 +479,10 @@ classDiagram
   Storage <-- DeltaIO : adapts
   Storage <-- HudiIO : adapts
 
-  style Local fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style S3 fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Hdfs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Gcs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Adls fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
-  style Signing fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
-  style ClientKeys fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style OrcFs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style AvroInput fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style DeltaIO fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
@@ -482,8 +495,11 @@ through a catalog supplies its own: its FileIO arrives already configured — fo
 with the keys it vended — so its `Storage` wraps that FileIO instead of one a provider opens. The
 strategy is the same, only who supplies it differs.
 
-Local and S3 are read that way today, through `FileIOStorage`, and the providers are dashed: no
-read needs one until a table is opened by path, with no catalog to configure a FileIO (step 4).
+Local and S3 are read that way today, through `FileIOStorage`. The local provider is built —
+`LocalStorage`, in `core`, on `java.nio` — and the session's `storage` hands it out; the others are
+dashed: no read needs one until a table is opened by path, with no catalog to configure a FileIO
+(step 4). A provider is opened with properties, the catalog's and then the table's, so keys a
+catalog vends for one table reach the store that reads it.
 
 ---
 
@@ -531,7 +547,7 @@ a shared projection, it is added for that use case, with the format's own terms 
 
 | Pattern | Where |
 |---|---|
-| **Strategy** | Each axis is a trait — `CatalogConnector`, `TableFormat`, `FileFormat`, `StorageProvider` and `Storage` — with one class per case. So are the connection strategies, `StorageAccess` and `CatalogAuth` (decision 4). |
+| **Strategy** | Each axis is a trait — `CatalogConnector`, `TableFormat`, `FileFormat`, `StorageProvider` and `Storage` — with one class per case. So are the connection strategies, `AccessDelegation` and `CatalogAuth` (decision 4). |
 | **Factory method** | `CatalogConnector.connect` makes a `CatalogConnection`, and its `resolve` a `TableRef`; `TableFormat.open` makes a `TableReader`; `FileFormat.open` makes a `File`; `StorageProvider.open` makes a `Storage`. Callers never name a concrete class. |
 | **Adapter** | `Storage` is adapted to each library's own I/O interface: Parquet's `InputFile`, ORC's Hadoop `FileSystem`, Avro's `SeekableInput`, Delta Kernel's `FileIO`, Hudi's `HoodieStorage` (decision 3). |
 | **Composition root** | `app` builds the registry of concrete strategies once, by hand, and passes it down. Dependency injection without a framework. |
@@ -556,12 +572,12 @@ names they produce are known — next to Iceberg's REST client — so `core` nev
 property.
 
 **Built.** `StorageAccess` is a trait in `core`, and `VendedCredentials` its one implementation, in
-`iceberg`. A format's node kinds turned out not to be a set that grows by operations: the
+`iceberg`; decision 10 renamed it `AccessDelegation` and moved it to the catalog axis. A format's node kinds turned out not to be a set that grows by operations: the
 navigation protocol fixes the operations, so each kind is a case class implementing `Node`, and
-the explorer and the TUI match on no kind at all. Two downcasts remain, both at a seam where a
-value comes back from the generic side: `IcebergFormat.open` takes a `TableRef` and expects its
-own, and the CLI's `describe`, `snapshots` and `refs` expect an Iceberg table (decision 8
-decides what they become for other formats).
+the explorer and the TUI match on no kind at all. One downcast remains, at a seam where a value
+comes back from the generic side: `IcebergFormat.open` takes a `TableRef` and expects its own. The
+CLI's `describe`, `snapshots` and `refs` expected an Iceberg table too, until they printed panels
+(decision 7).
 
 **Names** say what a thing is to the tool, and borrow no name a wrapped library already uses
 for something else — Iceberg's `Table` and `Catalog` stay Iceberg's, so a module imports both
@@ -569,13 +585,15 @@ without renaming either.
 
 | Kind | Names |
 |---|---|
-| An address: what a thing is found by — a value | `CatalogRef` (a location, a warehouse), `TableRef` (a name, a format, a location) |
+| An address: what a thing is found by — a value | `CatalogRef` (properties: a type, a uri, a warehouse), `TableRef` (a name, a format, a location, properties) |
+| A name in a catalog | `Namespace` (levels), `TableName` (a namespace and a name) |
 | A factory, named for its axis | `CatalogConnector`, `TableFormat`, `FileFormat`, `StorageProvider` |
 | What it opens, named for what it does | `CatalogConnection` — as a JDBC `Driver` connects to a `Connection` — `TableReader`, `File`, `Storage` |
 | An implementation, prefixed with its format or library | `IcebergConnection`, `IcebergTableRef`, `IcebergTable`, `ParquetFile` |
 
 `core` has one file per axis — `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala` —
-and `Registry.scala` for the registry and the session.
+`Registry.scala` for the registry and the session, and `LocalStorage.scala`, the one
+implementation that needs no library.
 
 Service loading stays possible later, behind the same traits, if third-party plugins become a goal.
 
@@ -598,6 +616,12 @@ implementation wraps Iceberg's `FileIO`, so S3, GCS, ADLS and Hadoop come from m
 vended credentials keep working. `Parquet.ParquetInput` is the first adapter: Parquet's
 `InputFile` over a `Storage`.
 
+**Built.** `StorageProvider.open(properties)` and `Session.storage(location, properties)`: the
+provider for the location's scheme, given the catalog's properties and then the table's. A scheme
+no provider serves is `Failure.Unsupported`. `LocalStorage` is the first provider. `list` returns an
+`Iterator`, so a prefix holding a million objects is paged as it is read, and `FileInfo` carries the
+modification time when the store has one.
+
 One layer that sees every read is also where an **I/O meter** belongs: requests and bytes per
 load, shown beside the answer. The documents describe cost as depth — `metadata` → `manifests` →
 `data` — and the meter makes it a number. Not built yet: Iceberg's own manifest reads go through
@@ -609,8 +633,10 @@ Connecting to a catalog and reading its tables' files are separate problems with
 credentials. Both are strategies (decision 2), each producing the connection properties its
 library expects:
 
-- **`StorageAccess`** — how files are read: vended credentials (built), remote signing, keys of
-  the client's own.
+- **`AccessDelegation`** — what the catalog is asked to do about reading files: vend credentials
+  (built), sign requests remotely, or nothing, for keys of the client's own. It is a request to
+  the catalog — the REST spec's `X-Iceberg-Access-Delegation` header — so it is on the catalog
+  axis (decision 10).
 - **`CatalogAuth`** — how the catalog is reached: none (built, implicitly), basic, a bearer
   token, OAuth2 client credentials, AWS SigV4, Google. Iceberg 1.12 implements all of these behind
   `rest.auth.type` (`none`, `basic`, `oauth2`, `sigv4`, `google`) — a static bearer token is the
@@ -624,7 +650,8 @@ library expects:
   credentials file, never from the command line.
 
 **Built in the skeleton:** both traits, in `core`; `VendedCredentials` and `Anonymous`, in
-`iceberg`, as `RestConnector`'s defaults. The other strategies, capabilities and profiles are
+`iceberg`, as `RestConnector`'s defaults. Properties for either can be given on the command line
+with `-p key=value`, until profiles hold them. The other strategies, capabilities and profiles are
 step 3.
 
 "Any REST catalog" then means: the protocol is shared, and what differs — authentication, what
@@ -689,12 +716,19 @@ holds what is on screen plus running aggregates, never the whole table.**
   screen and finds the rest with `/`.
 - Wide schemas get column filtering and horizontal scrolling; deep ones fold.
 
-### 7. One view model for the TUI and the CLI — **Proposed**
+### 7. One view model for the TUI and the CLI — **Decided 2026-12-11**
 
 `Tab.scala` — panels as tabs of sections of toned cells — already separates what is shown from
-how it is drawn. **Proposal:** the CLI renders the same sections as plain text, and `Render.scala`
-converges into it; `--json` serialises the domain values, not the view. A format's panels are then
-written once and appear in both.
+how it is drawn. **Outcome:** the CLI prints the same sections as plain text; `--json` will
+serialise the domain values, not the view. A format's panels are written once and appear in both,
+and the CLI knows no format.
+
+**Built.** `describe` prints the panel of the table's node: its title, then every section of every
+tab in turn. `snapshots` and `refs` print the panel of the node of that name right under the table,
+and `-n` keeps the first rows of each grid. `View.text` lays a panel out with no width to fit; the
+CLI runs the loads a node needs one after another, as the explorer would, until it needs nothing
+more. Iceberg's CLI renderers are gone, and with them the downcast to an Iceberg table. `Render`
+keeps what is not a node's panel: the listing of `ls`, and failures.
 
 ### 8. Command names: each format's own — **Proposed**
 
@@ -706,6 +740,10 @@ the table's format lacks says so. The same word can then mean different things p
 `history` is the snapshot log in Iceberg and the version list in Delta — exactly as it does in
 each format's own SQL. The tool's own commands, which describe no format's concept — `ls`,
 `describe`, `explore`, `diagnose` — work on every table.
+
+With decision 7 this is already how `snapshots` and `refs` behave: each prints the node of its
+name, and a table whose format has none answers `Failure.NotInFormat` — "delta tables have no
+snapshots" — pointing at `describe`.
 
 ### 9. Modules: one per dependency family — **Decided 2026-12-11**
 
@@ -745,30 +783,72 @@ separating the two too (a model that knows no `Node`, and a second trait per axi
 waits for a second consumer of the model that needs no tree — `diagnose`, or txd as a library —
 because only then is it clear what the model shared across formats is.
 
+### 10. `core`'s surface: settled before the formats arrive — **Decided 2026-12-11**
+
+`core` is what every module implements, so each change to it is paid in every module. Before
+adding a second format, catalog or store, its traits and values were checked against the ones the
+table of axes plans: Delta, Hudi, Paimon; Hive Metastore, Glue, Unity, Nessie; HDFS, GCS, ADLS;
+ORC, Avro, Puffin, Lance, Vortex.
+
+**The rule that keeps it stable.** A trait that modules implement grows only by methods with a
+default; a value that grows carries a `properties` map. A new capability is then a new method that
+one module overrides, and a new setting a new key, not a new parameter in every module.
+
+**What changed**, each for a case the first cut could not hold:
+
+| Change | For |
+|---|---|
+| `CatalogRef` is a map of properties; `type` picks the connector, the URL's form only when it is absent | a Glue catalog, which has no URL; a Unity one, whose URL looks like any REST catalog's; settings no fixed field would hold |
+| `Namespace` and `TableName` instead of dotted strings | levels that contain a dot; a namespace deeper than two levels |
+| `TableRef.properties`, `Session.storage(location, properties)`, `StorageProvider.open(properties)` | keys a catalog vends for one table, reaching the store that reads its files |
+| `StorageAccess` → `AccessDelegation`, on the catalog axis | it is a request to the catalog, not a property of a store |
+| `FileHints`: columns by field id or physical name, the file's size, properties | Delta's column mapping, keyed by physical name; a table that knows a file's size, saving a request |
+| `Storage.list` returns an `Iterator`; `FileInfo` has the modification time | a prefix with a million objects; Delta and Hudi, which list their logs |
+| The CLI prints panels (decision 7) | a format whose author writes its panels once |
+
+**New failures**, each a mistake the user fixes in a different place: `AccessDenied` — credentials
+the catalog or the store refused (HTTP 401 or 403); `Unsupported` — a catalog type, table format
+or scheme this build has no implementation for, naming the ones it has; `Corrupt` — a file that is
+not what it claims to be, such as a Parquet file without its magic bytes; `NotInFormat` — a command
+asking a table for what its format does not have. A check of the tool's own throws
+`FailureException` with the failure already stated, and `Failure.from` takes it as it is.
+
+**Left as it is, on purpose:**
+
+- `TableRef.format` is a `String`, a key into the registry: a format the build lacks must still be
+  named in the failure that says so.
+- `list` returns names, not `TableRef`s: listing a catalog does not load its tables — Iceberg's
+  `listTables` returns identifiers only — and `resolve` is the load.
+- `Node` and the values of `Tab.scala` are not frozen: they grow with what panels need. They are
+  a contract between `core` and the formats only, so a change there is checked by the compiler in
+  every module at once.
+
 ---
 
 ## Order of work
 
 The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
 them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
-cover the seams — 197 in all.
+cover the seams — 197 in all. Decisions 7 and 10 brought it to 221.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The
    explorer becomes generic over it.
 2. ✅ **The current code behind them:** Iceberg as the first table format — its model as it is now,
    moved, not translated — Hadoop and REST as its catalogs, Parquet as the first file format,
-   `StorageAccess` as a strategy. Local and S3 are read through the table's FileIO; their
-   providers move to step 4.
-3. **`CatalogAuth`** beside `StorageAccess`; profiles in a config file.
+   `StorageAccess` (now `AccessDelegation`) as a strategy. Local and S3 are read through the
+   table's FileIO; their providers move to step 4.
+3. **`CatalogAuth`** beside `AccessDelegation`; profiles in a config file.
 4. **A table by path** (`R13`), with the format detected from the layout; Iceberg the only format
-   that answers. The first `StorageProvider`s — local and S3 — come with it.
+   that answers. The S3 `StorageProvider` comes with it; the local one is built (decision 10).
 5. ✅ **Seams kept honest:** a toy catalog, table format and file format in `core`'s tests, walked
    by `explore`'s, and a
    stand-in file format in `iceberg`'s, each a second implementation that nothing may
    special-case.
 6. ✅ **sbt modules**, which turns every remaining stray import into a compile error. Done first,
    not last: moving the files is what showed where the seams had to go.
+7. ✅ **`core`'s surface settled** against the formats, catalogs and stores to come (decision 10),
+   and the CLI printing the TUI's panels (decision 7).
 
 Then back to the MVP — Iceberg, Lakekeeper, Parquet, S3 — on the new structure, with the
 streaming of decision 6 where the MVP needs it first: the files of a large table.

@@ -5,6 +5,7 @@ package io.github.visorgood.txd
 
 import java.io.{IOException, UncheckedIOException}
 import java.net.{ConnectException, SocketTimeoutException, UnknownHostException}
+import scala.util.control.NoStackTrace
 
 /** Something the user has to fix, stated in their terms rather than a library's.
   *
@@ -23,8 +24,33 @@ enum Failure:
     */
   case WarehouseNotFound(catalog: CatalogRef)
   case CatalogUnreachable(catalog: String, detail: String)
+
+  /** Credentials refused: by the catalog (HTTP 401 or 403 from its server), or by the store. The
+    * most common failure against a hosted catalog, and one whose fix is never in the tool.
+    */
+  case AccessDenied(by: String, detail: String)
   case StorageUnreadable(detail: String)
+
+  /** Something this build has no implementation for: a table format, a catalog type, a scheme. */
+  case Unsupported(what: String, name: String, supported: List[String])
+
+  /** A command asking a table for what its format does not have: the snapshots of a format with
+    * no snapshots. Each format names its own parts (docs/architecture.md, decision 8), so this is
+    * the format's answer, not a gap in the build.
+    */
+  case NotInFormat(what: String, format: String, table: String, catalog: CatalogRef)
+
+  /** A file or a piece of metadata that is not what it claims to be: truncated, or not that format. */
+  case Corrupt(subject: String, detail: String)
   case Unexpected(kind: String, detail: String)
+
+/** A failure already stated in the user's terms, thrown where it is first known.
+  *
+  * For the tool's own checks — a format missing from this build, a file whose magic bytes are
+  * wrong — which have no library exception to translate. `Failure.from` takes it as it is.
+  * `NoStackTrace` because this is control flow, not a defect.
+  */
+final class FailureException(val failure: Failure) extends RuntimeException(failure.toString) with NoStackTrace
 
 /** What a failure is reported against: the name the user asked for, in the catalog they named. */
 final case class FailureContext(subject: String, catalog: CatalogRef)
@@ -48,8 +74,9 @@ object Failure:
   def from(error: Throwable, context: FailureContext, translations: List[FailureTranslation]): Failure =
     val recognised =
       translations.map(_.recognise(context)).foldLeft(PartialFunction.empty[Throwable, Failure])(_ orElse _)
+    val stated: PartialFunction[Throwable, Failure] = { case raised: FailureException => raised.failure }
     chain(error)
-      .collectFirst(recognised)
+      .collectFirst(stated orElse recognised)
       .getOrElse(Unexpected(error.getClass.getSimpleName, describe(error)))
 
   /** An exception and everything it wraps, outermost first.

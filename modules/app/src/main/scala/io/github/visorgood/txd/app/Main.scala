@@ -7,15 +7,15 @@ import cats.effect.{IO, Resource}
 import io.github.visorgood.txd.*
 import io.github.visorgood.txd.Render.lines
 import io.github.visorgood.txd.explore.*
-import io.github.visorgood.txd.iceberg.{Iceberg, IcebergTable}
-import io.github.visorgood.txd.iceberg.IcebergRender.given
 
+import scala.annotation.tailrec
 import scala.util.{Try, Using}
 
 /** Parses the command line, runs the matching read, prints the result.
   *
-  * Reading lives behind the axes, formatting in the `Render` instances; what is left here is the
-  * glue, and the registry it is all looked up in ([[Modules]]).
+  * Reading lives behind the axes and the tree; a table is printed as the TUI shows it, from the
+  * same nodes and tabs, so a format writes its panels once and the CLI knows no format. What is
+  * left here is the glue, and the registry it is all looked up in ([[Modules]]).
   */
 object Main:
 
@@ -31,28 +31,48 @@ object Main:
   private def run(invocation: Invocation): Unit = invocation match
     case Invocation.Ls(target, namespace, limit) =>
       Using.resource(Modules.registry.connect(target))(catalog => printLimited(catalog.list(namespace), limit))
-    case Invocation.Describe(target, table) =>
-      iceberg(target, table)(opened => Iceberg.describe(opened.loaded, opened.name).lines.foreach(println))
-    case Invocation.Snapshots(target, table, limit) =>
-      iceberg(target, table)(opened => printLimited(Iceberg.snapshots(opened.loaded), limit))
-    case Invocation.Refs(target, table, limit) =>
-      iceberg(target, table)(opened => printLimited(Iceberg.refs(opened.loaded), limit))
+    case Invocation.Describe(target, table) => print(target)(show(_, table, None, limit = 0))
+    case Invocation.Snapshots(target, table, limit) => print(target)(show(_, table, Some("snapshots"), limit))
+    case Invocation.Refs(target, table, limit) => print(target)(show(_, table, Some("refs"), limit))
     case Invocation.Explore(target) =>
       // The one command that runs on Cats Effect. The rest stay plain Scala until they need
       // concurrency of their own, so the runtime is entered here rather than in `main`.
       val _ = explore(target, Tui.screen).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 
-  /** Opens the table and hands it over if it is Iceberg's.
+  /** A table, or a part of it its format names — `snapshots`, `refs` — printed as the TUI shows it.
     *
-    * `describe`, `snapshots` and `refs` print Iceberg's own model, so they read only Iceberg
-    * tables; what they become for other formats is decided with those formats.
+    * A command names a part by the label of a node right below the table, so a format's commands
+    * carry its own names (docs/architecture.md, decision 8), and a table whose format has no such
+    * part says so.
     */
-  private def iceberg(target: CatalogRef, table: String)(read: IcebergTable => Unit): Unit =
-    Using.resource(Modules.registry.connect(target)) { catalog =>
-      Session(catalog, Modules.registry).open(table) match
-        case opened: IcebergTable => read(opened)
-        case other => throw UnsupportedOperationException(s"$table is a ${other.ref.format} table, not Iceberg")
+  private[txd] def show(session: Session, table: TableName, part: Option[String], limit: Int): List[String] =
+    val root = TableNode(session, table)
+    val loads = read(root, Loads.empty)
+    val (node, all) = part.fold((root: Node, loads)) { label =>
+      val child = root.children(loads).find(_.label(loads) == label).getOrElse {
+        val format = loads.loaded(Opened(session, table)).fold("unknown")(_.ref.format)
+        throw FailureException(Failure.NotInFormat(label, format, table.toString, session.ref))
+      }
+      (child, read(child, loads))
     }
+    View.text(Panel(node.title(all), node.tabs(all)), limit)
+
+  private def print(target: CatalogRef)(lines: Session => List[String]): Unit =
+    Using.resource(Modules.registry.connect(target))(catalog =>
+      lines(Session(catalog, Modules.registry)).foreach(println)
+    )
+
+  /** Every load `node` needs, run here, one after another, until it needs nothing more — a table
+    * opens first, and only then says what its panel reads. Whatever a load throws is thrown on,
+    * so a failure is reported as any other command's.
+    */
+  @tailrec private def read(node: Node, loads: Loads): Loads =
+    node.needs(loads).filterNot(loads.contains) match
+      case Nil => loads
+      case missing => read(node, missing.foldLeft(loads)(fetched(_, _)))
+
+  private def fetched[A](loads: Loads, source: Source[A]): Loads =
+    loads.updated(source, Loadable.Loaded(source.fetch()))
 
   /** `explore`, on whatever screen it is given.
     *

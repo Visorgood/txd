@@ -4,8 +4,9 @@
 package io.github.visorgood.txd
 
 import java.io.InputStream
+import java.time.Instant
 
-// The storage axis: bytes, and the credentials to reach them (docs/architecture.md).
+// The storage axis: bytes, wherever they are (docs/architecture.md).
 
 /** Bytes, wherever they are: the one interface every other axis reads through.
   *
@@ -15,7 +16,17 @@ import java.io.InputStream
 trait Storage:
   def length(path: String): Long
   def open(path: String): SeekableInputStream
-  def list(prefix: String): List[FileInfo]
+
+  /** Every file under `prefix`, at any depth. An iterator, because a table's directory can hold
+    * millions: whoever lists takes as many as it needs.
+    */
+  def list(prefix: String): Iterator[FileInfo]
+
+object Storage:
+  /** The scheme of a location — `s3`, `gs`, `hdfs` — or `file` for a plain path. */
+  def scheme(location: String): String =
+    val at = location.indexOf("://")
+    if at > 0 then location.substring(0, at) else "file"
 
 /** A stream that can be repositioned: what every columnar reader needs to reach a footer.
   *
@@ -25,14 +36,18 @@ abstract class SeekableInputStream extends InputStream:
   def position: Long
   def seek(position: Long): Unit
 
-/** A file in a listing: where it is and how big. Iceberg's `FileInfo`, without the timestamp. */
-final case class FileInfo(path: String, size: Long)
+/** A file in a listing: where it is, how big, and when it was written, where the store says.
+  *
+  * Iceberg's `FileInfo`. The time is what tells a file a commit is still writing from one nothing
+  * will ever reference: the difference between an orphan and a file in flight.
+  */
+final case class FileInfo(path: String, size: Long, modified: Option[Instant])
 
-/** A kind of store, chosen by a location's scheme, and the factory for a [[Storage]] over it. */
+/** A kind of store, chosen by a location's scheme, and the factory for a [[Storage]] over it.
+  *
+  * Opened with properties, as Iceberg's `FileIO.initialize` is: the catalog's own, and whatever the
+  * catalog vended for the table at hand (`Session.storage`).
+  */
 trait StorageProvider:
   def schemes: Set[String]
-  def open(access: StorageAccess): Storage
-
-/** How a client is let at a table's files: the connection properties that arrange it. */
-trait StorageAccess:
-  def properties: Map[String, String]
+  def open(properties: Map[String, String]): Storage

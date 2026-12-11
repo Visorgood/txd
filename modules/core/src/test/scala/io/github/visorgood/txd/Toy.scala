@@ -14,22 +14,22 @@ import io.github.visorgood.txd.Section.Grid
   */
 object Toy:
 
-  val ref: CatalogRef = CatalogRef("http://localhost:8181/catalog", Some("demo"))
+  val ref: CatalogRef = CatalogRef.at("http://localhost:8181/catalog", Some("demo"))
 
   val registry: Registry = Registry(Nil, List(Format), List(Blocks), Nil, List(JvmFailures))
 
   def session(): Session = Session(Connection(Map.empty), registry)
 
   /** Lists from a map; any name resolves to a toy table. */
-  final class Connection(entries: Map[Option[String], List[CatalogEntry]]) extends CatalogConnection:
+  final class Connection(entries: Map[Namespace, List[CatalogEntry]]) extends CatalogConnection:
     def ref: CatalogRef = Toy.ref
-    def list(namespace: Option[String]): List[CatalogEntry] = entries.getOrElse(namespace, Nil)
-    def resolve(table: String): TableRef = Ref(table)
+    def list(namespace: Namespace): List[CatalogEntry] = entries.getOrElse(namespace, Nil)
+    def resolve(table: TableName): TableRef = Ref(table)
     def close(): Unit = ()
 
-  final case class Ref(name: String) extends TableRef:
+  final case class Ref(name: TableName) extends TableRef:
     def format: String = Format.name
-    def location: String = s"mem://$name"
+    def location: String = s"mem://${name.toString}"
 
   object Format extends TableFormat:
     val name = "toy"
@@ -39,31 +39,31 @@ object Toy:
   object NoStorage extends Storage:
     def length(path: String): Long = throw UnsupportedOperationException(path)
     def open(path: String): SeekableInputStream = throw UnsupportedOperationException(path)
-    def list(prefix: String): List[FileInfo] = throw UnsupportedOperationException(prefix)
+    def list(prefix: String): Iterator[FileInfo] = throw UnsupportedOperationException(prefix)
 
   // ---------------------------------------------------------------- the table format
 
-  final case class Table(name: String, session: Session) extends TableReader:
+  final case class Table(name: TableName, session: Session) extends TableReader:
     def ref: TableRef = Ref(name)
     def root: Node = TableRoot(this)
 
   /** A one-line description: what the table's own panel shows. */
   final case class Summary(table: Table) extends Source[String]:
-    def fetch(): String = s"${table.name}, a toy"
-    def failure(error: Throwable): List[String] = table.session.failure(error, table.name)
+    def fetch(): String = s"${table.name.toString}, a toy"
+    def failure(error: Throwable): List[String] = table.session.failure(error, table.name.toString)
 
   /** Its files, as (path, format). */
   final case class Files(table: Table) extends Source[List[(String, String)]]:
     def fetch(): List[(String, String)] = Nil
-    def failure(error: Throwable): List[String] = table.session.failure(error, table.name)
+    def failure(error: Throwable): List[String] = table.session.failure(error, table.name.toString)
 
   final case class Log(table: Table) extends Source[List[String]]:
     def fetch(): List[String] = Nil
-    def failure(error: Throwable): List[String] = table.session.failure(error, table.name)
+    def failure(error: Throwable): List[String] = table.session.failure(error, table.name.toString)
 
   final case class TableRoot(table: Table) extends Node:
-    def label(loads: Loads): String = table.name
-    def title(loads: Loads): String = table.name
+    def label(loads: Loads): String = table.name.name
+    def title(loads: Loads): String = table.name.toString
     def needs(loads: Loads): List[Source[?]] = List(Summary(table))
     override def isExpandable(loads: Loads): Boolean = true
     override def children(loads: Loads): List[Node] = List(FilesNode(table), LogNode(table))
@@ -72,7 +72,7 @@ object Toy:
 
   final case class FilesNode(table: Table) extends Node:
     def label(loads: Loads): String = "files"
-    def title(loads: Loads): String = s"${table.name} · files"
+    def title(loads: Loads): String = s"${table.name.toString} · files"
     def needs(loads: Loads): List[Source[?]] = List(Files(table))
     override def feeds(loads: Loads): Option[Source[?]] = Some(Files(table))
     override def isExpandable(loads: Loads): Boolean = true
@@ -93,7 +93,7 @@ object Toy:
         .map(_.open(NoStorage, path, FileHints.none, table.session))
 
     def label(loads: Loads): String = path
-    def title(loads: Loads): String = s"${table.name} · $path"
+    def title(loads: Loads): String = s"${table.name.toString} · $path"
     def needs(loads: Loads): List[Source[?]] = Files(table) :: opened(loads).fold(Nil)(_.needs(loads))
     override def feeds(loads: Loads): Option[Source[?]] = opened(loads).flatMap(_.feeds(loads))
     override def isExpandable(loads: Loads): Boolean = opened(loads).isDefined
@@ -104,7 +104,7 @@ object Toy:
   /** The log, one line per entry: long enough, when it is, to scroll. */
   final case class LogNode(table: Table) extends Node:
     def label(loads: Loads): String = "log"
-    def title(loads: Loads): String = s"${table.name} · log"
+    def title(loads: Loads): String = s"${table.name.toString} · log"
     def needs(loads: Loads): List[Source[?]] = List(Log(table))
     def tabs(loads: Loads): List[Tab] =
       Panels.from(loads, Log(table))(entries =>

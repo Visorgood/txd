@@ -4,7 +4,6 @@
 package io.github.visorgood.txd.explore
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.CatalogEntry.Kind
 
 /** `Explorer.update`, with no terminal, no catalog and no threads: messages in, state and loads out.
   *
@@ -16,17 +15,24 @@ class ExplorerSuite extends munit.FunSuite:
   private val session = Toy.session()
   private val root = CatalogRoot(session)
 
-  private val prod = NamespaceNode(session, "prod")
-  private val events = NamespaceNode(session, "prod.events")
+  private val prod = NamespaceNode(session, Namespace.parse("prod"))
+  private val events = NamespaceNode(session, Namespace.parse("prod.events"))
   private val clicksName = "prod.events.clicks"
-  private val clicks = TableNode(session, clicksName)
-  private val impressions = TableNode(session, "prod.events.impressions")
+  private val clicks = TableNode(session, TableName.parse(clicksName))
+  private val impressions = TableNode(session, TableName.parse("prod.events.impressions"))
 
-  private def opened(name: String) = Opened(session, name)
-  private val clicksTable = Toy.Table(clicksName, session)
+  private def opened(name: String) = Opened(session, TableName.parse(name))
+  private val clicksTable = Toy.Table(TableName.parse(clicksName), session)
+
+  private enum Kind:
+    case Namespace, Table
 
   private def listed(namespace: Option[String], names: (String, Kind)*): Msg =
-    Msg.Loaded(Listing(session, namespace), Right(names.toList.map(CatalogEntry(_, _))))
+    val entries = names.toList.map {
+      case (name, Kind.Namespace) => CatalogEntry.NamespaceEntry(Namespace.parse(name))
+      case (name, Kind.Table) => CatalogEntry.TableEntry(TableName.parse(name))
+    }
+    Msg.Loaded(Listing(session, namespace.fold(Namespace.root)(Namespace.parse)), Right(entries))
 
   /** Applies messages in order, keeping every load asked for along the way. */
   private def run(state: Explorer, msgs: Msg*): (Explorer, List[Cmd]) =
@@ -89,7 +95,7 @@ class ExplorerSuite extends munit.FunSuite:
     val (state, cmds) = Explorer.start(root)
     assertEquals(state.selected, root)
     assertEquals(state.rows, Vector(Row(root, 0)))
-    assertEquals(cmds, List(Cmd.Load(Listing(session, None))))
+    assertEquals(cmds, List(Cmd.Load(Listing(session, Namespace.root))))
     assertEquals(state.panel.title, "http://localhost:8181/catalog --warehouse demo")
     assertEquals(state.label(root), "demo")
     assertEquals(lines(state.panel), List("loading…"))
@@ -108,26 +114,34 @@ class ExplorerSuite extends munit.FunSuite:
     val (state, cmds) = run(start, listed(None, "prod" -> Kind.Namespace), Msg.Pressed(Key.Down))
     assertEquals(state.selected, prod)
     assertEquals(state.expanded(prod), false)
-    assertEquals(cmds, List(Cmd.Load(Listing(session, Some("prod")))))
+    assertEquals(cmds, List(Cmd.Load(Listing(session, Namespace.parse("prod")))))
   }
 
   test("opening a namespace already being listed does not list it twice") {
     val (start, _) = Explorer.start(root)
     val (_, cmds) = run(start, Seq(listed(None, "prod" -> Kind.Namespace)) ++ press(Key.Down, Key.Right)*)
-    assertEquals(cmds, List(Cmd.Load(Listing(session, Some("prod")))))
+    assertEquals(cmds, List(Cmd.Load(Listing(session, Namespace.parse("prod")))))
   }
 
   test("nested namespaces and tables are indented under what contains them") {
     assertEquals(
       atEvents.rows.map(row => (row.node, row.depth)),
-      Vector(root -> 0, prod -> 1, events -> 2, clicks -> 3, impressions -> 3, NamespaceNode(session, "staging") -> 1)
+      Vector(
+        root -> 0,
+        prod -> 1,
+        events -> 2,
+        clicks -> 3,
+        impressions -> 3,
+        NamespaceNode(session, Namespace.parse("staging")) -> 1
+      )
     )
     assertEquals(atEvents.rows.map(row => atEvents.label(row.node)).drop(3).take(2), Vector("clicks", "impressions"))
   }
 
   test("a failed listing shows the failure in the panel, and marks the node") {
     val failure = List("error: namespace not found: prod.events")
-    val failed = Explorer.update(atEvents, Msg.Loaded(Listing(session, Some("prod.events")), Left(failure)))._1
+    val failed =
+      Explorer.update(atEvents, Msg.Loaded(Listing(session, Namespace.parse("prod.events")), Left(failure)))._1
     assertEquals(lines(failed.panel), failure)
     assertEquals(failed.panel.tabs.head.sections, List(Section.Text(List(List(Cell(failure.head, Tone.Bad))))))
     assertEquals(failed.children(events), Nil)
@@ -137,8 +151,8 @@ class ExplorerSuite extends munit.FunSuite:
   test("a listing is never cancelled: it also builds the tree") {
     val (start, _) = Explorer.start(root)
     val (state, cmds) = run(start, Seq(listed(None, "prod" -> Kind.Namespace)) ++ press(Key.Down, Key.Up)*)
-    assertEquals(cmds, List(Cmd.Load(Listing(session, Some("prod")))))
-    assertEquals(state.loads(Listing(session, Some("prod"))), Some(Loadable.Loading))
+    assertEquals(cmds, List(Cmd.Load(Listing(session, Namespace.parse("prod")))))
+    assertEquals(state.loads(Listing(session, Namespace.parse("prod"))), Some(Loadable.Loading))
   }
 
   // -- tables: opened by their format ----------------------------------------
@@ -237,7 +251,10 @@ class ExplorerSuite extends munit.FunSuite:
 
   test("the selection stops at the first and the last row") {
     assertEquals(run(atEvents, press(Key.Home, Key.Up)*)._1.selected, root)
-    assertEquals(run(atEvents, press(Key.End, Key.Down)*)._1.selected, NamespaceNode(session, "staging"))
+    assertEquals(
+      run(atEvents, press(Key.End, Key.Down)*)._1.selected,
+      NamespaceNode(session, Namespace.parse("staging"))
+    )
   }
 
   // -- files: handed to their format ------------------------------------------

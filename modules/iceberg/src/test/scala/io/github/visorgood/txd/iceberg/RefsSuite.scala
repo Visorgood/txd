@@ -4,14 +4,13 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.*
-import io.github.visorgood.txd.iceberg.IcebergRender.given
+import io.github.visorgood.txd.explore.{Panel, View}
 import io.github.visorgood.txd.iceberg.RefRow.Kind
-import io.github.visorgood.txd.Render.lines
 import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
 
-/** Tests `Iceberg.refs` and its `Render` instance — R5. */
+/** Tests `Iceberg.refs` and the panel `refs` prints — R5. */
 class RefsSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -36,8 +35,11 @@ class RefsSuite extends munit.FunSuite:
 
   // -- rendering -------------------------------------------------------------
 
+  /** The refs as `refs` prints them. */
+  extension (rows: List[RefRow]) private def lines: List[String] = View.text(Panel("", IcebergPanels.refs(rows)))
+
   test("a table with no refs says so rather than printing a bare header") {
-    assertEquals(List.empty[RefRow].lines, List("no refs"))
+    assertEquals(List.empty[RefRow].lines, List("REFS  none"))
   }
 
   test("retention the ref does not set renders as a dash, not as a resolved value") {
