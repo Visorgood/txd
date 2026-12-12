@@ -32,6 +32,16 @@ enum Failure:
   case WarehouseNotFound(catalog: CatalogRef)
   case CatalogUnreachable(catalog: String, detail: String)
 
+  /** No answer from where the catalog's tokens come from: an address of its own, so the advice
+    * points there and not at the catalog.
+    */
+  case IdentityProviderUnreachable(uri: String, detail: String)
+
+  /** A command given no location, and no catalogs file to find one in: `name` is the catalog
+    * `-c` asked for, if any, and `file` where the catalogs file would be.
+    */
+  case CatalogNotGiven(name: Option[String], file: String)
+
   /** Credentials refused: by the catalog (HTTP 401 or 403 from its server), or by the store. The
     * most common failure against a hosted catalog, and one whose fix is never in the tool.
     */

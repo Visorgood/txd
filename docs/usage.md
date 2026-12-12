@@ -205,6 +205,8 @@ error: table not found: lake.nosuch
 | `cannot use catalog <name>` with `invalid_scope` | the identity provider does not grant the scope asked for: set `scope` – with none set, Iceberg asks for `catalog` |
 | `access denied by storage` | the store refused the keys; if they *have expired*, `r` on the table in `explore` loads it again with new ones |
 | `cannot reach the catalog` | no answer from the URI: a wrong address, or a server that is down |
+| `cannot reach the identity provider` | no answer from `oauth2-server-uri` |
+| `no catalog given` | no location on the command line, and no catalogs file to take a default from |
 | `cannot use <file or catalog>` | the catalogs file, or a catalog's properties, are wrong – every problem is listed |
 | `not a warehouse`, `no such warehouse` | a directory that is not there, or a warehouse name the REST catalog does not have |
 | `the table names a file storage does not have` | a file deleted outside the table format, or a table copied without its data |

@@ -4,6 +4,8 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.{Failure, FailureContext, FailureTranslation}
+
+import java.net.{ConnectException, URI, UnknownHostException}
 import org.apache.iceberg.exceptions.{
   BadRequestException,
   ForbiddenException,
@@ -14,6 +16,7 @@ import org.apache.iceberg.exceptions.{
   NotFoundException
 }
 
+import scala.util.Try
 import scala.util.control.NoStackTrace
 
 /** Raised before Iceberg is asked anything, so the real problem can be named.
@@ -43,6 +46,9 @@ object IcebergFailures extends FailureTranslation:
           "set scope to one the identity provider grants: with none set, Iceberg asks for `catalog`"
         )
       )
+    // No answer from the identity provider, before the JDK's translation names the catalog for it.
+    case failed: (ConnectException | UnknownHostException) if toIdentityProvider(failed, context) =>
+      Failure.IdentityProviderUnreachable(identityProvider(context), Failure.describe(failed))
     // The REST client's names for 401 and 403: no credentials or bad ones, and credentials that
     // do not reach this warehouse or table.
     case failed: NotAuthorizedException => Failure.AccessDenied(context.catalog.location, Failure.describe(failed))
@@ -66,6 +72,22 @@ object IcebergFailures extends FailureTranslation:
 
   private val OAuthError =
     "^(?:Not authorized|Malformed request): (invalid_client|unauthorized_client|invalid_grant|invalid_scope|invalid_request|unsupported_grant_type): ".r
+
+  /** Whether a connection that failed was to the identity provider. The HTTP client names the host
+    * and port it tried; an identity provider on the catalog's own host is told apart only by an
+    * explicit port of its own, and otherwise the failure stays the catalog's.
+    */
+  private def toIdentityProvider(failed: Exception, context: FailureContext): Boolean =
+    val tried = Option(failed.getMessage).getOrElse("")
+    (context.catalog.get("oauth2-server-uri").flatMap(origin), context.catalog.uri.flatMap(origin)) match
+      case (Some((host, port)), Some((catalogHost, catalogPort))) if host == catalogHost =>
+        port.exists(own => !catalogPort.contains(own) && tried.contains(s"$host:$own"))
+      case (Some((host, port)), _) => tried.contains(host) && port.forall(own => tried.contains(s":$own"))
+      case (None, _) => false
+
+  /** A URI's host and its port, if it names one; nothing for text that is not a URI with a host. */
+  private def origin(text: String): Option[(String, Option[Int])] =
+    Try(URI(text)).toOption.flatMap(uri => Option(uri.getHost).map(_ -> Option.when(uri.getPort >= 0)(uri.getPort)))
 
   /** Where the tokens come from, as the catalog names it. */
   private def identityProvider(context: FailureContext): String =

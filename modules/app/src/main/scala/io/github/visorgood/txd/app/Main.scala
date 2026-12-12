@@ -113,21 +113,10 @@ object Main:
       case Target.Named(name, overrides) =>
         for
           file <- CatalogsFile.load(env)
-          found <- file.toRight(unnamed(name, CatalogsFile.location(env).toString))
+          found <- file.toRight(Failure.CatalogNotGiven(name, CatalogsFile.location(env).toString))
           ref <- found.catalog(name)
           expanded <- CatalogsFile.expand(ref, env)
         yield expanded.copy(properties = expanded.properties ++ overrides)
-
-  private def unnamed(name: Option[String], path: String): Failure =
-    Failure.Misconfigured(
-      "the command line",
-      List(
-        name.fold("no catalog given: name a location, or a catalog of the catalogs file with -c")(named =>
-          s"no catalog '$named': there is no catalogs file"
-        ),
-        s"the catalogs file would be $path"
-      )
-    )
 
   /** Runs a command and hands back what went wrong instead of printing it.
     *

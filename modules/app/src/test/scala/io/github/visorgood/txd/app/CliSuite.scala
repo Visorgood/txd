@@ -15,6 +15,14 @@ class CliSuite extends munit.FunSuite:
       case Request.Version => fail(s"asked for the version: ${args.mkString(" ")}")
     }
 
+  test("no arguments at all is the help, not an error") {
+    Cli.parse(Nil) match
+      case Left(help) =>
+        assertEquals(help.errors, Nil)
+        assert(help.toString.contains("Interactively explore"), help.toString)
+      case Right(request) => fail(s"expected the help, got ${request.toString}")
+  }
+
   test("--version asks for the version, and a build run from its jar knows it") {
     assertEquals(Cli.parse(List("--version")), Right(Request.Version))
     assert(Main.version.nonEmpty)

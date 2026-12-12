@@ -134,6 +134,16 @@ object Render:
         wrong ++ catalog.name.map(named => advice(s"it is catalog $named's, in the catalogs file"))
       case Failure.CatalogUnreachable(catalog, detail) =>
         List(problem(s"cannot reach the catalog: $catalog"), advice(detail))
+      case Failure.IdentityProviderUnreachable(uri, detail) =>
+        List(problem(s"cannot reach the identity provider: $uri"), advice(detail))
+      case Failure.CatalogNotGiven(None, file) =>
+        List(
+          problem("no catalog given"),
+          advice("name a location: a warehouse directory, a table's directory or metadata file, a REST catalog's URI"),
+          advice(s"or a catalog of the catalogs file with -c; there is none at $file")
+        )
+      case Failure.CatalogNotGiven(Some(name), file) =>
+        List(problem(s"no catalog '$name': there is no catalogs file"), advice(s"it would be $file"))
       case Failure.AccessDenied(by, detail) =>
         List(problem(s"access denied by $by"), advice(detail))
       case Failure.StorageUnreadable(detail) =>

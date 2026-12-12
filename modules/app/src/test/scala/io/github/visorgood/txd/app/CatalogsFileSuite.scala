@@ -194,11 +194,20 @@ class CatalogsFileSuite extends munit.FunSuite:
 
   test("no location and no catalogs file: what to do, and where the file would be") {
     val env = Map("HOME" -> "/nonexistent-home")
-    Main.resolve(Target.Named(None, Map.empty), env) match
-      case Left(Failure.Misconfigured("the command line", List(what, where))) =>
-        assert(what.contains("-c"), what)
-        assertEquals(where, "the catalogs file would be /nonexistent-home/.config/txd/catalogs.yaml")
-      case other => fail(other.toString)
+    val file = "/nonexistent-home/.config/txd/catalogs.yaml"
+    assertEquals(Main.resolve(Target.Named(None, Map.empty), env), Left(Failure.CatalogNotGiven(None, file)))
+    assertEquals(
+      Failure.CatalogNotGiven(None, file).lines,
+      List(
+        "error: no catalog given",
+        "       name a location: a warehouse directory, a table's directory or metadata file, a REST catalog's URI",
+        s"       or a catalog of the catalogs file with -c; there is none at $file"
+      )
+    )
+    assertEquals(
+      Main.resolve(Target.Named(Some("prod"), Map.empty), env).left.map(_.lines),
+      Left(List("error: no catalog 'prod': there is no catalogs file", s"       it would be $file"))
+    )
     assertEquals(
       Main.resolve(Target.Named(None, Map.empty), Map("TXD_CONFIG" -> "/no/such.yaml")),
       Left(Failure.Misconfigured("/no/such.yaml", List("TXD_CONFIG names it, and there is no such file")))

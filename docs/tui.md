@@ -56,9 +56,10 @@ pods, where a terminal is always there and a forwarded port often is not. One bi
 first. What a terminal does badly – fine charts, very wide tables – is a cost accepted here.
 
 **TamboUI, immediate mode only.** TamboUI draws widgets into a buffer and diffs it onto the
-terminal. Its higher layers (`TuiRunner`, the Toolkit DSL, CSS) are not used: the event loop,
-the state and the threads are ours, written with Cats Effect and fs2. TamboUI is a Java library,
-but the Java is confined to `Tui.scala`, the way the Iceberg API is confined to the iceberg module's reads.
+terminal. Its higher layers (`TuiRunner`, the Toolkit DSL, CSS) are not used: the event loop, the
+state and the threads are ours, written with Cats Effect and fs2. TamboUI is a Java library, but
+the Java is confined to `Tui.scala`, the way the Iceberg API is confined to the iceberg module's
+reads.
 
 ## The libraries considered
 
@@ -77,8 +78,9 @@ Checked 2026-12-10 against Maven Central and each project's git history.
 Why TamboUI over the Scala-native options:
 
 - **Cancellation.** A load the user has walked away from must stop. TermFlow and layoutz run
-  effects as `Future`, which cannot be cancelled; TUI4J brings its own Bubble Tea runtime. TamboUI's
-  immediate mode has no runtime at all, so the loop can be fs2 and a load can be a cancellable fiber.
+  effects as `Future`, which cannot be cancelled; TUI4J brings its own Bubble Tea runtime.
+  TamboUI's immediate mode has no runtime at all, so the loop can be fs2 and a load can be a
+  cancellable fiber.
 - **Charts.** Sparkline, bar chart, line chart and gauge are there for file-size distributions,
   partition skew and row-group fill when the reads below `metadata.json` arrive.
 - **Breadth of maintenance.** Every modern JVM option is under two years old and pre-1.0; TamboUI
@@ -121,13 +123,13 @@ the format its catalog says it is in, and from there down every node belongs to 
 and below a file, to the file's format.
 
 **Loads are keyed by where they come from.** A `Source[A]` is a read described as a value – a
-Command: it is the key its answer is filed under, and `fetch()` performs it. Its type parameter
-is what it yields: `IcebergSource.Partitions(table)` is a `Source[PartitionIndex]`,
+Command: it is the key its answer is filed under, and `fetch()` performs it. Its type parameter is
+what it yields: `IcebergSource.Partitions(table)` is a `Source[PartitionIndex]`,
 `FooterSource(file)` a `Source[ParquetFooter]`. The state keeps one map from source to
 `Loadable[A]` (`Loads`), and several nodes read the same entry: every partition of a table draws
-from its one `Partitions` load, every file of a partition from that partition's load, and a
-file's row groups and column chunks from its one footer load. A node does not own a load; it names the sources it `needs` for its panel and the
-one that `feeds` its children.
+from its one `Partitions` load, every file of a partition from that partition's load, and a file's
+row groups and column chunks from its one footer load. A node does not own a load; it names the
+sources it `needs` for its panel and the one that `feeds` its children.
 
 | Source | Module | Read | Cost |
 |---|---|---|---|
@@ -289,13 +291,11 @@ tags, and three files no snapshot names.
 
 ## Not yet
 
-- **Through a catalog, storage access is vended credentials only.** Partitions, files and
-  footers are read through the table's `FileIO`: local paths directly, `s3://` with `S3FileIO`
-  and the keys a REST catalog vends with each table. A table by path is read with the client's
-  own keys instead. Remote signing and asking a catalog for no delegation are not built yet; nor
-  is authentication to the catalog.
-  When storage refuses, the panel says `access denied by storage`, with the store's own answer
-  (`Forbidden … Status Code: 403`) under it.
+- **No remote signing.** Partitions, files and footers are read through the table's `FileIO`:
+  local paths directly, `s3://` with `S3FileIO` and the keys a REST catalog vends with each table,
+  or the client's own (`access: client-keys`, and every table by path). A catalog that only signs
+  requests is not supported yet. When storage refuses, the panel says `access denied by storage`,
+  with the store's own answer (`Forbidden … Status Code: 403`) under it.
 - **No progress for long loads.** Summing a million files' partitions takes seconds, and the
   panel says `loading…` until it is done.
 - **Only the current snapshot's files.** A snapshot opens onto the files it changed and its

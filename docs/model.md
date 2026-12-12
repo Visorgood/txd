@@ -3,7 +3,7 @@
 The entities the tool works with, their attributes, and what can be done with each. This is a
 domain picture, not a CLI design – the command surface follows from it later.
 
-Scope discipline: this covers what the `v0.1` use cases (`R1`-`R7`, `R9`, `R10`, `R13`) actually
+Scope discipline: this covers what the first read use cases (`R1`-`R7`, `R9`, `R10`, `R13`) actually
 touch, with the structure left open where the rest of the spec will slot in. Each entity notes
 the use cases that need it. Nothing is modelled "because the spec has it".
 
@@ -73,7 +73,7 @@ fails on the second catalog it meets.
 
 A table identifier is a namespace plus a name. `View` is modelled as a sibling of `Table` from
 the start – it has its own metadata, versions and representations – but nothing beyond listing it
-is in scope before `v0.2`. Making it a sibling now costs nothing; retrofitting it later would
+is in scope yet. Making it a sibling now costs nothing; retrofitting it later would
 cost a refactor.
 
 ## Table plane
@@ -228,7 +228,7 @@ partition aggregate must say which spec it grouped by, or it is wrong.
 
 ## Actions, in general
 
-For `v0.1` every action is one of four, and none of them mutate:
+On the read path every action is one of four, and none of them mutate:
 
 | | | Cost |
 |---|---|---|

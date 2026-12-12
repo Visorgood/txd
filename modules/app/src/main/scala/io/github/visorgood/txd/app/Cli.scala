@@ -79,10 +79,19 @@ object Cli:
 
   private val flags =
     (
-      Opts.option[String]("warehouse", "Which warehouse inside a REST catalog. Ignored for a path.").orNone,
-      Opts.option[String]("type", "Which kind of catalog, when the location does not say: path, hadoop, rest.").orNone,
       Opts
-        .options[String]("property", "A property for the catalog's client, as key=value. Repeatable.", short = "p")
+        .option[String]("warehouse", "Which warehouse inside a REST catalog. Ignored for a path.", metavar = "name")
+        .orNone,
+      Opts
+        .option[String]("type", "Which kind of catalog, when the location does not say.", metavar = "path|hadoop|rest")
+        .orNone,
+      Opts
+        .options[String](
+          "property",
+          "A property for the catalog's client, as Iceberg names it. Repeatable.",
+          short = "p",
+          metavar = "key=value"
+        )
         .orEmpty
         .mapValidated(_.traverse(property))
         .map(_.toMap)
@@ -152,7 +161,8 @@ object Cli:
           .option[Int](
             "limit",
             s"How many entries to show (default $DefaultLimit; 0 means all).",
-            short = "n"
+            short = "n",
+            metavar = "n"
           )
           .withDefault(DefaultLimit)
       ).mapN { case ((target, namespace), limit) => Invocation.Ls(target, namespace, limit) }
@@ -168,7 +178,12 @@ object Cli:
       (
         table,
         Opts
-          .option[Int]("limit", s"How many snapshots to show (default $DefaultLimit; 0 means all).", short = "n")
+          .option[Int](
+            "limit",
+            s"How many snapshots to show (default $DefaultLimit; 0 means all).",
+            short = "n",
+            metavar = "n"
+          )
           .withDefault(DefaultLimit)
       ).mapN { case ((target, name), limit) => Invocation.Snapshots(target, name, limit) }
     }
@@ -178,24 +193,32 @@ object Cli:
       (
         table,
         Opts
-          .option[Int]("limit", s"How many refs to show (default $DefaultLimit; 0 means all).", short = "n")
+          .option[Int](
+            "limit",
+            s"How many refs to show (default $DefaultLimit; 0 means all).",
+            short = "n",
+            metavar = "n"
+          )
           .withDefault(DefaultLimit)
       ).mapN { case ((target, name), limit) => Invocation.Refs(target, name, limit) }
     }
 
   private val explore =
-    Opts.subcommand("explore", "Browse a catalog interactively: namespaces, tables, history, refs.") {
+    Opts.subcommand("explore", "Walk a catalog as a tree, from its tables down to a Parquet page.") {
       addressed(None).map((target, _) => Invocation.Explore(target))
     }
 
   private val command =
     DeclineCommand(
       name = Txd.ProgramName,
-      header = "Inspect, diagnose and maintain lakehouse tables. Apache Iceberg, so far."
+      header = "Interactively explore and diagnose lakehouse tables in the terminal. Apache Iceberg, so far."
     )(
       Opts.flag("version", "Print the version.").as(Request.Version) orElse
         (ls orElse describe orElse snapshots orElse refs orElse explore).map(Request.Run(_))
     )
 
+  /** With no arguments at all, the help: what someone typing `txd` to see what it is wants, rather
+    * than an error about the command they did not give.
+    */
   def parse(args: List[String]): Either[Help, Request] =
-    command.parse(args, sys.env)
+    if args.isEmpty then Left(Help.fromCommand(command)) else command.parse(args, sys.env)

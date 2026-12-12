@@ -161,7 +161,7 @@ are actually ordered requires reading the file.
 
 1. **Identifiers are stable.** They are Iceberg property names, so they change only when Iceberg
    changes them. Adding a check is a minor version; changing what one means is breaking.
-2. **`schema_version` is present in JSON output from the first release.**
+2. **`schema_version` is present in JSON output from the first release of `diagnose`.**
 3. **Exit codes**: `0` nothing at or above the gate, `1` findings at or above it, `2` the tool
    itself failed. The gate is a flag.
 4. **Remedies are structured**, so a DAG branches on the operation instead of parsing prose. The
@@ -175,7 +175,7 @@ are actually ordered requires reading the file.
 
 Point 6 is the one that makes `diagnose` safe to automate rather than merely convenient.
 
-## Checks for v0.1
+## The first checks
 
 | Property or field | Depth | Compares |
 |---|---|---|

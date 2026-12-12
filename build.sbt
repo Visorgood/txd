@@ -111,6 +111,13 @@ lazy val app = (project in file("modules/app"))
     Universal / mappings ++= Seq("LICENSE", "NOTICE").map { name =>
       fileConverter.value.toVirtualFile(((ThisBuild / baseDirectory).value / name).toPath) -> name
     },
+    // Text out as UTF-8 whatever the locale says. With LANG unset – a container, an ssh session –
+    // the JDK writes ASCII, and every frame, arrow and dash on screen is a `?`. In the launcher
+    // script, not conf/application.ini, which the Homebrew formula does not install.
+    bashScriptExtraDefines ++= Seq(
+      """addJava "-Dstdout.encoding=UTF-8"""",
+      """addJava "-Dstderr.encoding=UTF-8""""
+    ),
     libraryDependencies ++= Seq(
       // Argument parsing. `decline` (not `decline-effect`) brings only cats-core;
       // cats-laws and discipline-scalatest in its pom are test-scoped.

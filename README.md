@@ -41,7 +41,8 @@ brew install visorgood/tap/txd
 ```
 
 Homebrew brings Java 21 with it. Without Homebrew, download `txd-<version>.zip` from
-[Releases](https://github.com/Visorgood/txd/releases), unpack it and run `bin/txd` with Java 21.
+[Releases](https://github.com/Visorgood/txd/releases), unpack it and run `bin/txd` with Java 21 –
+not a newer one, on which Iceberg's Hadoop libraries break. macOS and Linux.
 
 ## Quick start
 
@@ -50,8 +51,9 @@ txd explore /path/to/warehouse            # a directory of Iceberg tables
 txd explore s3://bucket/path/to/table     # one table, by its location: no catalog needed
 ```
 
-A REST catalog – Lakekeeper, Polaris, Gravitino, Nessie – is named once, in
-`~/.config/txd/catalogs.yaml`, with the same properties Spark or PyIceberg take:
+An Iceberg REST catalog is named once, in `~/.config/txd/catalogs.yaml`, with the same
+properties Spark or PyIceberg take. Tested against Lakekeeper; Polaris, Nessie, Gravitino and
+Glue's REST endpoint speak the same protocol.
 
 ```yaml
 catalogs:
@@ -60,6 +62,7 @@ catalogs:
     warehouse: demo
     credential: ${env:LAKE_CREDENTIAL}    # OAuth2 client_id:secret, from the environment
     oauth2-server-uri: https://idp.example.com/realms/lake/protocol/openid-connect/token
+    scope: lakekeeper                     # what your identity provider grants
 ```
 
 ```bash
@@ -92,16 +95,14 @@ largest, then its nulls, bounds and indexes:
 
 ## Documentation
 
-| | |
-|---|---|
-| [Usage](docs/usage.md) | naming a catalog, the catalogs file and authentication, `explore`'s tree and keys, the commands, errors |
-| [Roadmap](docs/roadmap.md) | who it is for, the use cases, what is built and what comes next |
-| [Model](docs/model.md) | Iceberg's metadata as `txd` reads it |
-| [Architecture](docs/architecture.md) | how it is built – catalog, table format, file format and storage as axes – and the decisions behind it |
-| [The TUI](docs/tui.md) | how `explore` works: the loop, loads that are cancelled when you move on |
-| [Diagnostics](docs/diagnostics.md) | the design of `diagnose`, to come |
-| [CLI plan](docs/cli.md) | the commands planned for scripts |
-| [Releasing](docs/releasing.md) | how a release is made |
+- [Usage](docs/usage.md) – naming a catalog, the catalogs file and authentication, `explore`'s
+  tree and keys, the commands, errors.
+- [Roadmap](docs/roadmap.md) – who it is for, the use cases, what is built and what comes next.
+
+Design notes, for the curious: [architecture](docs/architecture.md) – catalog, table format, file
+format and storage as axes, and the decisions behind them; [the TUI](docs/tui.md);
+[the model](docs/model.md) of Iceberg's metadata; the planned [`diagnose`](docs/diagnostics.md)
+and [commands for scripts](docs/cli.md); [releasing](docs/releasing.md).
 
 ## Status
 

@@ -17,6 +17,7 @@ import org.apache.iceberg.exceptions.{
 }
 
 import java.io.IOException
+import java.net.{ConnectException, UnknownHostException}
 import java.nio.file.Path
 
 /** Classification and wording of user-facing errors, with every module's translations in place. */
@@ -164,6 +165,31 @@ class FailureSuite extends munit.FunSuite:
         assertEquals(said, error.getMessage)
         assert(advice.contains("Iceberg asks for `catalog`"), advice)
       case other => fail(s"expected a misconfigured scope, got ${other.toString}")
+  }
+
+  test("an identity provider that does not answer is named, not the catalog") {
+    val tokens = "http://localhost:30080/realms/iceberg/protocol/openid-connect/token"
+    val rest = CatalogRef.at("http://localhost:8181/catalog", Some("demo")).updated("oauth2-server-uri", tokens)
+    val listing = Invocation.Ls(rest, Namespace.root, 10)
+    // As Iceberg's HTTP client words a refused connection: wrapped, with where it tried.
+    val toProvider = RuntimeException(ConnectException("Connect to http://localhost:30080 failed: Connection refused"))
+    val toCatalog = RuntimeException(ConnectException("Connect to http://localhost:8181 failed: Connection refused"))
+    assertEquals(
+      Main.failure(toProvider, listing),
+      Failure.IdentityProviderUnreachable(tokens, "Connect to http://localhost:30080 failed: Connection refused")
+    )
+    assertEquals(
+      Main.failure(toCatalog, listing),
+      Failure.CatalogUnreachable(
+        "http://localhost:8181/catalog",
+        "Connect to http://localhost:8181 failed: Connection refused"
+      )
+    )
+    val elsewhere = rest.updated("oauth2-server-uri", "https://idp.example.com/token")
+    assertEquals(
+      Main.failure(UnknownHostException("idp.example.com"), Invocation.Ls(elsewhere, Namespace.root, 10)),
+      Failure.IdentityProviderUnreachable("https://idp.example.com/token", "idp.example.com")
+    )
   }
 
   test("a catalog's own 401 is still the catalog's") {

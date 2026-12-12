@@ -9,8 +9,9 @@ not invented ahead of time.
 
 ## Project
 
-`txd` – table exploration & diagnostics – is a CLI for inspecting, diagnosing and maintaining
-Apache Iceberg tables.
+`txd` – table exploration & diagnostics – explores and diagnoses lakehouse tables in the
+terminal: Apache Iceberg with Parquet, so far. Read-only; writes are planned
+(`docs/roadmap.md`).
 
 **Renamed from `iceberg-doctor` on 2026-12-11.** The ASF trademark policy does not allow Apache
 product names inside a third-party product's name, so "Iceberg" cannot be in ours; it appears in
@@ -32,7 +33,7 @@ a partition's files and a file's metrics are read when selected, and the TUI dra
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
 (decision 7), so a format writes them once. Catalogs are named once in
 `~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
-REST catalog asks for. A release is a tag (`docs/releasing.md`). 366 tests.
+REST catalog asks for. A release is a tag (`docs/releasing.md`). 371 tests.
 Everything else in `docs/roadmap.md` is still unbuilt – check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
