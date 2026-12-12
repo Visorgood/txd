@@ -29,7 +29,7 @@ object MetadataPanels:
   ): Section =
     gridOr(empty)(
       title,
-      note.getOrElse(rows.size.toString),
+      Panels.shown(rows.size, note.getOrElse(rows.size.toString)),
       List(
         Column("FILE", shrink = Shrink.KeepEnd),
         left("CONTENT"),
@@ -39,7 +39,7 @@ object MetadataPanels:
         right("DATA SEQ"),
         right("FILE SEQ")
       ),
-      rows.sortBy(_.path).toList.map { file =>
+      rows.sortBy(_.path).iterator.take(Panels.Shown).toList.map { file =>
         List(
           Cell(file.name, Tone.Path),
           IcebergPanels.content(file.content),
@@ -211,7 +211,12 @@ object MetadataPanels:
 
   /** Every entry, tombstones included: what the snapshot that wrote the manifest did to each file. */
   def entries(rows: Vector[ManifestEntryRow]): List[Section] =
-    val counts = rows.groupBy(_.status).toList.sortBy(_._1).map((status, in) => s"${in.size} $status").mkString(", ")
+    val counts = rows
+      .groupBy(_.status)
+      .toList
+      .sortBy(_._1)
+      .map((status, in) => s"${Render.count(in.size.toLong)} $status")
+      .mkString(", ")
     def status(value: String) = value match
       case "added" => Cell(value, Tone.Good)
       case "deleted" => Cell(value, Tone.Bad)
@@ -219,7 +224,7 @@ object MetadataPanels:
     List(
       gridOr("empty")(
         "ENTRIES",
-        counts,
+        Panels.shown(rows.size, counts),
         List(
           left("STATUS"),
           Column("FILE", shrink = Shrink.KeepEnd),
@@ -231,7 +236,7 @@ object MetadataPanels:
           right("DATA SEQ"),
           right("FILE SEQ")
         ),
-        rows.toList.map { entry =>
+        rows.iterator.take(Panels.Shown).toList.map { entry =>
           List(
             status(entry.status),
             Cell(entry.name, if entry.status == "deleted" then Tone.Dim else Tone.Path),
@@ -410,7 +415,7 @@ object MetadataPanels:
       "STORAGE",
       report.location,
       List(
-        Fact("listed", num(report.listed.size.toLong), Cell.dim("  "), Cell.bytes(bytes(report.listed))),
+        Fact("listed", num(report.listed.toLong), Cell.dim("  "), Cell.bytes(report.listedBytes)),
         Fact("named by metadata", num(report.referenced.toLong), Cell.dim("  "), Cell.bytes(report.referencedBytes)),
         Fact(
           "orphans",

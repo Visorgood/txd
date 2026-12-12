@@ -60,7 +60,7 @@ class PanelsSuite extends munit.FunSuite:
   }
 
   test("a partition lists its files with what each one is, and how many deletes touch it") {
-    val key = PartitionKey(0, "country=DE")
+    val key = PartitionKey(0, PartitionTuple(Vector("DE")))
     val lines = text(IcebergPanels.partition(files.index, key, Some(Loadable.Loaded(files.partitions(key)))), "")
     val de = lines.find(_.contains("de.parquet")).get
     val eq = lines.find(_.contains("eq-deletes.parquet")).get
@@ -116,7 +116,7 @@ class PanelsSuite extends munit.FunSuite:
   }
 
   test("a partition's sums show at once; its files wait for their read, and its Columns for theirs") {
-    val key = PartitionKey(0, "country=DE")
+    val key = PartitionKey(0, PartitionTuple(Vector("DE")))
     val waiting = text(IcebergPanels.partition(files.index, key, Some(Loadable.Loading)), "")
     assert(waiting.exists(_.matches("  data files +1")), waiting.mkString("\n"))
     assertEquals(waiting.takeRight(2), List("FILES", "loading…"))

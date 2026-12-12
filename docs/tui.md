@@ -254,7 +254,9 @@ A trackpad or wheel scrolls whichever pane has the arrows: Terminal and iTerm2 s
 **Moving is cheap.** A load waits a moment (120 ms) before it reads, and one the selection leaves
 in that time is cancelled having read nothing: holding ↓ through a thousand partitions reads
 none of them. A panel is kept for what it is drawn from — the node and the answers of the loads
-it needs — so going back to a node a moment later shows it at once, storage included.
+it needs — so going back to a node a moment later shows it at once. Answers are kept for the last
+few dozen nodes visited, and a few more of those that took a second or more — storage, a
+partition index — so a walk through files does not push those out.
 
 **Big tables** (decision 6). Opening `partitions` sums them in one planning pass and keeps no
 file; a partition's files are read when it is selected, and a file's column metrics when it is.

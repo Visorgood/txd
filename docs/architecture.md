@@ -723,8 +723,9 @@ columns, manifests that each span every partition, two cores; `ScaleBench` print
   for the data files that have any.
 - **A partition's files are read when it is selected**, from the manifests of its spec whose
   partition bounds include its values — Iceberg's own pruning — in the worker pool. Each entry is
-  matched to the partition by its tuple, kept for the purpose in the summary
-  (`PartitionTuple`), so the pruning only decides how much is read.
+  matched to the partition by its spec and values (`PartitionKey`), so the pruning only decides
+  how much is read. Not by the path Iceberg would write the partition to: a path spells a null and
+  the string `"null"` alike, and two partitions were one.
 - **A file's metrics are read when it is selected**, from the one manifest that lists it, and
   kept for that file only: per manifest, the next file would be free but every file's metrics
   would stay — tens of thousands in a manifest of a big partition.
@@ -740,6 +741,19 @@ columns, manifests that each span every partition, two cores; `ScaleBench` print
   drawn from — the node and the answers of the loads it `needs`, by identity — so another load
   answering does not rebuild it and going back to a node does not either. That holds because a
   node's panel reads only what it names in `needs`, which `Node` now says.
+- **The explorer forgets.** An answer no selected or open node reads is kept for going back, up
+  to 32 of them, the least recently read dropped first (`Retained`). Answers that took a second or
+  more have a budget of four of their own, so a walk through files does not push out a storage
+  listing. What an answer cost is timed by the loader, not declared by its source: the same read
+  is quick on a laptop and slow over S3.
+- **Listed, not checked.** A manifest's entries and a snapshot's changes are read without column
+  metrics, and their grids stop at a thousand rows too. A manifest of 82 000 entries: 3.5 s and
+  311 MiB kept with the metrics, 0.7 s and 74 MiB without. A storage report counts what it lists
+  and keeps only the files it reports on.
+- **A file is where it is.** A Parquet or Puffin file's node and loads are equal by storage, path
+  and session; what the table knows of the file (`FileHints`) is left out of equality. With it
+  in, every key press under a file of 2 000 columns compared and hashed every column's metrics:
+  275 ms, now 2.4 ms. And a footer read for the table and for its file were two loads.
 - **A file of gigabytes is read at its end only.** A 1.9 GiB file of 119 row groups of 16 MiB:
   its footer is 146 KiB, read in two requests, in 0.4 s; a column chunk's page index in 0.05 s.
   Each column's chunks are gathered once, so a footer of many row groups and many columns is not
@@ -749,7 +763,9 @@ columns, manifests that each span every partition, two cores; `ScaleBench` print
 cache an engine wrote, and whether it agrees with the manifests is itself worth checking — in
 `diagnose`. Loads still answer once, not incrementally: the table-wide planning pass is the one
 long enough to want progress (5 s for a million files, locally), and progress belongs in the
-`Source` protocol, as a method with a default. Wide schemas still get no column filtering.
+`Source` protocol, as a method with a default. Wide schemas still get no column filtering. A
+snapshot's changes come from Iceberg's `SnapshotChanges`, which reads whole manifests: after a
+commit that merged manifests, every merged manifest — 3.7 s on the million-file table.
 
 ### 7. One view model for the TUI and the CLI — **Decided 2026-12-11**
 
@@ -933,7 +949,7 @@ directory is `NoTable`.
 The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
 them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
 cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, decision 11 to 260,
-decision 12 to 273, and decision 6 to 296.
+decision 12 to 273, and decision 6, with the fixes a review found, to 303.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The

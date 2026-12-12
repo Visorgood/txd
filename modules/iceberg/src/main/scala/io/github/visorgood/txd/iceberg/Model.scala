@@ -170,15 +170,16 @@ enum Content:
     case DeletionVector => "deletion vector"
     case EqualityDeletes => "equality deletes"
 
-/** Which partition a content file belongs to.
+/** Which partition a content file belongs to: a spec, and the tuple of values under it.
   *
   * The spec is part of the key. After partition evolution a table holds files under several
-  * specs at once, and the same tuple under two specs is two partitions, not one. The path is
-  * Iceberg's `PartitionSpec.partitionToPath` — escaped, so two tuples never share one — and is
-  * empty for an unpartitioned spec.
+  * specs at once, and the same tuple under two specs is two partitions, not one.
+  *
+  * The tuple is the key, not Iceberg's partition path. The path is for reading: it spells a null
+  * `null`, as it spells the string `"null"`, so two partitions would share one.
   */
-final case class PartitionKey(specId: Int, path: String):
-  def isUnpartitioned: Boolean = path.isEmpty
+final case class PartitionKey(specId: Int, tuple: PartitionTuple):
+  def isUnpartitioned: Boolean = tuple.values.isEmpty
 
 /** One field of a partition tuple: `event_ts_day` from `day(event_ts)` is `2026-09-06`. */
 final case class PartitionValue(field: String, transform: String, source: String, value: String)
@@ -235,8 +236,9 @@ final case class FileRow(
   def name: String = path.substring(path.lastIndexOf('/') + 1)
 
 /** A partition's values as Iceberg stores them — days since 1970 for `day(event_ts)`, not
-  * `2026-09-07` — in the order of its spec's fields. Iceberg's own code reads them, to find the
-  * partition's files again; nothing shows them.
+  * `2026-09-07` — in the order of its spec's fields, a null where the value is null. What tells
+  * two partitions apart, and what Iceberg's own code is given to find a partition's files again;
+  * [[PartitionValue]] is what is shown.
   */
 final case class PartitionTuple(values: Vector[Any])
 
@@ -261,10 +263,13 @@ final case class PartitionSummary(
     /** Rows deleted by position, through files and deletion vectors alike. */
     positionDeletes: Long,
     /** Predicates, not rows: the records of the equality-delete files. */
-    equalityDeletes: Long,
-    tuple: PartitionTuple = PartitionTuple.empty
+    equalityDeletes: Long
 ):
   def deleteFiles: Int = positionDeleteFiles + deletionVectors + equalityDeleteFiles
+
+  /** `country=US/event_ts_day=2026-09-07`, unescaped: for reading, not for telling apart. */
+  def label: String =
+    if key.isUnpartitioned then "unpartitioned" else values.map(value => s"${value.field}=${value.value}").mkString("/")
 
 /** The current snapshot's partitions, each summed up, and nothing of its files but which deletes
   * apply to which data file (R7; decision 6).
@@ -279,7 +284,7 @@ final case class PartitionIndex(
     snapshotId: Option[Long],
     /** Every spec the table has had, by id: `day(event_ts), identity(country)`. */
     specs: Map[Int, String],
-    /** By spec, then by path. */
+    /** By spec, then by label. */
     partitions: Vector[PartitionSummary],
     /** Data file path → the delete files a reader merges into it, as planning matched them. */
     deletesOf: Map[String, List[String]]
@@ -302,7 +307,7 @@ final case class PartitionIndex(
   /** The whole table, summed the way each partition is. */
   lazy val total: PartitionSummary =
     PartitionSummary(
-      key = PartitionKey(-1, ""),
+      key = PartitionKey(-1, PartitionTuple.empty),
       values = Nil,
       dataFiles = partitions.map(_.dataFiles).sum,
       recordCount = partitions.map(_.recordCount).sum,
@@ -476,7 +481,9 @@ final case class StorageReport(
     location: String,
     olderThanMs: Long,
     checkedAtMs: Long,
-    listed: Vector[StoredFile],
+    /** How many files the location holds, and their bytes: counted, not kept. */
+    listed: Int,
+    listedBytes: Long,
     referenced: Int,
     referencedBytes: Long,
     orphans: Vector[StoredFile],

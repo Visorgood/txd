@@ -16,10 +16,11 @@ object PuffinFormat extends FileFormat:
   val name = "puffin"
 
   def open(storage: Storage, path: String, hints: FileHints, session: Session): File =
-    PuffinFile(storage, path, hints, session)
+    PuffinFile(storage, path, session)(hints)
 
 /** A Puffin file: its footer, read once. Its blobs are listed, not opened, so it has no parts. */
-final case class PuffinFile(storage: Storage, path: String, hints: FileHints, session: Session) extends File:
+/** Equal to any other of the same file in the same store: its `hints` are left out, as a Parquet file's are. */
+final case class PuffinFile(storage: Storage, path: String, session: Session)(val hints: FileHints) extends File:
   def footer: PuffinSource = PuffinSource(this)
   def needs(loads: Loads): List[Source[?]] = List(footer)
   def feeds(loads: Loads): Option[Source[?]] = None

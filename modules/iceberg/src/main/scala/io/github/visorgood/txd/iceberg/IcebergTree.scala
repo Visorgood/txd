@@ -113,19 +113,13 @@ object IcebergSource:
     def fetch(): PartitionIndex = Iceberg.partitions(table.loaded)
 
   /** One partition's files, without column metrics: read when it is selected or opened. */
-  final case class Partition(table: IcebergTable, key: PartitionKey, tuple: PartitionTuple)
-      extends IcebergSource[PartitionFiles]:
-    def fetch(): PartitionFiles = Iceberg.partitionFiles(table.loaded, key, tuple)
+  final case class Partition(table: IcebergTable, key: PartitionKey) extends IcebergSource[PartitionFiles]:
+    def fetch(): PartitionFiles = Iceberg.partitionFiles(table.loaded, key)
 
   /** One file's column metrics, from the manifest that lists it: read when it is selected. */
-  final case class FileMetrics(
-      table: IcebergTable,
-      manifest: String,
-      key: PartitionKey,
-      tuple: PartitionTuple,
-      path: String
-  ) extends IcebergSource[List[ColumnMetrics]]:
-    def fetch(): List[ColumnMetrics] = Iceberg.fileMetrics(table.loaded, manifest, key, tuple, path)
+  final case class FileMetrics(table: IcebergTable, manifest: String, key: PartitionKey, path: String)
+      extends IcebergSource[List[ColumnMetrics]]:
+    def fetch(): List[ColumnMetrics] = Iceberg.fileMetrics(table.loaded, manifest, key, path)
 
   /** One snapshot in full: its manifest list, and the manifests it wrote. */
   final case class Snapshot(table: IcebergTable, snapshotId: Long) extends IcebergSource[SnapshotDetail]:
@@ -163,9 +157,8 @@ sealed trait IcebergNode extends Node:
   protected def summary(loads: Loads, key: PartitionKey): Option[PartitionSummary] =
     loadedIndex(loads).flatMap(_.byKey.get(key))
 
-  /** Where a partition's files come from: known once its tuple is, from the index. */
-  protected def filesOf(loads: Loads, key: PartitionKey): Option[IcebergSource.Partition] =
-    summary(loads, key).map(found => IcebergSource.Partition(table, key, found.tuple))
+  /** Where a partition's files come from: its key says all that is needed to find them. */
+  protected def filesOf(key: PartitionKey): IcebergSource.Partition = IcebergSource.Partition(table, key)
 
 object IcebergNode:
 
@@ -202,10 +195,9 @@ object IcebergNode:
 
   final case class Partition(table: IcebergTable, key: PartitionKey) extends IcebergNode:
 
-    /** `country=US/event_ts_day=2026-09-07`, unescaped: Iceberg's path is the key, this is for reading. */
+    /** `country=US/event_ts_day=2026-09-07`, once the index has spelled the values out. */
     def label(loads: Loads): String =
-      if key.isUnpartitioned then "unpartitioned"
-      else summary(loads, key).fold(key.path)(_.values.map(value => s"${value.field}=${value.value}").mkString("/"))
+      if key.isUnpartitioned then "unpartitioned" else summary(loads, key).fold("…")(_.label)
 
     def title(loads: Loads): String = s"${table.name} · ${label(loads)}"
 
@@ -214,32 +206,26 @@ object IcebergNode:
       loadedIndex(loads).filter(_.isEvolved).map(_ => s"spec ${key.specId.toString}")
 
     override def tone(loads: Loads): Tone = Tone.Heading
-    def needs(loads: Loads): List[Source[?]] = index :: filesOf(loads, key).toList
-    override def feeds(loads: Loads): Option[Source[?]] = filesOf(loads, key).orElse(Some(index))
+    def needs(loads: Loads): List[Source[?]] = List(index, filesOf(key))
+    override def feeds(loads: Loads): Option[Source[?]] = Some(filesOf(key))
     override def isExpandable(loads: Loads): Boolean = true
 
     override def children(loads: Loads): List[Node] =
-      filesOf(loads, key)
-        .flatMap(loads.loaded)
-        .fold(Nil)(_.files.toList.map(file => ContentFile(table, key, file.path)))
+      loads.loaded(filesOf(key)).fold(Nil)(_.files.toList.map(file => ContentFile(table, key, file.path)))
 
     def tabs(loads: Loads): List[Tab] =
-      Panels.from(loads, index)(found => IcebergPanels.partition(found, key, filesOf(loads, key).flatMap(loads(_))))
+      Panels.from(loads, index)(found => IcebergPanels.partition(found, key, loads(filesOf(key))))
 
   /** A data or delete file: Iceberg's `ContentFile`. What is below it, and the tabs after
     * Iceberg's own, come from its file format — opened once its column metrics are in, since
     * the format checks its own footer against them.
     */
   final case class ContentFile(table: IcebergTable, key: PartitionKey, path: String) extends IcebergNode:
-    private def files(loads: Loads) = filesOf(loads, key)
-    private def row(loads: Loads): Option[FileRow] = files(loads).flatMap(loads.loaded).flatMap(_.byPath.get(path))
+    private def files = filesOf(key)
+    private def row(loads: Loads): Option[FileRow] = loads.loaded(files).flatMap(_.byPath.get(path))
 
     private def metrics(loads: Loads): Option[IcebergSource.FileMetrics] =
-      for
-        found <- summary(loads, key)
-        listed <- row(loads)
-        manifest <- listed.manifest
-      yield IcebergSource.FileMetrics(table, manifest, key, found.tuple, path)
+      row(loads).flatMap(_.manifest).map(manifest => IcebergSource.FileMetrics(table, manifest, key, path))
 
     /** The row with its metrics, once they are read. */
     private def full(loads: Loads): Option[FileRow] =
@@ -259,7 +245,7 @@ object IcebergNode:
     // What the format needs is asked for as soon as the file is selected, not when it is opened:
     // its tabs are part of the file's panel, and selecting is the moment the user asks to see them.
     def needs(loads: Loads): List[Source[?]] =
-      index :: files(loads).toList ::: metrics(loads).toList ::: opened(loads).fold(Nil)(_.needs(loads))
+      index :: files :: metrics(loads).toList ::: opened(loads).fold(Nil)(_.needs(loads))
     override def feeds(loads: Loads): Option[Source[?]] = opened(loads).flatMap(_.feeds(loads))
     // A format whose files have parts says where they come from; a Puffin file has none.
     override def isExpandable(loads: Loads): Boolean = opened(loads).exists(_.feeds(loads).isDefined)
@@ -267,7 +253,7 @@ object IcebergNode:
 
     def tabs(loads: Loads): List[Tab] =
       Panels.from(loads, index) { found =>
-        files(loads).flatMap(loads(_)) match
+        loads(files) match
           case Some(Loadable.Loaded(listed)) =>
             listed.byPath.get(path) match
               case None => Panels.single(Section.text(Cell("no longer a live file of the current snapshot", Tone.Warn)))

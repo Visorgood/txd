@@ -33,25 +33,29 @@ object ScaleBench:
           f"${index.total.deleteFiles}%,d delete files, ${index.deletesOf.size}%,d data files with deletes"
       )
       val biggest = index.partitions.maxBy(_.dataFiles)
-      val files = measured(s"one partition's files: ${biggest.key.path}")(
-        Iceberg.partitionFiles(table.loaded, biggest.key, biggest.tuple)
+      val files = measured(s"one partition's files: ${biggest.label}")(
+        Iceberg.partitionFiles(table.loaded, biggest.key)
       )
       val first = files.files.head
       println(f"  ${files.files.size}%,d files, from ${files.files.flatMap(_.manifest).distinct.size}%,d manifests")
       val last = files.files.filter(_.manifest == first.manifest).last
       val _ = measured("one file's metrics, the first its manifest lists for the partition")(
-        Iceberg.fileMetrics(table.loaded, first.manifest.get, biggest.key, biggest.tuple, first.path)
+        Iceberg.fileMetrics(table.loaded, first.manifest.get, biggest.key, first.path)
       )
       val _ = measured("one file's metrics, the last")(
-        Iceberg.fileMetrics(table.loaded, last.manifest.get, biggest.key, biggest.tuple, last.path)
+        Iceberg.fileMetrics(table.loaded, last.manifest.get, biggest.key, last.path)
       )
+      val entries = measured("its manifest's entries, the Manifests node's panel")(
+        Iceberg.manifestEntries(table.loaded, first.manifest.get)
+      )
+      println(f"  ${entries.size}%,d entries")
 
       val root = table.root
       val partitions = IcebergNode.Partitions(table)
       val partition = IcebergNode.Partition(table, biggest.key)
       val loads = Loads.empty
         .updated(IcebergSource.Partitions(table), Loadable.Loaded(index))
-        .updated(IcebergSource.Partition(table, biggest.key, biggest.tuple), Loadable.Loaded(files))
+        .updated(IcebergSource.Partition(table, biggest.key), Loadable.Loaded(files))
       val open = Set[Node](root, partitions, partition)
       val onPartitions = Explorer(root, loads, open, partitions, None, 0, running = true)
       val onPartition = onPartitions.copy(selected = partition)
@@ -77,6 +81,11 @@ object ScaleBench:
         println(f"  ${groups.size}%,d row groups")
         frames("frames on its row groups", opened, opened.copy(scroll = 20))
         val lastGroup = groups.last
+        val inGroup = opened.copy(expanded = opened.expanded + lastGroup, selected = lastGroup)
+        fastest("↓ inside an open row group, and its frame") {
+          val (moved, _) = Explorer.update(inGroup, Msg.Pressed(Key.Down))
+          Tui.snapshot(moved, 160, 50)
+        }
         val chunk = lastGroup.children(withFile).last
         val withPages = measured(s"one column chunk's page index: ${opened.label(chunk)}")(read(chunk, withFile))
         val onChunk =

@@ -10,14 +10,19 @@ object ParquetFormat extends FileFormat:
   val name = "parquet"
 
   def open(storage: Storage, path: String, hints: FileHints, session: Session): File =
-    ParquetFile(storage, path, hints, session)
+    ParquetFile(storage, path, session)(hints)
 
 /** A Parquet file: its footer, read once, and the row groups and column chunks below it.
   *
-  * A value: equal to any other made with the same arguments, so the footer it reads is a key the
-  * explorer finds again from one frame to the next.
+  * A value: equal to any other of the same file in the same store, so the footer it reads is a
+  * key the explorer finds again from one frame to the next.
+  *
+  * What the table knows of the file, `hints`, is not part of that: in a second parameter list,
+  * which a case class leaves out of `equals` and `hashCode`. It is derived — every column with
+  * its counts and bounds, thousands in a wide table — and the file is part of every key below
+  * it: each look-up in the loads, each check whether a row group is open, would walk it.
   */
-final case class ParquetFile(storage: Storage, path: String, hints: FileHints, session: Session) extends File:
+final case class ParquetFile(storage: Storage, path: String, session: Session)(val hints: FileHints) extends File:
 
   def footer: FooterSource = FooterSource(this)
   def name: String = path.substring(path.lastIndexOf('/') + 1)

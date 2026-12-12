@@ -29,7 +29,7 @@ a table by path instead of a catalog — its directory or a metadata file, local
 decision 12). A table of a million files is explored without holding them: partitions are summed,
 a partition's files and a file's metrics are read when selected, and the TUI draws only what is
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
-(decision 7), so a format writes them once. 297 tests.
+(decision 7), so a format writes them once. 303 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -253,7 +253,17 @@ Things that have already cost time, or will.
   want every file at once use `Gathered`, in iceberg's tests — the tool itself never does.
   `ManifestReader.select` takes `data_file` field names; leaving the metrics out is what makes a
   read cheap. A reader reuses the partition struct it hands out: copy values out of it
-  (`PartitionTuple`), `Utf8` included.
+  (`PartitionTuple`), `Utf8` included. A partition is keyed by spec id and those values
+  (`PartitionKey`), never by `partitionToPath`: a path spells a null and the string `"null"` alike.
+- **A file node's identity is its storage, path and session — never its hints.**
+  `ParquetFile(storage, path, session)(hints)`: a case class leaves a second parameter list out
+  of `equals` and `hashCode`. With the hints in, a node under a file of 2 000 columns hashed every
+  column's metrics on each key press (275 ms, against 2.4 ms), and a footer read for the table
+  and for the file were two loads.
+- **The explorer forgets answers.** After each key and each answer it drops what no selected or
+  open node reads, past `Retained`'s budgets: 32 answers, and 4 more that took a second or more.
+  A node is safe when its children come from its own `feeds` and its tree label from its parent's;
+  a label that reads a load of its own loses that detail once the load is dropped.
 - **A panel is kept for what it reads**, by identity: the node, and how each source in its
   `needs` and `feeds` stands (`PanelKey`). A node whose title or tabs read a source it does not
   name there shows a stale panel — the one rule that keeps the memo right. The memo

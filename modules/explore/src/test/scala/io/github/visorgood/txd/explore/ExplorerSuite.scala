@@ -453,3 +453,56 @@ class ExplorerSuite extends munit.FunSuite:
     val closed = run(atEvents, press(Key.Left)*)._1
     assertEquals(run(closed, press(Key.Char('/'), Key.Char('c'), Key.Char('l'))*)._1.selected, events)
   }
+
+  // -- what is kept of answers nothing reads ----------------------------------
+
+  private def blockFile(i: Int) = f"f$i%03d.blk"
+  private def indexOf(i: Int) = Toy.BlockFile(blockFile(i), session).index
+
+  /** The table's files listed as `count` block files and opened, the selection on them. */
+  private def manyFiles(count: Int): Explorer =
+    val listing = List.tabulate(count)(i => blockFile(i) -> "blocks")
+    run(atClicks, Msg.Pressed(Key.Right), Msg.Loaded(Toy.Files(clicksTable), Right(listing)), Msg.Pressed(Key.Right))._1
+
+  /** Steps down onto each of the next `count` files, answering each one's index in `tookMs`. */
+  private def walk(from: Explorer, count: Int, tookMs: Long = 0): Explorer =
+    (0 until count).foldLeft(from) { (state, _) =>
+      val (moved, cmds) = run(state, Msg.Pressed(Key.Down))
+      val asked = cmds.collect { case Cmd.Load(index: Toy.Index) => index }
+      run(moved, asked.map(Msg.Loaded(_, Right(List(1L)), tookMs))*)._1
+    }
+
+  private def kept(state: Explorer, count: Int): List[Int] =
+    (0 until count).filter(i => state.loads.contains(indexOf(i))).toList
+
+  test("answers nothing on screen reads are kept up to a budget, and past it the oldest are dropped") {
+    val count = Retained.CheapBudget + 5
+    val walked = walk(manyFiles(count), count)
+    assertEquals(walked.selected, file(blockFile(count - 1)))
+    assertEquals(kept(walked, count), (count - 1 - Retained.CheapBudget until count).toList)
+    // What the open nodes list their children from stays, however old.
+    assert(walked.loads.contains(Toy.Files(clicksTable)))
+    assert(walked.loads.contains(opened(clicksName)))
+    // Going back to a dropped one reads it again.
+    val (back, cmds) = select(file(blockFile(0)), walked)
+    assert(cmds.contains(Cmd.Load(indexOf(0))), cmds)
+    assertEquals(back.loads(indexOf(0)), Some(Loadable.Loading))
+  }
+
+  test("a slow answer is not pushed out by cheap ones, only by more slow ones than its budget") {
+    val count = 1 + Retained.CheapBudget + 5 + Retained.SlowBudget + 1
+    val slow = walk(manyFiles(count), 1, tookMs = Retained.SlowMs)
+    val cheap = walk(slow, Retained.CheapBudget + 5)
+    assert(kept(cheap, count).contains(0), kept(cheap, count))
+    // The last of them is selected, so read: the others fill the budget, and push the first out.
+    val slower = walk(cheap, Retained.SlowBudget + 1, tookMs = Retained.SlowMs)
+    assert(!kept(slower, count).contains(0), kept(slower, count))
+  }
+
+  test("an answer read again is the newest: the one dropped is the least recently read, not the first answered") {
+    val sources = (0 to Retained.CheapBudget).map(indexOf)
+    val answered = sources.foldLeft(Retained())(_.answered(_, tookMs = 0))
+    val (readAgain, dropped) = answered.read(Set(sources.head))
+    assertEquals(dropped, Set.empty)
+    assertEquals(readAgain.read(Set.empty)._2, Set[Source[?]](sources(1)))
+  }

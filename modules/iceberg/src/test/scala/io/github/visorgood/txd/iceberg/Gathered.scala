@@ -53,9 +53,9 @@ object Gathered:
 
   def of(table: Table): Gathered =
     val index = Iceberg.partitions(table)
-    val partitions = index.partitions.map(p => p.key -> Iceberg.partitionFiles(table, p.key, p.tuple)).toMap
+    val partitions = index.partitions.map(p => p.key -> Iceberg.partitionFiles(table, p.key)).toMap
     val metrics = for
       summary <- index.partitions
       file <- partitions(summary.key).files
-    yield file.path -> Iceberg.fileMetrics(table, file.manifest.get, summary.key, summary.tuple, file.path)
+    yield file.path -> Iceberg.fileMetrics(table, file.manifest.get, summary.key, file.path)
     Gathered(index, partitions, metrics.toMap)

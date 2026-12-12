@@ -7,6 +7,7 @@ import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
 import scala.jdk.CollectionConverters.*
+import scala.util.Using
 
 /** The partitions (R7) and their files (R6), read as `explore` reads them: the index, then one
   * partition's files, then their metrics (decision 6). Against the fixture's tables.
@@ -96,9 +97,10 @@ class FilesSuite extends munit.FunSuite:
     assertEquals(
       pageviews.index.partitions.toList.map(p => p.key -> (p.dataFiles, p.recordCount)),
       List(
-        PartitionKey(0, "country=DE") -> (1, 600L),
-        PartitionKey(0, "country=US") -> (1, 400L),
-        PartitionKey(1, "country=US/event_ts_day=2026-09-07") -> (1, 300L)
+        PartitionKey(0, PartitionTuple(Vector("DE"))) -> (1, 600L),
+        PartitionKey(0, PartitionTuple(Vector("US"))) -> (1, 400L),
+        // `day` is stored as days since 1970: 2026-09-07 is day 20 703.
+        PartitionKey(1, PartitionTuple(Vector("US", 20703))) -> (1, 300L)
       )
     )
     assert(pageviews.isEvolved)
@@ -117,14 +119,15 @@ class FilesSuite extends munit.FunSuite:
   }
 
   test("deletes are counted per partition by kind: rows by position, predicates by equality") {
-    val byKey = pageviews.index.partitions.map(p => p.key.path -> p).toMap
+    val byKey = pageviews.index.partitions.map(p => p.label -> p).toMap
     val de = byKey("country=DE")
     assertEquals((de.equalityDeleteFiles, de.equalityDeletes, de.positionDeletes), (1, 2L, 0L))
     val late = byKey("country=US/event_ts_day=2026-09-07")
     assertEquals((late.positionDeleteFiles, late.positionDeletes, late.equalityDeletes), (1, 3L, 0L))
     assertEquals(lineage.index.partitions.size, 1)
     val unpartitioned = lineage.index.partitions.head
-    assertEquals(unpartitioned.key, PartitionKey(0, ""))
+    assertEquals(unpartitioned.key, PartitionKey(0, PartitionTuple.empty))
+    assertEquals(unpartitioned.label, "unpartitioned")
     assertEquals(
       (unpartitioned.deletionVectors, unpartitioned.positionDeleteFiles, unpartitioned.positionDeletes),
       (2, 0, 6L)
@@ -134,7 +137,7 @@ class FilesSuite extends munit.FunSuite:
   test("a table that only appended under one spec has one partition per tuple") {
     val clicks = Gathered.of(catalog, Warehouse.configured)
     assertEquals(
-      clicks.index.partitions.toList.map(p => p.key.path -> p.dataFiles),
+      clicks.index.partitions.toList.map(p => p.label -> p.dataFiles),
       List("event_ts_day=2026-09-06/country=US" -> 2, "event_ts_day=2026-09-07/country=US" -> 3)
     )
     assert(!clicks.isEvolved)
@@ -162,18 +165,51 @@ class FilesSuite extends munit.FunSuite:
 
   // -- reading one partition at a time (decision 6) ------------------------------
 
-  test("the index keeps sums and the delete pairs, and the partition's values as Iceberg stores them") {
-    val late = pageviews.index.byKey(PartitionKey(1, "country=US/event_ts_day=2026-09-07"))
-    // `day` is stored as days since 1970: 2026-09-07 is day 20 703.
-    assertEquals(late.tuple, PartitionTuple(Vector("US", 20703)))
+  private val lateKey = PartitionKey(1, PartitionTuple(Vector("US", 20703)))
+
+  test("the index keeps sums and the delete pairs; each partition's label is its values, spelled out") {
+    assertEquals(pageviews.index.byKey(lateKey).label, "country=US/event_ts_day=2026-09-07")
     assertEquals(pageviews.index.total.dataFiles, 3)
     assertEquals(pageviews.index.total.deleteFiles, 2)
   }
 
+  test("a null and the string \"null\" are two partitions, though Iceberg's path spells both c=null") {
+    val schema = new org.apache.iceberg.Schema(
+      org.apache.iceberg.types.Types.NestedField.optional(1, "c", org.apache.iceberg.types.Types.StringType.get())
+    )
+    val spec = org.apache.iceberg.PartitionSpec.builderFor(schema).identity("c").build()
+    Using.resource(org.apache.iceberg.inmemory.InMemoryCatalog()) { memory =>
+      memory.initialize("memory", Map("warehouse" -> "memory://nulls").asJava)
+      memory.createNamespace(org.apache.iceberg.catalog.Namespace.of("n"))
+      val id = org.apache.iceberg.catalog.TableIdentifier.of("n", "t")
+      val table = memory.createTable(id, schema, spec)
+      def file(name: String, value: String | Null, rows: Long) =
+        val partition = org.apache.iceberg.PartitionData(spec.partitionType)
+        partition.set(0, value)
+        org.apache.iceberg.DataFiles
+          .builder(spec)
+          .withPath(s"memory://nulls/t/data/$name")
+          .withFileSizeInBytes(10)
+          .withRecordCount(rows)
+          .withPartition(partition)
+          .build()
+      table.newAppend().appendFile(file("a.parquet", null, 10)).appendFile(file("b.parquet", "null", 20)).commit()
+      val index = Iceberg.partitions(table)
+      assertEquals(spec.partitionToPath(table.newScan().planFiles().iterator.next.file.partition), "c=null")
+      assertEquals(
+        index.partitions.map(p => p.key.tuple -> p.recordCount).toSet,
+        Set(PartitionTuple(Vector(null)) -> 10L, PartitionTuple(Vector("null")) -> 20L)
+      )
+      assertEquals(
+        index.partitions.map(p => Iceberg.partitionFiles(table, p.key).files.map(_.name)).toSet,
+        Set(Vector("a.parquet"), Vector("b.parquet"))
+      )
+    }
+  }
+
   test("a partition's files are read from the manifests of its spec only, without metrics") {
     val table = catalog.loadTable(Warehouse.parquet)
-    val summary = pageviews.index.byKey(PartitionKey(1, "country=US/event_ts_day=2026-09-07"))
-    val listed = Iceberg.partitionFiles(table, summary.key, summary.tuple)
+    val listed = Iceberg.partitionFiles(table, lateKey)
     assertEquals(listed.files.map(_.name), Vector("us-late.parquet", "pos-deletes.parquet"))
     assert(listed.files.forall(_.columns.isEmpty), listed.files)
     val specOne = table.currentSnapshot.allManifests(table.io).asScala.filter(_.partitionSpecId == 1).map(_.path).toSet
@@ -182,26 +218,22 @@ class FilesSuite extends munit.FunSuite:
 
   test("a partition with the same values under another spec is another partition") {
     val table = catalog.loadTable(Warehouse.parquet)
-    val us = pageviews.index.byKey(PartitionKey(0, "country=US"))
-    assertEquals(Iceberg.partitionFiles(table, us.key, us.tuple).files.map(_.name), Vector("us.parquet"))
+    val us = PartitionKey(0, PartitionTuple(Vector("US")))
+    assertEquals(Iceberg.partitionFiles(table, us).files.map(_.name), Vector("us.parquet"))
   }
 
   test("a file's metrics come from the manifest that lists it; a file not there has none") {
     val table = catalog.loadTable(Warehouse.parquet)
-    val summary = pageviews.index.byKey(PartitionKey(1, "country=US/event_ts_day=2026-09-07"))
-    val late = Iceberg.partitionFiles(table, summary.key, summary.tuple).files.head
-    val metrics = Iceberg.fileMetrics(table, late.manifest.get, summary.key, summary.tuple, late.path)
+    val late = Iceberg.partitionFiles(table, lateKey).files.head
+    val metrics = Iceberg.fileMetrics(table, late.manifest.get, lateKey, late.path)
     assertEquals(metrics.map(_.name), List("id", "event_ts", "country", "url"))
-    assertEquals(
-      Iceberg.fileMetrics(table, late.manifest.get, summary.key, summary.tuple, "s3://elsewhere.parquet"),
-      Nil
-    )
+    assertEquals(Iceberg.fileMetrics(table, late.manifest.get, lateKey, "s3://elsewhere.parquet"), Nil)
   }
 
   test("a partition whose values cannot be put into a filter is still found, by reading its spec's manifests") {
     val table = catalog.loadTable(Warehouse.parquet)
-    val de = pageviews.index.byKey(PartitionKey(0, "country=DE"))
-    val unfilterable = PartitionTuple(Vector(new Object))
-    assertEquals(Iceberg.partitionFiles(table, de.key, de.tuple).files.map(_.name).head, "de.parquet")
-    assertEquals(Iceberg.partitionFiles(table, de.key, unfilterable).files, Vector.empty)
+    val de = PartitionKey(0, PartitionTuple(Vector("DE")))
+    val unfilterable = PartitionKey(0, PartitionTuple(Vector(new Object)))
+    assertEquals(Iceberg.partitionFiles(table, de).files.map(_.name).head, "de.parquet")
+    assertEquals(Iceberg.partitionFiles(table, unfilterable).files, Vector.empty)
   }

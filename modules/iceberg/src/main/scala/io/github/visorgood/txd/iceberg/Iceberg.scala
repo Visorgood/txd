@@ -4,6 +4,7 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.{CatalogEntry, CatalogRef, ColumnHint, Failure, FailureException, Storage, TableName}
+import org.apache.avro.Schema as AvroSchema
 import org.apache.avro.file.DataFileStream
 import org.apache.avro.generic.{GenericDatumReader, GenericRecord}
 import org.apache.hadoop.conf.Configuration
@@ -266,7 +267,9 @@ object Iceberg:
       .getOrElse(throw IllegalArgumentException(s"no snapshot $snapshotId: it has been expired"))
     val columns = ColumnIndex(table)
     val changes = SnapshotChanges.builderFor(table).snapshot(snapshot).build()
-    def rows(files: java.lang.Iterable[? <: ContentFile[?]]) = files.asScala.toVector.map(fileRow(table, columns, _))
+    // Without metrics: the changes are listed, not checked, and a compaction changes every file.
+    def rows(files: java.lang.Iterable[? <: ContentFile[?]]) =
+      files.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false))
     SnapshotDetail(
       row = snapshotRow(snapshot, refsBySnapshot(table)),
       schemaId = Option(snapshot.schemaId).map(_.intValue),
@@ -338,20 +341,47 @@ object Iceberg:
     * inherited from the manifest, as the spec says to read it: a commit leaves them out for the
     * files it adds.
     */
+  /** The column-metric fields of a manifest's `data_file`, which an entry's listing never shows. */
+  private val MetricFields =
+    Set("column_sizes", "value_counts", "null_value_counts", "nan_value_counts", "lower_bounds", "upper_bounds")
+
+  /** A manifest's Avro schema without the column metrics: the schema to read it with, so Avro
+    * skips their bytes instead of building maps of them. Records keep their names, which is how
+    * Avro matches a reader's schema to the writer's.
+    */
+  private def withoutMetrics(entry: AvroSchema): AvroSchema =
+    def record(like: AvroSchema, fields: List[AvroSchema.Field]) =
+      AvroSchema.createRecord(like.getName, like.getDoc, like.getNamespace, like.isError, fields.asJava)
+    def copy(field: AvroSchema.Field, schema: AvroSchema) = AvroSchema.Field(field, schema)
+    record(
+      entry,
+      entry.getFields.asScala.toList.map { field =>
+        if field.name != "data_file" || field.schema.getType != AvroSchema.Type.RECORD then copy(field, field.schema)
+        else
+          val file = field.schema
+          copy(
+            field,
+            record(file, file.getFields.asScala.toList.filterNot(f => MetricFields(f.name)).map(f => copy(f, f.schema)))
+          )
+      }
+    )
+
   def manifestEntries(table: Table, path: String): Vector[ManifestEntryRow] =
     val columns = ColumnIndex(table)
     val manifest = Option(table.currentSnapshot).toList
       .flatMap(_.allManifests(table.io).asScala)
       .find(_.path == path)
       .getOrElse(throw IllegalArgumentException(s"no manifest $path in the current snapshot"))
+    // Both reads leave the column metrics out: decoding them is most of a manifest's cost, and
+    // the entries are listed, not checked.
     val live =
       if manifest.content == ManifestContent.DELETES then
-        Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs))(
-          _.asScala.toVector.map(fileRow(table, columns, _))
+        Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs).select(Light))(
+          _.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false))
         )
       else
-        Using.resource(ManifestFiles.read(manifest, table.io, table.specs))(
-          _.asScala.toVector.map(fileRow(table, columns, _))
+        Using.resource(ManifestFiles.read(manifest, table.io, table.specs).select(Light))(
+          _.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false))
         )
     // An encrypted manifest is not plain Avro: its live files are all there is to show.
     if manifest.keyMetadata != null then
@@ -370,36 +400,38 @@ object Iceberg:
       }
     else
       val byPath = live.map(row => row.path -> row).toMap
-      val input = table.io.newInputFile(manifest.path, manifest.length).newStream()
-      Using.resource(DataFileStream(input, GenericDatumReader[GenericRecord]())) { stream =>
-        stream.iterator.asScala.toVector.map { entry =>
-          val file = entry.get("data_file").asInstanceOf[GenericRecord]
-          val status = long(entry, "status") match
-            case Some(0) => "existing"
-            case Some(1) => "added"
-            case Some(2) => "deleted"
-            case other => s"status ${other.fold("?")(_.toString)}"
-          val added = status == "added"
-          val filePath = file.get("file_path").toString
-          val content = long(file, "content") match
-            case Some(1) =>
-              if file.get("file_format").toString.equalsIgnoreCase("puffin") then Content.DeletionVector.label
-              else Content.PositionDeletes.label
-            case Some(2) => Content.EqualityDeletes.label
-            case _ => Content.Data.label
-          ManifestEntryRow(
-            status = status,
-            snapshotId = long(entry, "snapshot_id").orElse(Option(manifest.snapshotId).map(_.longValue)),
-            dataSequenceNumber = long(entry, "sequence_number").orElse(Option.when(added)(manifest.sequenceNumber)),
-            fileSequenceNumber =
-              long(entry, "file_sequence_number").orElse(Option.when(added)(manifest.sequenceNumber)),
-            path = filePath,
-            content = content,
-            records = long(file, "record_count"),
-            size = long(file, "file_size_in_bytes"),
-            file = if status == "deleted" then None else byPath.get(filePath)
-          )
-        }
+      val reader = GenericDatumReader[GenericRecord]()
+      Using.resource(DataFileStream(table.io.newInputFile(manifest.path, manifest.length).newStream(), reader)) {
+        stream =>
+          reader.setExpected(withoutMetrics(stream.getSchema))
+          stream.iterator.asScala.toVector.map { entry =>
+            val file = entry.get("data_file").asInstanceOf[GenericRecord]
+            val status = long(entry, "status") match
+              case Some(0) => "existing"
+              case Some(1) => "added"
+              case Some(2) => "deleted"
+              case other => s"status ${other.fold("?")(_.toString)}"
+            val added = status == "added"
+            val filePath = file.get("file_path").toString
+            val content = long(file, "content") match
+              case Some(1) =>
+                if file.get("file_format").toString.equalsIgnoreCase("puffin") then Content.DeletionVector.label
+                else Content.PositionDeletes.label
+              case Some(2) => Content.EqualityDeletes.label
+              case _ => Content.Data.label
+            ManifestEntryRow(
+              status = status,
+              snapshotId = long(entry, "snapshot_id").orElse(Option(manifest.snapshotId).map(_.longValue)),
+              dataSequenceNumber = long(entry, "sequence_number").orElse(Option.when(added)(manifest.sequenceNumber)),
+              fileSequenceNumber =
+                long(entry, "file_sequence_number").orElse(Option.when(added)(manifest.sequenceNumber)),
+              path = filePath,
+              content = content,
+              records = long(file, "record_count"),
+              size = long(file, "file_size_in_bytes"),
+              file = if status == "deleted" then None else byPath.get(filePath)
+            )
+          }
       }
 
   /** A numeric field of an Avro record, absent when the schema has no such field — a v1 manifest
@@ -635,7 +667,8 @@ object Iceberg:
       location = table.location,
       olderThanMs = olderThan.toMillis,
       checkedAtMs = now.toEpochMilli,
-      listed = listed,
+      listed = listed.size,
+      listedBytes = listed.map(_.size).sum,
       referenced = referenced.size,
       referencedBytes = referenced.map(_.size).sum,
       orphans = unnamed.filter(_.modifiedMs.forall(_ < cutoff)).sortBy(_.path),
@@ -656,6 +689,9 @@ object Iceberg:
     def sameStore(other: StorageLocation): Boolean = scheme == other.scheme && authority == other.authority
 
   private[iceberg] object StorageLocation:
+    /** Compiled once: a storage scan makes a location of every file it lists. */
+    private val Slashes = java.util.regex.Pattern.compile("/{2,}")
+
     def apply(location: String): StorageLocation =
       val (scheme, rest) =
         if location.startsWith("file:") then ("file", location.stripPrefix("file:").replaceFirst("^//", ""))
@@ -670,7 +706,11 @@ object Iceberg:
           val end = withoutSlashes.indexOf('/')
           if end < 0 then (withoutSlashes, "/") else (withoutSlashes.take(end), withoutSlashes.drop(end))
       val normalised = if scheme == "s3a" || scheme == "s3n" then "s3" else scheme
-      new StorageLocation(normalised, authority, path.replaceAll("/{2,}", "/"))
+      new StorageLocation(
+        normalised,
+        authority,
+        if path.contains("//") then Slashes.matcher(path).replaceAll("/") else path
+      )
 
   // ------------------------------------------------------ R6 + R7: files, partitions
 
@@ -690,10 +730,10 @@ object Iceberg:
     Option(table.currentSnapshot) match
       case None => PartitionIndex(None, specs, Vector.empty, Map.empty)
       case Some(snapshot) =>
-        val sums = mutable.HashMap.empty[(Int, String), Sum]
+        val sums = mutable.HashMap.empty[PartitionKey, Sum]
         def sumOf(file: ContentFile[?]): Sum =
           val spec = table.specs.get(file.specId)
-          sums.getOrElseUpdate((spec.specId, spec.partitionToPath(file.partition)), Sum(spec, file.partition, columns))
+          sums.getOrElseUpdate(keyOf(spec, file.partition), Sum(spec, file.partition, columns))
         val deletesOf = Map.newBuilder[String, List[String]]
         Using.resource(table.newScan().planFiles()) { tasks =>
           tasks.forEach { task =>
@@ -709,20 +749,13 @@ object Iceberg:
         PartitionIndex(
           snapshotId = Some(snapshot.snapshotId),
           specs = specs,
-          partitions = sums.values.map(_.summary).toVector.sortBy(p => (p.key.specId, p.key.path)),
+          partitions = sums.values.map(_.summary).toVector.sortBy(p => (p.key.specId, p.label)),
           deletesOf = deletesOf.result()
         )
 
   /** One partition's sums, added to file by file. Its values are read once, from the first file. */
   private final class Sum(spec: PartitionSpec, tuple: StructLike, columns: ColumnIndex):
     private val (key, values) = partitionOf(spec, tuple, columns)
-    // Copied: a reader reuses the struct it hands out for the next file.
-    private val copied = PartitionTuple(spec.javaClasses.toVector.zipWithIndex.map { (javaClass, i) =>
-      tuple.get(i, javaClass.asInstanceOf[Class[Any]]) match
-        case text: CharSequence => text.toString
-        case bytes: ByteBuffer => ByteBuffer.wrap(org.apache.iceberg.util.ByteBuffers.toByteArray(bytes))
-        case other => other
-    })
     private var data, positional, dvs, equality = 0
     private var records, bytes, positionDeletes, equalityDeletes = 0L
 
@@ -751,8 +784,7 @@ object Iceberg:
         dvs,
         equality,
         positionDeletes,
-        equalityDeletes,
-        copied
+        equalityDeletes
       )
 
   /** Every column of a manifest entry's file but the column metrics: what planning reads. */
@@ -781,13 +813,13 @@ object Iceberg:
     * every partition, and then none can be skipped; they are read in the worker pool. Each entry
     * is matched to the partition by its tuple, so the pruning only decides how much is read.
     */
-  def partitionFiles(table: Table, key: PartitionKey, tuple: PartitionTuple): PartitionFiles =
+  def partitionFiles(table: Table, key: PartitionKey): PartitionFiles =
     val columns = ColumnIndex(table)
     val files = Option(table.currentSnapshot).fold(Vector.empty[FileRow]) { snapshot =>
       val spec = table.specs.get(key.specId)
-      val wanted = candidates(table, snapshot, spec, tuple)
+      val wanted = candidates(table, snapshot, spec, key.tuple)
       inWorkerPool(wanted) { manifest =>
-        Using.resource(reader(table, manifest, spec, tuple).select(Light))(
+        Using.resource(reader(table, manifest, spec, key.tuple).select(Light))(
           _.iterator.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false, Some(manifest.path)))
         )
       }.flatten
@@ -805,7 +837,6 @@ object Iceberg:
       table: Table,
       manifestPath: String,
       key: PartitionKey,
-      tuple: PartitionTuple,
       path: String
   ): List[ColumnMetrics] =
     val columns = ColumnIndex(table)
@@ -813,7 +844,7 @@ object Iceberg:
     Option(table.currentSnapshot)
       .flatMap(_.allManifests(table.io).asScala.find(_.path == manifestPath))
       .flatMap { manifest =>
-        Using.resource(reader(table, manifest, spec, tuple))(
+        Using.resource(reader(table, manifest, spec, key.tuple))(
           _.iterator.asScala.find(_.location == path).map(metricsOf(_, columns))
         )
       }
@@ -909,7 +940,21 @@ object Iceberg:
       manifest = manifest
     )
 
-  /** The partition tuple, keyed by Iceberg's path and spelled out field by field. */
+  /** A partition's key: its spec, and its values copied out of the struct — a reader reuses the
+    * one it hands out for the next file, strings as Avro's mutable `Utf8` included.
+    */
+  private def keyOf(spec: PartitionSpec, tuple: StructLike): PartitionKey =
+    PartitionKey(
+      spec.specId,
+      PartitionTuple(spec.javaClasses.toVector.zipWithIndex.map { (javaClass, i) =>
+        tuple.get(i, javaClass.asInstanceOf[Class[Any]]) match
+          case text: CharSequence => text.toString
+          case bytes: ByteBuffer => ByteBuffer.wrap(org.apache.iceberg.util.ByteBuffers.toByteArray(bytes))
+          case other => other
+      })
+    )
+
+  /** A partition's key, and its values spelled out field by field. */
   private def partitionOf(spec: PartitionSpec, tuple: StructLike, columns: ColumnIndex) =
     val types = spec.partitionType.fields.asScala
     val classes = spec.javaClasses
@@ -924,7 +969,7 @@ object Iceberg:
         transform.toHumanString(types(i).`type`, value)
       )
     }
-    PartitionKey(spec.specId, spec.partitionToPath(tuple)) -> values
+    keyOf(spec, tuple) -> values
 
   /** One entry per column the file has any metric for, in field-id order. */
   private def metricsOf(file: ContentFile[?], columns: ColumnIndex): List[ColumnMetrics] =

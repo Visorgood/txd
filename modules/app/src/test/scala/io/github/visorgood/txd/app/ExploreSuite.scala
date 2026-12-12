@@ -151,13 +151,11 @@ class ExploreSuite extends CatsEffectSuite:
 
   warehouse.test("the walk goes on below a table, through real Parquet files, down to one column chunk") { dir =>
     val name = "staging.pageviews"
-    val deKey = PartitionKey(0, "country=DE")
+    val deKey = PartitionKey(0, PartitionTuple(Vector("DE")))
     def de(state: Explorer) =
       for
         opened <- table(name)(state)
-        index <- state.loads.loaded(IcebergSource.Partitions(opened))
-        summary <- index.byKey.get(deKey)
-        files <- state.loads.loaded(IcebergSource.Partition(opened, deKey, summary.tuple))
+        files <- state.loads.loaded(IcebergSource.Partition(opened, deKey))
         row <- files.files.find(_.name == "de.parquet")
       yield opened -> row
     // Everything the file needs — its partition, its metrics, and what its format reads first,
@@ -179,7 +177,7 @@ class ExploreSuite extends CatsEffectSuite:
       Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
       Step(at { case IcebergNode.Partitions(_) => true }, Key.Right), // open them
       Step(state => indexed(name)(state) && state.expanded(state.selected), Key.Right), // country=DE
-      Step(at { case IcebergNode.Partition(_, key) => key.path == "country=DE" }, Key.Right),
+      Step(at { case IcebergNode.Partition(_, key) => key == deKey }, Key.Right),
       // Its files are read when it is selected; → steps in once they are listed.
       Step(state => state.expanded(state.selected) && state.children(state.selected).nonEmpty, Key.Right),
       Step(footerOf, Key.Right), // open it: its row groups

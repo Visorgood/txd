@@ -58,15 +58,13 @@ class IcebergTreeSuite extends munit.FunSuite:
 
   // -- made-up files ---------------------------------------------------------
 
-  private val de = PartitionKey(0, "country=DE")
-  private val us = PartitionKey(1, "country=US/event_ts_day=2026-09-07")
+  private val de = PartitionKey(0, PartitionTuple(Vector("DE")))
+  private val us = PartitionKey(1, PartitionTuple(Vector("US", 20703)))
   private val dePath = "s3://lake/pageviews/data/country=DE/de.parquet"
   private val usPath = "s3://lake/pageviews/data/country=US/event_ts_day=2026-09-07/us.parquet"
   private val eqPath = "s3://lake/pageviews/data/country=DE/eq-deletes.parquet"
   private val dvPath = "s3://lake/pageviews/data/country=DE/dv.puffin"
 
-  private val deTuple = PartitionTuple(Vector("DE"))
-  private val usTuple = PartitionTuple(Vector("US", 20703))
   private val manifest = "s3://lake/pageviews/metadata/m0.avro"
 
   private def valuesOf(key: PartitionKey) =
@@ -104,13 +102,12 @@ class IcebergTreeSuite extends munit.FunSuite:
   private val idMetrics =
     ColumnMetrics(1, "id", "long", false, Some(10), Some(100), Some(0), None, Some("1"), Some("100"))
 
-  private def summary(key: PartitionKey, tuple: PartitionTuple) =
-    PartitionSummary(key, valuesOf(key), 1, 100, 1000, 0, 0, 0, 0, 0, tuple)
+  private def summary(key: PartitionKey) = PartitionSummary(key, valuesOf(key), 1, 100, 1000, 0, 0, 0, 0, 0)
 
   private val index = PartitionIndex(
     snapshotId = Some(7),
     specs = Map(0 -> "identity(country)", 1 -> "identity(country), day(event_ts)"),
-    partitions = Vector(summary(de, deTuple), summary(us, usTuple)),
+    partitions = Vector(summary(de), summary(us)),
     deletesOf = Map(dePath -> List(eqPath, dvPath))
   )
 
@@ -124,7 +121,7 @@ class IcebergTreeSuite extends munit.FunSuite:
     )
   )
 
-  private def metricsOf(path: String) = IcebergSource.FileMetrics(table, manifest, de, deTuple, path)
+  private def metricsOf(path: String) = IcebergSource.FileMetrics(table, manifest, de, path)
   private val deMetrics = metricsOf(dePath)
 
   private val partitions = IcebergNode.Partitions(table)
@@ -137,7 +134,7 @@ class IcebergTreeSuite extends munit.FunSuite:
   private val opened: Explorer =
     val loads = Loads.empty
       .updated(IcebergSource.Partitions(table), Loadable.Loaded(index))
-      .updated(IcebergSource.Partition(table, de, deTuple), Loadable.Loaded(deFiles))
+      .updated(IcebergSource.Partition(table, de), Loadable.Loaded(deFiles))
       .updated(deMetrics, Loadable.Loaded(List(idMetrics)))
       .updated(metricsOf(eqPath), Loadable.Loaded(Nil))
       .updated(metricsOf(dvPath), Loadable.Loaded(Nil))
@@ -225,13 +222,13 @@ class IcebergTreeSuite extends munit.FunSuite:
   test("a partition lists its files as its read hands them over, once they are read") {
     assertEquals(opened.children(partition(de)), List(dePath, dvPath, eqPath).map(at))
     assertEquals(opened.children(partition(us)), Nil)
-    assertEquals(opened.feeds(partition(us)), Some(IcebergSource.Partition(table, us, usTuple)))
+    assertEquals(opened.feeds(partition(us)), Some(IcebergSource.Partition(table, us)))
   }
 
   test("a partition's files are read when it is selected, with the values the index keeps for it") {
     // On the way down, past DE's files, each asked its format for its footer.
     val (_, cmds) = select(partition(us))
-    assertEquals(cmds.last, Cmd.Load(IcebergSource.Partition(table, us, usTuple)))
+    assertEquals(cmds.last, Cmd.Load(IcebergSource.Partition(table, us)))
   }
 
   test("a file is opened by its format only once its metrics are read: the format checks against them") {

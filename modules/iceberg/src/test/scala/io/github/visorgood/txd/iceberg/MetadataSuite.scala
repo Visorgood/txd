@@ -64,6 +64,10 @@ class MetadataSuite extends munit.FunSuite:
     assertEquals(entries.map(_.snapshotId).distinct, Vector(first.addedSnapshotId))
     assertEquals(entries.map(_.dataSequenceNumber).distinct, Vector(Some(first.sequenceNumber)))
     assert(entries.forall(_.file.isDefined))
+    // Listed, not checked: read without the column metrics, which are most of a manifest.
+    assert(entries.forall(e => e.records.isDefined && e.size.isDefined && e.file.exists(_.columns.isEmpty)), entries)
+    val added = Iceberg.snapshot(pageviews, first.addedSnapshotId.get).addedData
+    assert(added.nonEmpty && added.forall(_.columns.isEmpty), added)
     val deletes = Iceberg.manifests(pageviews).get.manifests.find(m => m.content == "deletes" && m.specId == 0).get
     assertEquals(Iceberg.manifestEntries(pageviews, deletes.path).map(_.content), Vector("equality deletes"))
   }
@@ -220,7 +224,7 @@ class MetadataSuite extends munit.FunSuite:
     assertEquals(found.orphans.map(f => name(f.path)), Vector("00000-9-failed.parquet", "snap-0-1-failed.avro"))
     assertEquals(found.recent.map(f => name(f.path)), Vector("00001-in-flight.parquet"))
     assertEquals((found.missing, found.outside, found.mismatched), (Vector.empty, Vector.empty, Vector.empty))
-    assertEquals(found.referenced + found.orphans.size + found.recent.size, found.listed.size)
+    assertEquals(found.referenced + found.orphans.size + found.recent.size, found.listed)
   }
 
   test("files the metadata names that storage does not have are missing, by what names them") {
@@ -260,6 +264,15 @@ class MetadataSuite extends munit.FunSuite:
     val summary = text(MetadataPanels.storage(report(pageviews)), "Summary")
     assert(summary.exists(_.matches("  orphans +2 +2\\.5 KiB .*")), summary.mkString("\n"))
     assert(summary.exists(_.trim.startsWith("data/country=DE")), summary.mkString("\n"))
+  }
+
+  test("a manifest of more entries than a panel shows lists the first, and says of how many") {
+    val entry = ManifestEntryRow("added", None, None, None, "/t/data/f.parquet", "data", Some(1L), Some(1L), None)
+    val rows = Vector.tabulate(Panels.Shown + 5)(i => entry.copy(path = f"/t/data/f$i%05d.parquet"))
+    val lines = text(List(Tab("Entries", MetadataPanels.entries(rows))), "Entries")
+    assertEquals(lines.count(_.contains(".parquet")), Panels.Shown)
+    val note = s"the first ${Render.count(Panels.Shown.toLong)} of ${Render.count(rows.size.toLong)}"
+    assert(lines.head.contains(note), lines.take(3).mkString("\n"))
   }
 
   test("a snapshot's panel has its facts and summary, its changes, its manifests") {

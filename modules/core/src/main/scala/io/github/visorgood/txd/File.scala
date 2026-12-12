@@ -49,9 +49,11 @@ final case class FileHints(
     * name it gave them (`col-…`); Hudi and plain Hive tables by name.
     */
   def column(fieldId: Option[Int], physicalName: String): Option[ColumnHint] =
-    fieldId
-      .flatMap(id => columns.find(_.fieldId.contains(id)))
-      .orElse(columns.find(_.physicalName.contains(physicalName)))
+    fieldId.flatMap(byId.get).orElse(byPhysicalName.get(physicalName))
+
+  // Indexed once: a panel asks for every column of a file, and a wide one has thousands.
+  private lazy val byId: Map[Int, ColumnHint] = columns.flatMap(c => c.fieldId.map(_ -> c)).toMap
+  private lazy val byPhysicalName: Map[String, ColumnHint] = columns.flatMap(c => c.physicalName.map(_ -> c)).toMap
 
 object FileHints:
   val none: FileHints = FileHints()

@@ -37,6 +37,8 @@ final case class Explorer(
     focus: Focus = Focus.Tree,
     /** Lines of the panel the screen shows at once, as it last said; 0 before it has. */
     viewport: Int = 0,
+    /** Which answers stay in `loads` once nothing on screen reads them. */
+    retained: Retained = Retained(),
     /** The panels built so far, shared by every state that came from this one. */
     built: PanelMemo = PanelMemo()
 ):
@@ -135,12 +137,24 @@ object Explorer:
     val empty = Explorer(root, Loads.empty, Set(root), root, None, 0, running = true)
     ensureLoaded(empty, empty.needs(root))
 
-  def update(state: Explorer, msg: Msg): (Explorer, List[Cmd]) = msg match
+  /** The next state, and the loads it asks for. After a key or an answer — what can change what
+    * is on screen — answers nothing there reads are dropped past their budget: see [[Retained]].
+    */
+  def update(state: Explorer, msg: Msg): (Explorer, List[Cmd]) =
+    val (next, cmds) = step(state, msg)
+    msg match
+      case Msg.Pressed(_) | Msg.Loaded(_, _, _) => (forget(next), cmds)
+      case Msg.Redraw | Msg.Viewport(_) => (next, cmds)
+
+  private def step(state: Explorer, msg: Msg): (Explorer, List[Cmd]) = msg match
     case Msg.Pressed(key) if state.search.isDefined => searching(state, state.search.get, key)
-    case Msg.Loaded(source, result) =>
+    case Msg.Loaded(source, result, tookMs) =>
       // Kept even if the user has moved on and the entry was dropped: a load that finished
       // before its cancellation landed is still a correct answer, and revisiting is free.
-      val next = state.copy(loads = state.loads.updated(source, Loadable.from(result)))
+      val next = state.copy(
+        loads = state.loads.updated(source, Loadable.from(result)),
+        retained = state.retained.answered(source, tookMs)
+      )
       // An answer can say what else is needed: a table, once opened, names what its panel and
       // its children are read from. Asked for now, as selecting and opening would have.
       val open = next.rows.map(_.node).filter(next.expanded)
@@ -279,6 +293,13 @@ object Explorer:
       val (loaded, cmds) = ensureLoaded(pruned, pruned.needs(node))
       (loaded, abandoned.toList.sortBy(_.toString).map(Cmd.Cancel(_)) ::: cmds)
 
+  /** Drops the answers that no selected or open node reads, past [[Retained]]'s budgets. */
+  private def forget(state: Explorer): Explorer =
+    val wanted = (state.needs(state.selected) ++ state.expanded.toList.flatMap(state.feeds)).toSet
+    val (retained, dropped) = state.retained.read(wanted)
+    if retained eq state.retained then state
+    else state.copy(loads = dropped.foldLeft(state.loads)(_.removed(_)), retained = retained)
+
   /** Starts each load that has not started yet and has not already answered. */
   private def ensureLoaded(state: Explorer, sources: List[Source[?]]): (Explorer, List[Cmd]) =
     sources.foldLeft((state, List.empty[Cmd])) { case ((current, cmds), source) =>
@@ -299,8 +320,11 @@ enum Key:
 enum Msg:
   case Pressed(key: Key)
 
-  /** A load has answered. Typed by its source, so the answer cannot be filed under the wrong one. */
-  case Loaded[A](source: Source[A], result: Either[List[String], A])
+  /** A load has answered, after `tookMs` of fetching. Typed by its source, so the answer cannot
+    * be filed under the wrong one. The time is measured by whoever ran the load: this state reads
+    * no clock.
+    */
+  case Loaded[A](source: Source[A], result: Either[List[String], A], tookMs: Long = 0)
 
   /** The terminal changed size: nothing in the state changes, but the frame has to be redrawn. */
   case Redraw

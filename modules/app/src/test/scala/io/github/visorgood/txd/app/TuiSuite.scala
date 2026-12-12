@@ -110,6 +110,9 @@ class TuiSuite extends munit.FunSuite:
     val frame = Tui.snapshot(file, width = 120, height = 12)
     assert(frame(1).contains("File │ Columns │ Deletes │ Row groups │ Footer"), frame.mkString("\n"))
     assert(frame(2).contains("FILE"), frame.mkString("\n"))
+    // The footer was read: its tab shows it, not a load on its way.
+    val footer = Tui.snapshot(file.copy(tab = Some("Footer")), width = 120, height = 12)
+    assert(!footer.exists(_.contains("loading")), footer.mkString("\n"))
   }
 
   test("a long file name is cut in the middle, keeping both ends") {
@@ -139,7 +142,7 @@ object TuiSuite:
     val loaded = memory.createTable(TableIdentifier.parse(name), schema, PartitionSpec.unpartitioned)
     val session = Session(IcebergConnection(CatalogRef.at("memory"), memory), Modules.registry)
     val table = IcebergTable(IcebergTableRef(TableName.parse(name), loaded), session)
-    val key = PartitionKey(0, "")
+    val key = PartitionKey(0, PartitionTuple.empty)
     val row = FileRow(
       Content.Data,
       path,
@@ -169,12 +172,12 @@ object TuiSuite:
         Loadable.Loaded(PartitionIndex(Some(1), Map(0 -> "unpartitioned"), Vector(summary), Map.empty))
       )
       .updated(
-        IcebergSource.Partition(table, key, PartitionTuple.empty),
+        IcebergSource.Partition(table, key),
         Loadable.Loaded(PartitionFiles(key, Vector(row.copy(manifest = Some(manifest)))))
       )
-      .updated(IcebergSource.FileMetrics(table, manifest, key, PartitionTuple.empty, path), Loadable.Loaded(Nil))
+      .updated(IcebergSource.FileMetrics(table, manifest, key, path), Loadable.Loaded(Nil))
       .updated(
-        FooterSource(ParquetFile(table.storage, path, FileHints(Nil, Some(100)), session)),
+        FooterSource(ParquetFile(table.storage, path, session)(FileHints.none)),
         Loadable.Loaded(footer)
       )
     val open = Set(table.root, IcebergNode.Partitions(table), IcebergNode.Partition(table, key))

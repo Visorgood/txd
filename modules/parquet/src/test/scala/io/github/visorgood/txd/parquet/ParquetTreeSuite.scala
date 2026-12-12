@@ -16,7 +16,7 @@ class ParquetTreeSuite extends munit.FunSuite:
   private val hints =
     FileHints(List(ColumnHint(Some(1), None, "id", "long"), ColumnHint(Some(2), None, "event_ts", "timestamptz")))
   private val file = ParquetFormat.open(Toy.NoStorage, "s3://lake/t/data/de.parquet", hints, session)
-  private val parquet = ParquetFile(Toy.NoStorage, "s3://lake/t/data/de.parquet", hints, session)
+  private val parquet = ParquetFile(Toy.NoStorage, "s3://lake/t/data/de.parquet", session)(hints)
 
   private def chunk(path: String) = ColumnChunkMeta(
     path = path,
@@ -111,17 +111,22 @@ class ParquetTreeSuite extends munit.FunSuite:
   test("the Check tab sets the table's record beside the footer's, and says where they differ") {
     val counted = footer.copy(columns = footer.columns.map(_.copy(valueCount = 100, nullCount = Some(0))))
     val withTable = read.updated(parquet.footer, Loadable.Loaded(counted))
-    val agreeing = ParquetFile(
-      Toy.NoStorage,
-      parquet.path,
-      hints.copy(records = Some(100), columns = hints.columns.map(_.copy(valueCount = Some(100), nullCount = Some(0)))),
-      session
+    val agreeing = ParquetFile(Toy.NoStorage, parquet.path, session)(
+      hints.copy(records = Some(100), columns = hints.columns.map(_.copy(valueCount = Some(100), nullCount = Some(0))))
     )
     val shown = text(ParquetPanels.file(counted, agreeing.hints), "Check")
     assert(shown.exists(_.matches("  records +100  in the table, 100  in the footer  same")), shown.mkString("\n"))
     val off = ParquetPanels.file(counted, agreeing.hints.copy(records = Some(90)))
     assert(text(off, "Check").exists(_.contains("differs by 10")), text(off, "Check").mkString("\n"))
     assert(withTable.contains(parquet.footer))
+  }
+
+  test("a file is the same file whatever the table knows of it: its footer is one load") {
+    val bare = ParquetFile(Toy.NoStorage, parquet.path, session)(FileHints.none)
+    assertEquals(bare, parquet)
+    assertEquals(bare.footer, parquet.footer)
+    assertEquals(bare.hashCode, parquet.hashCode)
+    assertNotEquals(ParquetFile(Toy.NoStorage, "s3://lake/t/data/other.parquet", session)(hints), parquet)
   }
 
   test("with no table behind the file, the Check tab says there is nothing to check against") {

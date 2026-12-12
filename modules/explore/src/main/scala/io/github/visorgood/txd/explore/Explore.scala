@@ -85,8 +85,11 @@ object Explore:
       */
     private def load[A](source: Source[A]): IO[Unit] =
       val settled = if source.cancellable then IO.sleep(Settle) else IO.unit
-      val answer = (settled *> IO.interruptible(source.fetch())).attempt
-      val offer = answer.flatMap(result => results.offer(Msg.Loaded(source, result.left.map(source.failure))))
+      // Timed from the fetch, not the settling: what it cost decides how long it is kept.
+      val answer = settled *> IO.interruptible(source.fetch()).attempt.timed
+      val offer = answer.flatMap((took, result) =>
+        results.offer(Msg.Loaded(source, result.left.map(source.failure), took.toMillis))
+      )
       for
         token <- IO.unique
         // Removes its own entry only. A cancelled load can finish after a newer load of the
