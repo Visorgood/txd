@@ -19,6 +19,9 @@ class FilesSuite extends munit.FunSuite:
   private var dir: Path = scala.compiletime.uninitialized
   private var catalog: HadoopCatalog = scala.compiletime.uninitialized
 
+  /** The partition the late file is in: `US` on day 20703, under spec 1. */
+  private val lateKey = PartitionKey(1, PartitionTuple(Vector[Any]("US", 20703)))
+
   override def beforeAll(): Unit =
     dir = Warehouse.createTemporary()
     catalog = Warehouse.open(dir)
@@ -100,7 +103,7 @@ class FilesSuite extends munit.FunSuite:
         PartitionKey(0, PartitionTuple(Vector("DE"))) -> (1, 600L),
         PartitionKey(0, PartitionTuple(Vector("US"))) -> (1, 400L),
         // `day` is stored as days since 1970: 2026-09-07 is day 20 703.
-        PartitionKey(1, PartitionTuple(Vector("US", 20703))) -> (1, 300L)
+        PartitionKey(1, PartitionTuple(Vector[Any]("US", 20703))) -> (1, 300L)
       )
     )
     assert(pageviews.isEvolved)
@@ -165,8 +168,6 @@ class FilesSuite extends munit.FunSuite:
 
   // -- reading one partition at a time (decision 6) ------------------------------
 
-  private val lateKey = PartitionKey(1, PartitionTuple(Vector("US", 20703)))
-
   test("the index keeps sums and the delete pairs; each partition's label is its values, spelled out") {
     assertEquals(pageviews.index.byKey(lateKey).label, "country=US/event_ts_day=2026-09-07")
     assertEquals(pageviews.index.total.dataFiles, 3)
@@ -194,14 +195,14 @@ class FilesSuite extends munit.FunSuite:
           .withPartition(partition)
           .build()
       table.newAppend().appendFile(file("a.parquet", null, 10)).appendFile(file("b.parquet", "null", 20)).commit()
-      val index = Iceberg.partitions(table)
+      val index = Read.partitions(table)
       assertEquals(spec.partitionToPath(table.newScan().planFiles().iterator.next.file.partition), "c=null")
       assertEquals(
         index.partitions.map(p => p.key.tuple -> p.recordCount).toSet,
         Set(PartitionTuple(Vector(null)) -> 10L, PartitionTuple(Vector("null")) -> 20L)
       )
       assertEquals(
-        index.partitions.map(p => Iceberg.partitionFiles(table, p.key).files.map(_.name)).toSet,
+        index.partitions.map(p => Read.partitionFiles(table, p.key).files.map(_.name)).toSet,
         Set(Vector("a.parquet"), Vector("b.parquet"))
       )
     }
@@ -209,7 +210,7 @@ class FilesSuite extends munit.FunSuite:
 
   test("a partition's files are read from the manifests of its spec only, without metrics") {
     val table = catalog.loadTable(Warehouse.parquet)
-    val listed = Iceberg.partitionFiles(table, lateKey)
+    val listed = Read.partitionFiles(table, lateKey)
     assertEquals(listed.files.map(_.name), Vector("us-late.parquet", "pos-deletes.parquet"))
     assert(listed.files.forall(_.columns.isEmpty), listed.files)
     val specOne = table.currentSnapshot.allManifests(table.io).asScala.filter(_.partitionSpecId == 1).map(_.path).toSet
@@ -219,21 +220,21 @@ class FilesSuite extends munit.FunSuite:
   test("a partition with the same values under another spec is another partition") {
     val table = catalog.loadTable(Warehouse.parquet)
     val us = PartitionKey(0, PartitionTuple(Vector("US")))
-    assertEquals(Iceberg.partitionFiles(table, us).files.map(_.name), Vector("us.parquet"))
+    assertEquals(Read.partitionFiles(table, us).files.map(_.name), Vector("us.parquet"))
   }
 
   test("a file's metrics come from the manifest that lists it; a file not there has none") {
     val table = catalog.loadTable(Warehouse.parquet)
-    val late = Iceberg.partitionFiles(table, lateKey).files.head
-    val metrics = Iceberg.fileMetrics(table, late.manifest.get, lateKey, late.path)
+    val late = Read.partitionFiles(table, lateKey).files.head
+    val metrics = Read.fileMetrics(table, late.manifest.get, lateKey, late.path)
     assertEquals(metrics.map(_.name), List("id", "event_ts", "country", "url"))
-    assertEquals(Iceberg.fileMetrics(table, late.manifest.get, lateKey, "s3://elsewhere.parquet"), Nil)
+    assertEquals(Read.fileMetrics(table, late.manifest.get, lateKey, "s3://elsewhere.parquet"), Nil)
   }
 
   test("a partition whose values cannot be put into a filter is still found, by reading its spec's manifests") {
     val table = catalog.loadTable(Warehouse.parquet)
     val de = PartitionKey(0, PartitionTuple(Vector("DE")))
     val unfilterable = PartitionKey(0, PartitionTuple(Vector(new Object)))
-    assertEquals(Iceberg.partitionFiles(table, de).files.map(_.name).head, "de.parquet")
-    assertEquals(Iceberg.partitionFiles(table, unfilterable).files, Vector.empty)
+    assertEquals(Read.partitionFiles(table, de).files.map(_.name).head, "de.parquet")
+    assertEquals(Read.partitionFiles(table, unfilterable).files, Vector.empty)
   }

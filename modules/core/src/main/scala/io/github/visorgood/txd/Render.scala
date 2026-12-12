@@ -54,7 +54,8 @@ object Render:
   private[txd] def count(value: Long): String =
     // By hand, not `%,d`: the JDK's formatter takes the grouping from the locale — a dot in
     // German — and is slow enough to show in a grid of a hundred thousand rows.
-    val digits = value.abs.toString
+    // The sign is taken off the text, not the number: `Long.MinValue.abs` is still negative.
+    val digits = value.toString.stripPrefix("-")
     val grouped = digits.reverse.grouped(3).mkString(" ").reverse
     if value < 0 then s"-$grouped" else grouped
 
@@ -64,17 +65,26 @@ object Render:
       .collectFirst { case (unit, size) if ms >= size && ms % size == 0 => s"${ms / size}$unit" }
       .getOrElse(s"${ms}ms")
 
-  /** Binary units, because that is what Iceberg's own size properties are counted in. */
+  /** Binary units, because that is what Iceberg's own size properties are counted in: the largest
+    * that leaves at least one of it. Chosen by shifting, not by a logarithm, which is inexact at
+    * the boundaries; and one up where the tenth would round to 1024 — 1023.97 KiB is 1.0 MiB.
+    */
   private[txd] def bytes(value: Long): String =
-    val units = List("B", "KiB", "MiB", "GiB", "TiB", "PiB")
-    val scale = math.min(if value <= 0 then 0 else (math.log(value.toDouble) / math.log(1024)).toInt, units.size - 1)
-    if scale == 0 then s"$value B"
-    else s"${tenths(value / math.pow(1024, scale.toDouble))} ${units(scale)}"
+    val units = Vector("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
+    if value < 1024 then s"$value B"
+    else
+      val scale = (1 until units.size).takeWhile(scale => value >= (1L << (10 * scale))).last
+      val shown = value.toDouble / (1L << (10 * scale)).toDouble
+      if math.round(shown * 10) >= 10240 && scale < units.size - 1 then s"${tenths(shown / 1024)} ${units(scale + 1)}"
+      else s"${tenths(shown)} ${units(scale)}"
 
-  /** One decimal, rounded half up, and always a point: `%.1f` writes a comma in some locales. */
+  /** One decimal, rounded half away from zero, and always a point: `%.1f` writes a comma in some
+    * locales. The sign is kept apart, since `-0.4` has no whole part to carry it.
+    */
   private[txd] def tenths(value: Double): String =
-    val rounded = math.round(value * 10)
-    s"${rounded / 10}.${(rounded % 10).abs}"
+    val rounded = math.round(value.abs * 10)
+    val sign = if value < 0 && rounded != 0 then "-" else ""
+    s"$sign${rounded / 10}.${rounded % 10}"
 
   /** Joins non-empty groups with a blank line between them. */
   private[txd] def sections(groups: List[List[String]]): List[String] =

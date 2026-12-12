@@ -10,7 +10,7 @@ import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
 
-/** Tests `Iceberg.refs` and the panel `refs` prints — R5. */
+/** Tests `MetadataReads.refs` and the panel `refs` prints — R5. */
 class RefsSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -61,13 +61,13 @@ class RefsSuite extends munit.FunSuite:
   // -- against a real catalog ------------------------------------------------
 
   warehouse.test("main comes first, then other branches, then tags") { fixture =>
-    val rows = Iceberg.refs(fixture.catalog, Warehouse.configured)
+    val rows = Read.refs(fixture.catalog, Warehouse.configured)
     assertEquals(rows.map(_.name), List("main", Warehouse.backfillBranch, Warehouse.weeklyTag))
     assertEquals(rows.map(_.kind), List(Kind.Branch, Kind.Branch, Kind.Tag))
   }
 
   warehouse.test("a branch carries snapshot retention, a tag only its own age") { fixture =>
-    val rows = Iceberg.refs(fixture.catalog, Warehouse.configured)
+    val rows = Read.refs(fixture.catalog, Warehouse.configured)
     val backfill = rows.find(_.name == Warehouse.backfillBranch).getOrElse(fail("no backfill"))
     val weekly = rows.find(_.name == Warehouse.weeklyTag).getOrElse(fail("no tag"))
 
@@ -82,14 +82,14 @@ class RefsSuite extends munit.FunSuite:
   }
 
   warehouse.test("main is left without retention of its own") { fixture =>
-    val main = Iceberg.refs(fixture.catalog, Warehouse.configured).head
+    val main = Read.refs(fixture.catalog, Warehouse.configured).head
     assertEquals(main.name, "main")
     assertEquals(main.minSnapshotsToKeep, None)
     assertEquals(main.maxSnapshotAgeMs, None)
   }
 
   warehouse.test("branches and tags can point at different snapshots") { fixture =>
-    val rows = Iceberg.refs(fixture.catalog, Warehouse.configured)
+    val rows = Read.refs(fixture.catalog, Warehouse.configured)
     val main = rows.head
     val tag = rows.find(_.name == Warehouse.weeklyTag).getOrElse(fail("no tag"))
     // The fixture tags the first commit while main has moved on to the second.
@@ -97,5 +97,5 @@ class RefsSuite extends munit.FunSuite:
   }
 
   warehouse.test("a table that was never written to has no refs") { fixture =>
-    assertEquals(Iceberg.refs(fixture.catalog, Warehouse.plain), Nil)
+    assertEquals(Read.refs(fixture.catalog, Warehouse.plain), Nil)
   }

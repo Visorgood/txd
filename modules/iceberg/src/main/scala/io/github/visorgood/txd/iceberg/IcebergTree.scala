@@ -7,17 +7,15 @@ import io.github.visorgood.txd.*
 
 import java.time.{Duration, Instant}
 
-/** Iceberg behind the table format axis: opens what an Iceberg catalog resolved. */
+/** Iceberg behind the table format axis: opens a table from its metadata where it is. A table an
+  * Iceberg catalog loaded comes already open ([[IcebergTableRef.preopened]]).
+  */
 object IcebergFormat extends TableFormat:
 
   val name = "iceberg"
 
-  def open(ref: TableRef, session: Session): TableReader = ref match
-    case loaded: IcebergTableRef => IcebergTable(loaded, session)
-    case located: LocatedTableRef => IcebergTable(IcebergPath.load(located, session), session)
-    // The one downcast on this axis: a reference is opened by the format that made it, or found
-    // by a path, where the format reads its own metadata.
-    case other => throw IllegalArgumentException(s"${other.name.toString} was not loaded by an Iceberg catalog")
+  def open(ref: LocatedTableRef, session: Session): TableReader =
+    IcebergTable(IcebergPath.load(ref, session), session)
 
   override def detect(storage: Storage, location: String): Boolean = IcebergPath.detect(storage, location)
 
@@ -29,6 +27,9 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
 
   /** The table as the catalog loaded it. */
   def loaded: org.apache.iceberg.Table = ref.table
+
+  /** What every read of this table shares, built once: see [[TableContext]]. */
+  lazy val context: TableContext = TableContext(loaded)
 
   def root: Node = IcebergNode.Table(this)
 
@@ -61,7 +62,7 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
   /** What the table knows of a file of its own metadata — a statistics file: the columns its
     * blobs name by field id, and its size.
     */
-  def metadataHints(size: Long): FileHints = FileHints(columns = Iceberg.columns(loaded), size = Some(size))
+  def metadataHints(size: Long): FileHints = FileHints(columns = Decode.columns(loaded), size = Some(size))
 
   /** What the table knows about the file: its columns' names and types now, by field id — the
     * only way Iceberg finds a column — with the metrics the manifest keeps for each, the file's
@@ -85,7 +86,7 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
       records = Some(row.recordCount)
     )
 
-  def failure(error: Throwable): List[String] = session.failure(error, name)
+  def failure(error: Throwable): Failure = session.failure(error, name)
 
 /** The reads below an Iceberg table, each a [[Source]] the explorer can run.
   *
@@ -95,52 +96,52 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
   */
 sealed trait IcebergSource[A] extends Source[A]:
   def table: IcebergTable
-  def failure(error: Throwable): List[String] = table.failure(error)
+  def failure(error: Throwable): Failure = table.failure(error)
 
 object IcebergSource:
 
   final case class Description(table: IcebergTable) extends IcebergSource[TableDescription]:
-    def fetch(): TableDescription = Iceberg.describe(table.loaded, table.name)
+    def fetch(): TableDescription = MetadataReads.describe(table.context, table.name)
 
   final case class History(table: IcebergTable) extends IcebergSource[List[SnapshotRow]]:
-    def fetch(): List[SnapshotRow] = Iceberg.snapshots(table.loaded)
+    def fetch(): List[SnapshotRow] = MetadataReads.snapshots(table.context)
 
   final case class Refs(table: IcebergTable) extends IcebergSource[List[RefRow]]:
-    def fetch(): List[RefRow] = Iceberg.refs(table.loaded)
+    def fetch(): List[RefRow] = MetadataReads.refs(table.context)
 
   /** The current snapshot's partitions, summed up: one planning pass per table, no files kept. */
   final case class Partitions(table: IcebergTable) extends IcebergSource[PartitionIndex]:
-    def fetch(): PartitionIndex = Iceberg.partitions(table.loaded)
+    def fetch(): PartitionIndex = PartitionReads.partitions(table.context)
 
   /** One partition's files, without column metrics: read when it is selected or opened. */
   final case class Partition(table: IcebergTable, key: PartitionKey) extends IcebergSource[PartitionFiles]:
-    def fetch(): PartitionFiles = Iceberg.partitionFiles(table.loaded, key)
+    def fetch(): PartitionFiles = PartitionReads.files(table.context, key)
 
   /** One file's column metrics, from the manifest that lists it: read when it is selected. */
   final case class FileMetrics(table: IcebergTable, manifest: String, key: PartitionKey, path: String)
       extends IcebergSource[List[ColumnMetrics]]:
-    def fetch(): List[ColumnMetrics] = Iceberg.fileMetrics(table.loaded, manifest, key, path)
+    def fetch(): List[ColumnMetrics] = PartitionReads.metrics(table.context, manifest, key, path)
 
   /** One snapshot in full: its manifest list, and the manifests it wrote. */
   final case class Snapshot(table: IcebergTable, snapshotId: Long) extends IcebergSource[SnapshotDetail]:
-    def fetch(): SnapshotDetail = Iceberg.snapshot(table.loaded, snapshotId)
+    def fetch(): SnapshotDetail = ManifestReads.snapshot(table.context, snapshotId)
 
   /** The current snapshot's manifest list. */
   final case class Manifests(table: IcebergTable) extends IcebergSource[Option[ManifestList]]:
-    def fetch(): Option[ManifestList] = Iceberg.manifests(table.loaded)
+    def fetch(): Option[ManifestList] = ManifestReads.current(table.context)
 
   final case class ManifestEntries(table: IcebergTable, path: String) extends IcebergSource[Vector[ManifestEntryRow]]:
-    def fetch(): Vector[ManifestEntryRow] = Iceberg.manifestEntries(table.loaded, path)
+    def fetch(): Vector[ManifestEntryRow] = ManifestReads.entries(table.context, path)
 
   /** What `metadata.json` keeps of the table's past. */
   final case class Metadata(table: IcebergTable) extends IcebergSource[MetadataHistory]:
-    def fetch(): MetadataHistory = Iceberg.history(table.loaded)
+    def fetch(): MetadataHistory = MetadataReads.history(table.context)
 
   /** The table's location listed, against everything its metadata names: every manifest of
     * every snapshot is read. Run only when asked for, and given up when the user moves on.
     */
   final case class StorageScan(table: IcebergTable) extends IcebergSource[StorageReport]:
-    def fetch(): StorageReport = Iceberg.storageReport(table.loaded, table.storage, Instant.now, StorageScan.OlderThan)
+    def fetch(): StorageReport = StorageReads.report(table.context, table.storage, Instant.now, StorageScan.OlderThan)
 
   object StorageScan:
     /** What Iceberg's own orphan-file action waits before it calls a file an orphan. */

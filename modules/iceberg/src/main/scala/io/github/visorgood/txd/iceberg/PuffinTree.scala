@@ -31,8 +31,8 @@ final case class PuffinFile(storage: Storage, path: String, session: Session)(va
     case pending => PuffinPanels.FileTabs.map(Tab(_, Panels.pending(pending)))
 
 final case class PuffinSource(file: PuffinFile) extends Source[PuffinFooter]:
-  def fetch(): PuffinFooter = Iceberg.puffin(file.storage, file.path, file.hints.size)
-  def failure(error: Throwable): List[String] = file.session.failure(error, file.path)
+  def fetch(): PuffinFooter = PuffinReads.footer(file.storage, file.path, file.hints.size)
+  def failure(error: Throwable): Failure = file.session.failure(error, file.path)
 
 /** What a Puffin file's tabs hold: its blobs, and its footer. */
 object PuffinPanels:

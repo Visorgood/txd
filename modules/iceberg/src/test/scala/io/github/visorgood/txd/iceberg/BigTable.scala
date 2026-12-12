@@ -93,7 +93,7 @@ object BigTable:
     DataFiles
       .builder(table.spec)
       .withPath(
-        s"${table.location}/data/$partition/$i-${java.util.UUID.nameUUIDFromBytes(BigInt(i).toByteArray)}.parquet"
+        s"${table.location}/data/$partition/$i-${java.util.UUID.nameUUIDFromBytes(BigInt(i).toByteArray).toString}.parquet"
       )
       .withPartitionPath(partition)
       .withFormat(FileFormat.PARQUET)

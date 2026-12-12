@@ -29,7 +29,7 @@ a table by path instead of a catalog — its directory or a metadata file, local
 decision 12). A table of a million files is explored without holding them: partitions are summed,
 a partition's files and a file's metrics are read when selected, and the TUI draws only what is
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
-(decision 7), so a format writes them once. 316 tests.
+(decision 7), so a format writes them once. 339 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -42,7 +42,7 @@ and read its panels as text.
 |---|---|---|
 | `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`; `Path.scala`, the catalog that is one table found by path (`PathConnector`, R13). `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
 | `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure, a line at a time on demand; `View.text`, a panel as the CLI prints it), `Last.scala` (the memo of the last few answers, which keeps a frame from rebuilding a panel). No TamboUI. |
-| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the reads: the calls into the Iceberg Java API that read a table's metadata, manifests and files. Panels and the model use Iceberg's immutable metadata types (`Schema`, `PartitionSpec`, `TypeUtil`) directly; `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces — the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
+| `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs — over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces — the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `aws` | `….txd.aws` | `AwsFailures.scala`; `S3Storage.scala`, the S3 `StorageProvider` over `S3FileIO`, for a table by path; the AWS SDK and iceberg-aws. |
 | `app` | `….txd.app` | `Main.scala`, `Cli.scala`, `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
@@ -246,10 +246,11 @@ When referring to functionality, use the use-case IDs from `README.md` (`R1`–`
 Things that have already cost time, or will.
 
 - **A big table's partitions and files are three reads, never one** (decision 6):
-  `Iceberg.partitions` (planning without metrics, summed per partition, plus Iceberg's delete
-  matching), `Iceberg.partitionFiles` (one partition, manifests pruned by `ManifestEvaluator`,
-  entries matched with a `PartitionSet`, read in `ThreadPools.getWorkerPool` with `invokeAll`, so
-  an interrupt cancels the rest), `Iceberg.fileMetrics` (one file, from its manifest). Tests that
+  `PartitionReads.partitions` (planning without metrics, summed per partition, plus Iceberg's
+  delete matching), `PartitionReads.files` (one partition, manifests pruned by
+  `ManifestEvaluator`, entries matched with a `PartitionSet`, read in the table's worker pool with
+  `invokeAll`, so an interrupt cancels the rest), `PartitionReads.metrics` (one file, from its
+  manifest). Tests that
   want every file at once use `Gathered`, in iceberg's tests — the tool itself never does.
   `ManifestReader.select` takes `data_file` field names; leaving the metrics out is what makes a
   read cheap. A reader reuses the partition struct it hands out: copy values out of it
@@ -267,8 +268,9 @@ Things that have already cost time, or will.
 - **A panel is kept for what it reads**, by identity: the node, and how each source in its
   `needs` and `feeds` stands (`PanelKey`). A node whose title or tabs read a source it does not
   name there shows a stale panel — the one rule that keeps the memo right. The memo
-  (`PanelMemo`) is carried in the state, shared by its copies, and equal to any other, so states
-  still compare as before.
+  (`PanelMemo`) is carried in the state and shared by its copies; it compares by identity, so
+  two states of one exploration are equal when their other fields are. The tabs a screen lays out
+  are kept by the screen (`Tui.Kept`), not by a global.
 - **Every cancellable load waits `Explore.Settle` (120 ms) before it reads.** A test that wants a
   load to be cancelled mid-read has to wait until the read has started, not only until the load
   is `Loading` — `ExploreSuite`'s slow catalog says when it has.
@@ -285,6 +287,17 @@ Things that have already cost time, or will.
   pool. `Session.storage` opens one per provider and properties and closes them with the
   session; a connector that opens one to look at a location closes it after. A table's own
   `FileIO` belongs to its catalog: `FileIOStorage` never closes it.
+- **A failure is a value until a panel shows it.** `Source.failure` translates what a read threw
+  into a `Failure`; the state keeps that (`Loadable.Failed`), and `Panels.failed` renders it as
+  the CLI would. A test feeds a `Failure`, and compares a panel with `Render.failure.lines` of it.
+- **Every warning fails the build** (`-Werror`). sbt 2 caches a compilation that succeeded and
+  does not print its warnings again, so a warning that did not fail it would be seen once. E235 on
+  enum cases is a false positive in Scala 3.10 and is silenced by message (`-Wconf`).
+- **Properties where examples miss.** `munit-scalacheck`: `RenderSuite` (number formatting),
+  `ExplorerProperties` (random walks over `Toy`: after any keys and answers, the selection is a
+  row, scroll is in range, every load in flight was asked for), and `PanelReadsSuite` (every
+  node of the fixture warehouse builds the same tabs from its named sources alone). Aim
+  generators at boundaries: drawn evenly, the values that broke `Render` were never drawn.
 - **Quitting does not wait for a read.** Cancelling `IO.interruptible` waits for the blocking call
   to return, and a socket read may ignore the interrupt; each fetch runs on a fiber of its own
   whose cancel is started, not awaited (`Explore.abandonable`). `ExploreSuite`'s deaf catalog
@@ -341,7 +354,7 @@ Things that have already cost time, or will.
   `iceberg-data` module; `DataTask.rows()` works with `iceberg-core` alone.
   For the *current* snapshot's files the status is not needed: `ManifestReader`'s iterator
   yields live entries only (`liveEntries()` in its source), and scan planning yields live data
-  files with the delete files that apply to each. `Iceberg.partitions` uses the second for data
+  files with the delete files that apply to each. `PartitionReads.partitions` uses the second for data
   files and reads the delete manifests directly, since planning omits a delete file that applies
   to nothing.
 - **A REST catalog sends table metadata inline.** `loadTable` returns the whole

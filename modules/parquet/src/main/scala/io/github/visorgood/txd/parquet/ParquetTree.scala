@@ -43,12 +43,12 @@ final case class ParquetFile(storage: Storage, path: String, session: Session)(v
 /** One Parquet file's footer: shared by the file, its row groups and their column chunks. */
 final case class FooterSource(file: ParquetFile) extends Source[ParquetFooter]:
   def fetch(): ParquetFooter = Parquet.footer(file.storage, file.path, file.hints.size)
-  def failure(error: Throwable): List[String] = file.session.failure(error, file.path)
+  def failure(error: Throwable): Failure = file.session.failure(error, file.path)
 
 /** One column chunk's page index: read only when the chunk is selected, a few hundred bytes. */
 final case class PageIndexSource(file: ParquetFile, chunk: ColumnChunkMeta, rowCount: Long) extends Source[PageIndex]:
   def fetch(): PageIndex = Parquet.pageIndex(file.storage, file.path, chunk, rowCount)
-  def failure(error: Throwable): List[String] = file.session.failure(error, file.path)
+  def failure(error: Throwable): Failure = file.session.failure(error, file.path)
 
 /** A place inside a Parquet file. Everything here is drawn from the one footer, and a column
   * chunk's pages from its page index.

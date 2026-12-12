@@ -50,8 +50,8 @@ class StorageSuite extends munit.FunSuite:
     )
     withStorage(keys) { (rest, _) =>
       Using.resource(Iceberg.open(rest.ref)) { catalog =>
-        val _ = Iceberg.describe(catalog, id)
-        val _ = Iceberg.describe(catalog, id)
+        val _ = Read.describe(catalog, id)
+        val _ = Read.describe(catalog, id)
       }
       assertEquals(rest.delegations.asScala.toList, List("vended-credentials", "vended-credentials"))
     }
@@ -80,7 +80,7 @@ class StorageSuite extends munit.FunSuite:
     val stale = S3Server.Keys("expired-key", "expired-secret", "expired-token")
     withStorage(vended = stale, accepted = keys) { (rest, _) =>
       Using.resource(Iceberg.open(rest.ref)) { catalog =>
-        val error = intercept[Exception](Iceberg.partitions(catalog.loadTable(id)))
+        val error = intercept[Exception](Read.partitions(catalog.loadTable(id)))
         Main.failure(error, Invocation.Describe(rest.ref, Some(TableName.parse(id.toString)))) match
           case Failure.AccessDenied("storage", detail) => assert(detail.contains("403"), detail)
           case other => fail(s"expected access denied by storage, got ${other.toString}")

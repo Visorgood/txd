@@ -22,31 +22,31 @@ object ScaleBench:
 
   def main(args: Array[String]): Unit =
     val location = args.headOption.getOrElse(sys.error("usage: ScaleBench <table location>"))
-    Using.resource(Modules.registry.connect(CatalogRef.at(location))) { catalog =>
+    val _ = Using.resource(Modules.registry.connect(CatalogRef.at(location))) { catalog =>
       val session = Session(catalog, Modules.registry)
       val table = session.open(Main.named(session, None)).asInstanceOf[IcebergTable]
       println(s"$location, heap up to ${Runtime.getRuntime.maxMemory >> 20} MiB")
 
-      val index = measured("partitions: one planning pass, summed")(Iceberg.partitions(table.loaded))
+      val index = measured("partitions: one planning pass, summed")(Read.partitions(table.loaded))
       println(
         f"  ${index.partitions.size}%,d partitions, ${index.total.dataFiles}%,d data files, " +
           f"${index.total.deleteFiles}%,d delete files, ${index.deletesOf.size}%,d data files with deletes"
       )
       val biggest = index.partitions.maxBy(_.dataFiles)
       val files = measured(s"one partition's files: ${biggest.label}")(
-        Iceberg.partitionFiles(table.loaded, biggest.key)
+        Read.partitionFiles(table.loaded, biggest.key)
       )
       val first = files.files.head
       println(f"  ${files.files.size}%,d files, from ${files.files.flatMap(_.manifest).distinct.size}%,d manifests")
       val last = files.files.filter(_.manifest == first.manifest).last
       val _ = measured("one file's metrics, the first its manifest lists for the partition")(
-        Iceberg.fileMetrics(table.loaded, first.manifest.get, biggest.key, first.path)
+        Read.fileMetrics(table.loaded, first.manifest.get, biggest.key, first.path)
       )
       val _ = measured("one file's metrics, the last")(
-        Iceberg.fileMetrics(table.loaded, last.manifest.get, biggest.key, last.path)
+        Read.fileMetrics(table.loaded, last.manifest.get, biggest.key, last.path)
       )
       val entries = measured("its manifest's entries, the Manifests node's panel")(
-        Iceberg.manifestEntries(table.loaded, first.manifest.get)
+        Read.manifestEntries(table.loaded, first.manifest.get)
       )
       println(f"  ${entries.size}%,d entries")
 

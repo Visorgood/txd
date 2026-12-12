@@ -6,10 +6,7 @@ package io.github.visorgood.txd.iceberg
 import io.github.visorgood.txd.*
 import io.github.visorgood.txd.Panels.{Shown, bars, gridOr, left, num, opt, right, single, text}
 import io.github.visorgood.txd.Section.{Facts, Grid}
-import org.apache.iceberg.types.{TypeUtil, Types}
-
-import java.util.Locale
-import scala.jdk.CollectionConverters.*
+import org.apache.iceberg.DataOperations
 
 /** What each Iceberg node's panel holds: the domain values, arranged as tabs, sections and cells.
   *
@@ -23,10 +20,12 @@ object IcebergPanels:
   /** Coloured by what the commit did: appends add, deletes remove, overwrites do both. */
   private[iceberg] def operation(name: String): Cell = Cell(
     name,
+    // Iceberg's own names for them; an operation is a string in the spec, and an engine may write
+    // one of its own.
     name match
-      case "append" => Tone.Good
-      case "delete" => Tone.Bad
-      case "overwrite" => Tone.Warn
+      case DataOperations.APPEND => Tone.Good
+      case DataOperations.DELETE => Tone.Bad
+      case DataOperations.OVERWRITE => Tone.Warn
       case _ => Tone.Accent
   )
 
@@ -54,11 +53,8 @@ object IcebergPanels:
       ) ::: layout.metadataFile.map(path => Fact("metadata file", Cell(name(path), Tone.Path))).toList ::: List(
         Fact("uuid", Cell.dim(layout.uuid)),
         Fact("last updated", Cell(Render.at(layout.lastUpdatedMs))),
-        Fact(
-          "partitioned by",
-          if spec.isUnpartitioned then Cell.dim("unpartitioned") else Cell(specFields(description))
-        ),
-        Fact("sorted by", if order.isUnsorted then Cell.dim("unsorted") else Cell(sortFields(description))),
+        Fact("partitioned by", if spec.isUnpartitioned then Cell.dim("unpartitioned") else Cell(spec.text)),
+        Fact("sorted by", if order.isUnsorted then Cell.dim("unsorted") else Cell(order.text)),
         Fact("snapshots", num(layout.snapshotCount)),
         Fact("refs", if layout.refs.isEmpty then Cell.dim("none") else Cell(layout.refs.mkString(", "), Tone.Accent))
       ) ::: layout.lastSequenceNumber.map(n => Fact("last sequence number", num(n))).toList
@@ -99,23 +95,19 @@ object IcebergPanels:
             ::: row("total size", snapshot.sizeInBytes, Cell.bytes)
         )
 
-    val identifiers = schema.identifierFieldNames.asScala.toList.sorted
+    val identifiers = schema.identifierFields
     // v3 defaults: the value a file written before the column existed reads as, and the value a
     // writer fills in when given none. Shown only for a schema that has any.
-    val defaults = TypeUtil
-      .indexById(schema.asStruct)
-      .asScala
-      .values
-      .exists(field => field.initialDefault != null || field.writeDefault != null)
+    val defaults = schema.hasDefaults
     val schemaTab = List(
       Grid(
         "SCHEMA",
-        s"schema-id ${schema.schemaId}, last column id ${layout.lastColumnId}" +
+        s"schema-id ${schema.id}, last column id ${layout.lastColumnId}" +
           (if identifiers.isEmpty then "" else s", identifier ${identifiers.mkString(", ")}"),
         List(right("ID"), left("NAME"), left("TYPE"), left("NULLABILITY")) :::
           (if defaults then List(left("INITIAL DEFAULT"), left("WRITE DEFAULT")) else Nil) :::
           List(Column("DOC", shrink = Shrink.KeepStart)),
-        schema.columns.asScala.toList.flatMap(fieldRows(_, 0, defaults))
+        schema.fields.flatMap(fieldRows(_, 0, defaults))
       )
     )
     // The id the next partition field will get, less one: it never goes back, so a field dropped
@@ -128,14 +120,14 @@ object IcebergPanels:
       else
         Grid(
           "PARTITION SPEC",
-          s"spec-id ${spec.specId}" + lastPartitionId.getOrElse(""),
+          s"spec-id ${spec.id}" + lastPartitionId.getOrElse(""),
           List(right("FIELD ID"), left("NAME"), left("TRANSFORM"), left("SOURCE")),
-          spec.fields.asScala.toList.map { field =>
+          spec.fields.map { field =>
             List(
               Cell(field.fieldId.toString, Tone.Number),
               Cell(field.name, Tone.Name),
-              Cell(field.transform.toString, Tone.Type),
-              Cell(schema.findColumnName(field.sourceId))
+              Cell(field.transform, Tone.Type),
+              Cell(field.source)
             )
           }
         )
@@ -144,17 +136,11 @@ object IcebergPanels:
       else
         Grid(
           "SORT ORDER",
-          s"order-id ${order.orderId}",
+          s"order-id ${order.id}",
           List(left("TERM"), left("DIRECTION"), left("NULLS")),
-          order.fields.asScala.toList.map { field =>
-            val source = schema.findColumnName(field.sourceId)
-            val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
-            List(
-              Cell(term, Tone.Name),
-              Cell(field.direction.toString.toLowerCase(Locale.ROOT)),
-              Cell(field.nullOrder.toString.toLowerCase(Locale.ROOT))
-            )
-          }
+          order.fields.map(field =>
+            List(Cell(field.term, Tone.Name), Cell(field.direction.label), Cell(field.nulls.label))
+          )
         )
     )
 
@@ -173,35 +159,16 @@ object IcebergPanels:
     )
 
   /** A field and, indented under it, the fields of a struct, list or map it holds. */
-  private def fieldRows(field: Types.NestedField, depth: Int, defaults: Boolean): List[List[Cell]] =
-    val fieldType = field.`type`
-    def default(value: Any) = Option(value).fold(Cell.Dash)(v => Cell(Iceberg.defaultText(fieldType, v)))
+  private def fieldRows(field: SchemaField, depth: Int, defaults: Boolean): List[List[Cell]] =
+    def default(value: Option[String]) = value.fold(Cell.Dash)(Cell(_))
     val row = List(
-      Cell(field.fieldId.toString, Tone.Number),
+      Cell(field.id.toString, Tone.Number),
       Cell("  " * depth + field.name, Tone.Name),
-      Cell(
-        if fieldType.isPrimitiveType then fieldType.toString else fieldType.typeId.toString.toLowerCase(Locale.ROOT),
-        Tone.Type
-      ),
-      if field.isRequired then Cell("required") else Cell.dim("optional")
+      Cell(field.typeName, Tone.Type),
+      if field.required then Cell("required") else Cell.dim("optional")
     ) ::: (if defaults then List(default(field.initialDefault), default(field.writeDefault)) else Nil) :::
-      List(Cell.dim(Option(field.doc).getOrElse("")))
-    val nested = if fieldType.isNestedType then fieldType.asNestedType.fields.asScala.toList else Nil
-    row :: nested.flatMap(fieldRows(_, depth + 1, defaults))
-
-  private def specFields(description: TableDescription): String =
-    description.spec.fields.asScala
-      .map(field => s"${field.transform.toString}(${description.schema.findColumnName(field.sourceId)})")
-      .mkString(", ")
-
-  private def sortFields(description: TableDescription): String =
-    description.sortOrder.fields.asScala
-      .map { field =>
-        val source = description.schema.findColumnName(field.sourceId)
-        val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
-        s"$term ${field.direction.toString.toLowerCase(Locale.ROOT)}"
-      }
-      .mkString(", ")
+      List(Cell.dim(field.doc.getOrElse("")))
+    row :: field.children.flatMap(fieldRows(_, depth + 1, defaults))
 
   // ---------------------------------------------------------------- history
 
@@ -286,7 +253,7 @@ object IcebergPanels:
     val cells = rows.map { row =>
       List(
         Cell(row.name, Tone.Accent),
-        Cell.dim(row.kind.toString.toLowerCase(Locale.ROOT)),
+        Cell.dim(row.kind.label),
         Cell(row.snapshotId.toString),
         // Unset means the table's history.expire.* property applies instead.
         row.minSnapshotsToKeep.fold(Cell.Dash)(n => Cell(n.toString, Tone.Number)),

@@ -119,7 +119,7 @@ class PathSuite extends munit.FunSuite:
       assertEquals(files.index.partitions.size, 3)
       val late = files.named("us-late.parquet")
       assertEquals(Parquet.footer(table.storage, late.path).rowCount, 300L)
-      val report = Iceberg.storageReport(table.loaded, table.storage, Instant.now, Duration.ofDays(3))
+      val report = Read.storageReport(table.loaded, table.storage, Instant.now, Duration.ofDays(3))
       assertEquals(report.orphans.map(_.path.split('/').last), Vector("00000-9-failed.parquet", "snap-0-1-failed.avro"))
       assertEquals(report.missing, Vector.empty)
       // Hadoop wrote a checksum beside every metadata file; neither lists them.
@@ -134,8 +134,8 @@ class PathSuite extends munit.FunSuite:
         case LocalFirst(local, rest) =>
           assertEquals(local, LocalStorage)
           assert(rest.isInstanceOf[FileIOStorage], rest)
-        case other => fail(s"expected local files apart, got $other")
-      val report = Iceberg.storageReport(table.loaded, table.storage, Instant.now, Duration.ofDays(3))
+        case other => fail(s"expected local files apart, got ${other.toString}")
+      val report = Read.storageReport(table.loaded, table.storage, Instant.now, Duration.ofDays(3))
       assertEquals(report.orphans.map(_.path.split('/').last), Vector("00000-9-failed.parquet", "snap-0-1-failed.avro"))
     }
   }

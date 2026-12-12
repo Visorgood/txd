@@ -3,8 +3,7 @@
 
 package io.github.visorgood.txd.iceberg
 
-import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}
-
+import java.time.{Duration, Instant}
 import java.util.Locale
 
 // Iceberg's own model (docs/architecture.md, decision 1): the values its reads produce, in its
@@ -81,8 +80,9 @@ final case class RefRow(
 
 object RefRow:
   /** Branch-first so sorting groups branches above tags. */
-  enum Kind:
-    case Branch, Tag
+  enum Kind(val label: String):
+    case Branch extends Kind("branch")
+    case Tag extends Kind("tag")
 
 /** The snapshot a table currently points at, with the running totals Iceberg keeps in its
   * summary. The totals are optional because a summary is only as complete as its writer made it.
@@ -135,17 +135,72 @@ final case class EncryptionKeyRow(keyId: String, encryptedBy: Option[String])
 
 /** The logical shape of a table (R2), with its physical shape attached (R3).
   *
-  * Iceberg's own `Schema`, `PartitionSpec` and `SortOrder` are carried as-is: we only read
-  * fields off them, so mirroring them in Scala would duplicate the spec for no gain.
+  * As values of our own, not Iceberg's `Schema`, `PartitionSpec` and `SortOrder`: only what is
+  * shown, so that two descriptions of one table are equal — Iceberg's `Schema` has no `equals` —
+  * and a description can be written out as data (`--json`, decision 7).
   */
 final case class TableDescription(
     name: String,
     layout: TableLayout,
-    schema: Schema,
-    spec: PartitionSpec,
-    sortOrder: SortOrder,
+    schema: TableSchema,
+    spec: TableSpec,
+    sortOrder: TableOrder,
     properties: Map[String, String]
 )
+
+/** The current schema: its columns, the fields of a struct, list or map under their parent, and
+  * the columns that identify a row.
+  */
+final case class TableSchema(id: Int, fields: List[SchemaField], identifierFields: List[String]):
+  /** Whether any column has a v3 default: only then are defaults shown. */
+  def hasDefaults: Boolean =
+    def any(fields: List[SchemaField]): Boolean =
+      fields.exists(field => field.initialDefault.isDefined || field.writeDefault.isDefined || any(field.children))
+    any(fields)
+
+/** A column. `typeName` is Iceberg's own spelling: `long`, `decimal(9, 2)`, `struct`. */
+final case class SchemaField(
+    id: Int,
+    name: String,
+    typeName: String,
+    required: Boolean,
+    /** v3: what a file written before the column existed reads as. */
+    initialDefault: Option[String],
+    /** v3: what a writer fills in when given no value. */
+    writeDefault: Option[String],
+    doc: Option[String],
+    children: List[SchemaField]
+)
+
+/** A partition spec: its fields in order; none for an unpartitioned table. */
+final case class TableSpec(id: Int, fields: List[SpecField]):
+  def isUnpartitioned: Boolean = fields.isEmpty
+
+  /** `day(event_ts), identity(country)`: every field, its transform spelled out. */
+  def text: String = fields.map(field => s"${field.transform}(${field.source})").mkString(", ")
+
+/** A field of a spec: its id, its name, and the transform of which source column. */
+final case class SpecField(fieldId: Int, name: String, transform: String, source: String)
+
+/** A sort order: its fields in order; none for an unsorted table. */
+final case class TableOrder(id: Int, fields: List[OrderField]):
+  def isUnsorted: Boolean = fields.isEmpty
+
+  /** `event_ts desc nulls last, country asc nulls first`. */
+  def text: String = fields.map(_.text).mkString(", ")
+
+/** A field of a sort order: the column, or a transform of it, then which way and where nulls go. */
+final case class OrderField(term: String, direction: OrderField.Direction, nulls: OrderField.Nulls):
+  def text: String = s"$term ${direction.label} ${nulls.label}"
+
+object OrderField:
+  enum Direction(val label: String):
+    case Asc extends Direction("asc")
+    case Desc extends Direction("desc")
+
+  enum Nulls(val label: String):
+    case First extends Nulls("nulls first")
+    case Last extends Nulls("nulls last")
 
 /** What a content file holds (R6).
   *
@@ -154,23 +209,13 @@ final case class TableDescription(
   * own here because everything about it differs: it targets one data file, it is a blob inside
   * a larger file, and the snapshot summary counts it apart (`added-dvs`).
   */
-enum Content:
-  case Data, PositionDeletes, DeletionVector, EqualityDeletes
+enum Content(val label: String, val tag: String):
+  case Data extends Content("data", "data")
+  case PositionDeletes extends Content("position deletes", "pos")
+  case DeletionVector extends Content("deletion vector", "dv")
+  case EqualityDeletes extends Content("equality deletes", "eq")
 
   def isDelete: Boolean = this != Data
-
-  /** As the snapshot history tags them: `dv`, `pos`, `eq`. */
-  def tag: String = this match
-    case Data => "data"
-    case PositionDeletes => "pos"
-    case DeletionVector => "dv"
-    case EqualityDeletes => "eq"
-
-  def label: String = this match
-    case Data => "data"
-    case PositionDeletes => "position deletes"
-    case DeletionVector => "deletion vector"
-    case EqualityDeletes => "equality deletes"
 
 /** Which partition a content file belongs to: a spec, and the tuple of values under it.
   *
@@ -247,15 +292,14 @@ final case class PartitionTuple(values: Vector[Any])
 object PartitionTuple:
   val empty: PartitionTuple = PartitionTuple(Vector.empty)
 
-/** A partition (R7): what the live files that share one tuple under one spec add up to.
+/** What some live files add up to: one file's, a partition's, the table's.
   *
-  * Partitions are not stored anywhere in Iceberg — this is the grouping its `partitions`
-  * metadata table performs, done while planning, without keeping the files. Deletion vectors
-  * are counted apart from position-delete files, as the snapshot summary counts them.
+  * A value with an empty element and an associative `|+|` — a monoid, in the algebra's words —
+  * so a partition's totals are its files' combined, and the table's its partitions' combined, by
+  * the same operation. Written by hand: one instance does not need cats' `Monoid`, and the laws
+  * are tested as properties (`IcebergProperties`).
   */
-final case class PartitionSummary(
-    key: PartitionKey,
-    values: List[PartitionValue],
+final case class PartitionTotals(
     dataFiles: Int,
     recordCount: Long,
     dataSizeInBytes: Long,
@@ -268,6 +312,31 @@ final case class PartitionSummary(
     equalityDeletes: Long
 ):
   def deleteFiles: Int = positionDeleteFiles + deletionVectors + equalityDeleteFiles
+
+  def |+|(other: PartitionTotals): PartitionTotals =
+    PartitionTotals(
+      dataFiles + other.dataFiles,
+      recordCount + other.recordCount,
+      dataSizeInBytes + other.dataSizeInBytes,
+      positionDeleteFiles + other.positionDeleteFiles,
+      deletionVectors + other.deletionVectors,
+      equalityDeleteFiles + other.equalityDeleteFiles,
+      positionDeletes + other.positionDeletes,
+      equalityDeletes + other.equalityDeletes
+    )
+
+object PartitionTotals:
+  val empty: PartitionTotals = PartitionTotals(0, 0L, 0L, 0, 0, 0, 0L, 0L)
+
+/** A partition (R7): what the live files that share one tuple under one spec add up to.
+  *
+  * Partitions are not stored anywhere in Iceberg — this is the grouping its `partitions`
+  * metadata table performs, done while planning, without keeping the files. Deletion vectors
+  * are counted apart from position-delete files, as the snapshot summary counts them.
+  */
+final case class PartitionSummary(key: PartitionKey, values: List[PartitionValue], totals: PartitionTotals):
+  // The totals' fields read as the summary's own: `summary.dataFiles`.
+  export totals.*
 
   /** `country=US/event_ts_day=2026-09-07`, unescaped: for reading, not for telling apart. */
   def label: String =
@@ -306,19 +375,12 @@ final case class PartitionIndex(
   /** More than one spec has live files, so a partition's path alone does not say which. */
   lazy val isEvolved: Boolean = partitions.map(_.key.specId).distinct.size > 1
 
-  /** The whole table, summed the way each partition is. */
+  /** The whole table, summed the way each partition is: one fold of the partitions' totals. */
   lazy val total: PartitionSummary =
     PartitionSummary(
-      key = PartitionKey(-1, PartitionTuple.empty),
-      values = Nil,
-      dataFiles = partitions.map(_.dataFiles).sum,
-      recordCount = partitions.map(_.recordCount).sum,
-      dataSizeInBytes = partitions.map(_.dataSizeInBytes).sum,
-      positionDeleteFiles = partitions.map(_.positionDeleteFiles).sum,
-      deletionVectors = partitions.map(_.deletionVectors).sum,
-      equalityDeleteFiles = partitions.map(_.equalityDeleteFiles).sum,
-      positionDeletes = partitions.map(_.positionDeletes).sum,
-      equalityDeletes = partitions.map(_.equalityDeletes).sum
+      PartitionKey(-1, PartitionTuple.empty),
+      Nil,
+      partitions.foldLeft(PartitionTotals.empty)(_ |+| _.totals)
     )
 
 /** One partition's live files, read when it is opened: data files first, then delete files,
@@ -360,11 +422,9 @@ final case class ManifestRow(
   def isDelete: Boolean = content == ManifestRow.Content.Deletes
 
 object ManifestRow:
-  enum Content:
-    case Data, Deletes
-    def label: String = this match
-      case Data => "data"
-      case Deletes => "deletes"
+  enum Content(val label: String):
+    case Data extends Content("data")
+    case Deletes extends Content("deletes")
 
 /** A partition field's range across one manifest's files. */
 final case class FieldSummary(
@@ -400,15 +460,12 @@ object ManifestEntryRow:
     * which only Iceberg's reader opens, and which says no more than that the file is live;
     * `Unknown` for a status code the spec does not have.
     */
-  enum Status:
-    case Existing, Added, Deleted, Live
-    case Unknown(code: Option[Long])
-    def label: String = this match
-      case Existing => "existing"
-      case Added => "added"
-      case Deleted => "deleted"
-      case Live => "live"
-      case Unknown(code) => s"status ${code.fold("?")(_.toString)}"
+  enum Status(val label: String):
+    case Existing extends Status("existing")
+    case Added extends Status("added")
+    case Deleted extends Status("deleted")
+    case Live extends Status("live")
+    case Unknown(code: Option[Long]) extends Status(s"status ${code.fold("?")(_.toString)}")
 
 /** A snapshot's manifest list. */
 final case class ManifestList(snapshotId: Long, location: Option[String], manifests: Vector[ManifestRow])
@@ -470,11 +527,9 @@ final case class StatisticsFileRef(
 
 object StatisticsFileRef:
   /** Puffin sketches for a snapshot, or a partition statistics table. */
-  enum Kind:
-    case Statistics, PartitionStatistics
-    def label: String = this match
-      case Statistics => "statistics"
-      case PartitionStatistics => "partition statistics"
+  enum Kind(val label: String):
+    case Statistics extends Kind("statistics")
+    case PartitionStatistics extends Kind("partition statistics")
 
 final case class MetadataLogRow(timestampMs: Long, file: String)
 
@@ -487,21 +542,18 @@ final case class MetadataLogRow(timestampMs: Long, file: String)
 final case class SnapshotLogRow(timestampMs: Long, snapshotId: Long, move: SnapshotLogRow.Move)
 
 object SnapshotLogRow:
-  enum Move:
+  enum Move(val label: String):
     /** The log's first entry: nothing before it to move from. */
-    case First
-    case Commit, Rollback, Jump, Unknown
-    def label: String = this match
-      case First => "first"
-      case Commit => "commit"
-      case Rollback => "rollback"
-      case Jump => "jump"
-      case Unknown => "unknown"
+    case First extends Move("first")
+    case Commit extends Move("commit")
+    case Rollback extends Move("rollback")
+    case Jump extends Move("jump")
+    case Unknown extends Move("unknown")
 
 final case class SchemaVersion(schemaId: Int, isCurrent: Boolean, fieldCount: Int, changes: List[String])
 
 /** A partition spec or a sort order, by id, as `describe` spells its fields. */
-final case class VersionRow(id: Int, fields: String, isDefault: Boolean)
+final case class VersionRow(id: Int, fields: Option[String], isDefault: Boolean)
 
 /** A Puffin file of statistics — sketches of distinct values, say — for one snapshot. */
 final case class StatisticsRow(
@@ -520,7 +572,19 @@ final case class PartitionStatisticsRow(snapshotId: Long, path: String, size: Lo
 final case class StoredFile(path: String, size: Long, modifiedMs: Option[Long])
 
 /** A file the metadata names, and which part of the metadata names it. */
-final case class NamedFile(kind: String, path: String)
+final case class NamedFile(kind: NamedFile.Kind, path: String)
+
+object NamedFile:
+  /** What names a file, in the order the report lists them: the metadata first, the data last. */
+  enum Kind(val label: String):
+    case Metadata extends Kind("metadata")
+    case VersionHint extends Kind("version hint")
+    case ManifestList extends Kind("manifest list")
+    case Manifest extends Kind("manifest")
+    case Statistics extends Kind("statistics")
+    case PartitionStatistics extends Kind("partition statistics")
+    case Data extends Kind("data")
+    case Deletes extends Kind("deletes")
 
 /** The table's location as storage has it, against every file its metadata names (R16).
   *
@@ -547,6 +611,106 @@ final case class StorageReport(
       */
     mismatched: Vector[(StoredFile, NamedFile)]
 )
+
+object StorageReport:
+
+  /** The listing of `location` against the files the metadata names: the report, with no read.
+    *
+    * Pure, so every way the two can disagree is tested without a store. One pass over the
+    * listing, which may be long: each file is counted and dropped unless the report shows it.
+    * A file named twice keeps the kind it was first named as. A version hint is named only where
+    * it is: only a Hadoop table has one, and its absence is not a missing file.
+    */
+  def compare(
+      location: String,
+      named: Vector[NamedFile],
+      versionHint: Option[String],
+      listed: Iterator[StoredFile],
+      now: Instant,
+      olderThan: Duration
+  ): StorageReport =
+    val prefix = StorageLocation(location).path.stripSuffix("/") + "/"
+    val byPath = named.reverseIterator.map(file => StorageLocation(file.path).path -> file).toMap
+    val hint = versionHint.map(StorageLocation(_).path)
+    val cutoff = now.minus(olderThan).toEpochMilli
+    val tally = listed.foldLeft(Tally.empty) { (tally, file) =>
+      val at = StorageLocation(file.path)
+      val counted = tally.copy(paths = tally.paths + at.path, count = tally.count + 1, bytes = tally.bytes + file.size)
+      byPath.get(at.path) match
+        case Some(found) if !StorageLocation(found.path).sameStore(at) =>
+          counted.copy(mismatched = counted.mismatched :+ (file -> found))
+        case Some(_) => counted.named(file)
+        case None if hint.contains(at.path) => counted.named(file)
+        case None if file.modifiedMs.forall(_ < cutoff) => counted.copy(orphans = counted.orphans :+ file)
+        case None => counted.copy(recent = counted.recent :+ file)
+    }
+    StorageReport(
+      location = location,
+      olderThanMs = olderThan.toMillis,
+      checkedAtMs = now.toEpochMilli,
+      listed = tally.count,
+      listedBytes = tally.bytes,
+      referenced = tally.referenced,
+      referencedBytes = tally.referencedBytes,
+      orphans = tally.orphans.sortBy(_.path),
+      recent = tally.recent.sortBy(_.path),
+      missing = byPath.toVector
+        .collect { case (path, file) if path.startsWith(prefix) && !tally.paths(path) => file }
+        .sortBy(file => (file.kind.ordinal, file.path)),
+      outside = byPath.toVector.collect { case (path, file) if !path.startsWith(prefix) => file }.sortBy(_.path),
+      mismatched = tally.mismatched
+    )
+
+  /** What the pass over the listing keeps: every path, for what is missing; counts; and the files
+    * the report lists one by one.
+    */
+  private final case class Tally(
+      paths: Set[String],
+      count: Int,
+      bytes: Long,
+      referenced: Int,
+      referencedBytes: Long,
+      orphans: Vector[StoredFile],
+      recent: Vector[StoredFile],
+      mismatched: Vector[(StoredFile, NamedFile)]
+  ):
+    def named(file: StoredFile): Tally =
+      copy(referenced = referenced + 1, referencedBytes = referencedBytes + file.size)
+
+  private object Tally:
+    val empty: Tally = Tally(Set.empty, 0, 0L, 0, 0L, Vector.empty, Vector.empty, Vector.empty)
+
+/** A file's location taken apart, so two spellings of one file compare equal.
+  *
+  * `/tmp/wh/t`, `file:/tmp/wh/t` and `file:///tmp/wh/t` are one local file; `s3a://` and `s3n://`
+  * are Hadoop's names for `s3://`.
+  */
+private[iceberg] final case class StorageLocation(scheme: String, authority: String, path: String):
+  def sameStore(other: StorageLocation): Boolean = scheme == other.scheme && authority == other.authority
+
+private[iceberg] object StorageLocation:
+  /** Compiled once: a storage scan makes a location of every file it lists. */
+  private val Slashes = java.util.regex.Pattern.compile("/{2,}")
+
+  def apply(location: String): StorageLocation =
+    val (scheme, rest) =
+      if location.startsWith("file:") then ("file", location.stripPrefix("file:").replaceFirst("^//", ""))
+      else
+        val at = location.indexOf("://")
+        if at > 0 then (location.take(at).toLowerCase(Locale.ROOT), location.drop(at + 1))
+        else ("file", location)
+    val (authority, path) =
+      if scheme == "file" then ("", rest)
+      else
+        val withoutSlashes = rest.stripPrefix("//")
+        val end = withoutSlashes.indexOf('/')
+        if end < 0 then (withoutSlashes, "/") else (withoutSlashes.take(end), withoutSlashes.drop(end))
+    val normalised = if scheme == "s3a" || scheme == "s3n" then "s3" else scheme
+    new StorageLocation(
+      normalised,
+      authority,
+      if path.contains("//") then Slashes.matcher(path).replaceAll("/") else path
+    )
 
 // ---------------------------------------------------------------- Puffin
 

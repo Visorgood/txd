@@ -139,11 +139,14 @@ class ExplorerSuite extends munit.FunSuite:
   }
 
   test("a failed listing shows the failure in the panel, and marks the node") {
-    val failure = List("error: namespace not found: prod.events")
+    val failure = Failure.NamespaceNotFound("prod.events", Toy.ref)
     val failed =
       Explorer.update(atEvents, Msg.Loaded(Listing(session, Namespace.parse("prod.events")), Left(failure)))._1
-    assertEquals(lines(failed.panel), failure)
-    assertEquals(failed.panel.tabs.head.sections, List(Section.Text(List(List(Cell(failure.head, Tone.Bad))))))
+    assertEquals(lines(failed.panel), Render.failure.lines(failure))
+    assertEquals(
+      failed.panel.tabs.head.sections,
+      List(Section.Text(Render.failure.lines(failure).map(line => List(Cell(line, Tone.Bad)))))
+    )
     assertEquals(failed.children(events), Nil)
     assertEquals(failed.status(events), Some(Loadable.Failed(failure)))
   }
@@ -172,14 +175,14 @@ class ExplorerSuite extends munit.FunSuite:
   }
 
   test("a table that cannot be opened says why, in its panel and in the tree") {
-    val failure = List("error: table not found: prod.events.clicks")
+    val failure = Failure.TableNotFound("prod.events.clicks", Toy.ref)
     val (state, _) = run(atEvents, Msg.Pressed(Key.Down), Msg.Loaded(opened(clicksName), Left(failure)))
-    assertEquals(lines(state.panel), failure)
+    assertEquals(lines(state.panel), Render.failure.lines(failure))
     assertEquals(state.status(clicks), Some(Loadable.Failed(failure)))
   }
 
   test("a table that could not be opened is opened again when the selection comes back to it") {
-    val failure = List("error: cannot reach the catalog")
+    val failure = Failure.CatalogUnreachable(Toy.ref.location, "connection refused")
     val (failed, _) = run(atEvents, Msg.Pressed(Key.Down), Msg.Loaded(opened(clicksName), Left(failure)))
     val (away, _) = run(failed, Msg.Pressed(Key.Down))
     assertEquals(away.loads(opened(clicksName)), Some(Loadable.Failed(failure)), "kept while away: the tree marks it")
@@ -189,7 +192,7 @@ class ExplorerSuite extends munit.FunSuite:
   }
 
   test("another load answering does not retry a failure: one that keeps failing would be read in a loop") {
-    val failure = List("error: cannot reach the catalog")
+    val failure = Failure.CatalogUnreachable(Toy.ref.location, "connection refused")
     val (failed, _) = run(atEvents, Msg.Pressed(Key.Down), Msg.Loaded(opened(clicksName), Left(failure)))
     val (_, cmds) = run(failed, Msg.Loaded(Listing(session, Namespace.parse("staging")), Right(Nil)))
     assertEquals(cmds, Nil)
@@ -317,12 +320,12 @@ class ExplorerSuite extends munit.FunSuite:
   }
 
   test("a file its format cannot read is marked, and only the format's tabs say why") {
-    val failure = List("error: cannot read from storage")
+    val failure = Failure.StorageUnreadable("disk on fire")
     val (onBlocks, _) = select(file("a.blk"), atFiles)
     val (broken, _) = run(onBlocks, Msg.Loaded(blocks.index, Left(failure)))
     assertEquals(broken.status(file("a.blk")), Some(Loadable.Failed(failure)))
     assertEquals(broken.panel.tabs.map(_.name), List("File", "Blocks", "Index"))
-    assertEquals(lines(broken.panel, 1), failure)
+    assertEquals(lines(broken.panel, 1), Render.failure.lines(failure))
     assertEquals(lines(broken.panel, 0), List("a.blk"))
   }
 
@@ -543,7 +546,7 @@ class ExplorerSuite extends munit.FunSuite:
   }
 
   test("r retries a failure, with the panel in focus too; a load on its way is left to answer") {
-    val failure = List("error: cannot read from storage")
+    val failure = Failure.StorageUnreadable("disk on fire")
     val (onBlocks, _) = select(file("a.blk"), atFiles)
     val (broken, _) = run(onBlocks, Msg.Loaded(blocks.index, Left(failure)), Msg.Pressed(Key.NextTab))
     val (retried, cmds) = run(broken, Msg.Pressed(Key.Char('r')))

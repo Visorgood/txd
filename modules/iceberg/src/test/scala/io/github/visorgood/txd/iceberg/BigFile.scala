@@ -8,7 +8,7 @@ import org.apache.iceberg.data.parquet.GenericParquetWriter
 import org.apache.iceberg.data.{GenericRecord, Record}
 import org.apache.iceberg.parquet.Parquet as IcebergParquet
 import org.apache.iceberg.types.Types
-import org.apache.iceberg.{PartitionSpec, Schema, Table, TableProperties}
+import org.apache.iceberg.{PartitionSpec, Schema, SnapshotChanges, Table, TableProperties}
 
 import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
@@ -48,7 +48,7 @@ object BigFile:
         val started = System.nanoTime
         val columns = rest.headOption.fold(11)(_.toInt)
         val table = create(Files.createDirectories(path), megabytes.toLong, rowGroupMegabytes.toLong, columns)
-        val file = table.currentSnapshot.addedDataFiles(table.io).asScala.head
+        val file = SnapshotChanges.builderFor(table).snapshot(table.currentSnapshot).build().addedDataFiles.asScala.head
         println(
           s"${file.location}: ${file.fileSizeInBytes >> 20} MiB, ${file.recordCount} rows, " +
             s"${file.splitOffsets.size} row groups, ${(System.nanoTime - started) / 1_000_000} ms"

@@ -168,14 +168,14 @@ class IcebergParquetSuite extends munit.FunSuite:
     def opened(id: org.apache.iceberg.catalog.TableIdentifier) =
       IcebergTable(IcebergTableRef(TableName.parse(id.toString), catalog.loadTable(id)), session)
     val pageviews = opened(Warehouse.parquet)
-    val partitionStats = Iceberg.history(pageviews.loaded).statisticsFiles.head
+    val partitionStats = Read.history(pageviews.loaded).statisticsFiles.head
     pageviews.open(partitionStats.format, partitionStats.path, pageviews.metadataHints(partitionStats.size)) match
       case Some(file: ParquetFile) =>
         // One row per partition: the table has three.
         assertEquals(Parquet.footer(file.storage, file.path, file.hints.size).rowCount, 3L)
       case other => fail(s"not opened as Parquet: ${other.toString}")
     val raw = opened(Warehouse.evolved)
-    val sketches = Iceberg.history(raw.loaded).statisticsFiles.head
+    val sketches = Read.history(raw.loaded).statisticsFiles.head
     assert(
       raw.open(sketches.format, sketches.path, raw.metadataHints(sketches.size)).exists(_.isInstanceOf[PuffinFile])
     )

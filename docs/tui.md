@@ -58,7 +58,7 @@ first. What a terminal does badly — fine charts, very wide tables — is a cos
 **TamboUI, immediate mode only.** TamboUI draws widgets into a buffer and diffs it onto the
 terminal. Its higher layers (`TuiRunner`, the Toolkit DSL, CSS) are not used: the event loop,
 the state and the threads are ours, written with Cats Effect and fs2. TamboUI is a Java library,
-but the Java is confined to `Tui.scala`, the way the Iceberg API is confined to `Iceberg.scala`.
+but the Java is confined to `Tui.scala`, the way the Iceberg API is confined to the iceberg module's reads.
 
 ## The libraries considered
 
@@ -193,7 +193,7 @@ Rules the loop keeps:
   footer, and its tabs before, after and instead of the footer.
 - `PanelsSuite` (`iceberg`) — what Iceberg's panels say, built from the fixture's real files.
 - `FilesSuite` (`iceberg`), `ParquetSuite` (`parquet`) — the reads below a table:
-  `Iceberg.partitions`, `partitionFiles` and `fileMetrics`, and `Parquet.footer` on a file
+  `PartitionReads.partitions`, `files` and `metrics`, and `Parquet.footer` on a file
   parquet-hadoop writes there.
 - `IcebergParquetSuite` (`app`) — Iceberg's files read as Parquet: what the manifests record
   agrees with what the footers say.

@@ -70,7 +70,8 @@ object ParquetPanels:
         Fact("leaf columns", num(footer.columns.size)),
         Fact(
           "encryption",
-          if footer.encryption == "unencrypted" then Cell.dim(footer.encryption) else Cell(footer.encryption, Tone.Warn)
+          if footer.encryption == Encryption.Unencrypted then Cell.dim(footer.encryption.label)
+          else Cell(footer.encryption.label, Tone.Warn)
         )
       )
     )

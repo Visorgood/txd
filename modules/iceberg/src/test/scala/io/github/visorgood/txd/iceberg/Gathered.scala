@@ -52,10 +52,10 @@ object Gathered:
   def of(catalog: Catalog, id: TableIdentifier): Gathered = of(catalog.loadTable(id))
 
   def of(table: Table): Gathered =
-    val index = Iceberg.partitions(table)
-    val partitions = index.partitions.map(p => p.key -> Iceberg.partitionFiles(table, p.key)).toMap
+    val index = Read.partitions(table)
+    val partitions = index.partitions.map(p => p.key -> Read.partitionFiles(table, p.key)).toMap
     val metrics = for
       summary <- index.partitions
       file <- partitions(summary.key).files
-    yield file.path -> Iceberg.fileMetrics(table, file.manifest.get, summary.key, file.path)
+    yield file.path -> Read.fileMetrics(table, file.manifest.get, summary.key, file.path)
     Gathered(index, partitions, metrics.toMap)

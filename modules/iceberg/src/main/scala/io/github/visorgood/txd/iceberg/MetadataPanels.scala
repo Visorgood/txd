@@ -308,7 +308,7 @@ object MetadataPanels:
         }
       }
     )
-    def versions(title: String, rows: List[VersionRow], marker: String) = Grid(
+    def versions(title: String, rows: List[VersionRow], marker: String, none: String) = Grid(
       title,
       "",
       List(right("ID"), left(""), Column("FIELDS", shrink = Shrink.KeepStart)),
@@ -316,7 +316,7 @@ object MetadataPanels:
         List(
           Cell(row.id.toString, Tone.Number),
           if row.isDefault then Cell(marker, Tone.Accent) else Cell(""),
-          Cell(row.fields, if row.fields == "unpartitioned" || row.fields == "unsorted" then Tone.Dim else Tone.Plain)
+          row.fields.fold(Cell.dim(none))(Cell(_))
         )
       )
     )
@@ -361,8 +361,8 @@ object MetadataPanels:
           List(current, files, moves),
           List(schemas),
           List(
-            versions("PARTITION SPECS", history.specs, "default"),
-            versions("SORT ORDERS", history.sortOrders, "default")
+            versions("PARTITION SPECS", history.specs, "default", "unpartitioned"),
+            versions("SORT ORDERS", history.sortOrders, "default", "unsorted")
           ),
           List(statistics, partitionStatistics)
         )
@@ -405,8 +405,8 @@ object MetadataPanels:
   val StorageTabs: List[String] = List("Summary", "Orphans", "Missing", "Other")
 
   def storage(report: StorageReport): List[Tab] =
-    val root = Iceberg.StorageLocation(report.location).path.stripSuffix("/") + "/"
-    def relative(path: String) = Iceberg.StorageLocation(path).path.stripPrefix(root)
+    val root = StorageLocation(report.location).path.stripSuffix("/") + "/"
+    def relative(path: String) = StorageLocation(path).path.stripPrefix(root)
     // Under the location, by directory and name: orphans have no partition to say where they are.
     def directory(path: String) =
       val dir = relative(path).split('/').init.mkString("/")
@@ -491,13 +491,16 @@ object MetadataPanels:
       report.missing.iterator
         .take(Panels.Shown)
         .toList
-        .map(file => List(Cell(file.kind, Tone.Bad), directory(file.path), Cell(name(file.path), Tone.Path)))
+        .map(file => List(Cell(file.kind.label, Tone.Bad), directory(file.path), Cell(name(file.path), Tone.Path)))
     )
     val outside = gridOr("none")(
       "OUTSIDE THE LOCATION",
       Panels.shown(report.outside.size, "named under another prefix, which this listing does not cover"),
       List(left("NAMED AS"), Column("PATH", shrink = Shrink.KeepEnd)),
-      report.outside.iterator.take(Panels.Shown).toList.map(file => List(Cell(file.kind), Cell(file.path, Tone.Path)))
+      report.outside.iterator
+        .take(Panels.Shown)
+        .toList
+        .map(file => List(Cell(file.kind.label), Cell(file.path, Tone.Path)))
     )
     val mismatched = gridOr("none")(
       "OTHER SPELLING",

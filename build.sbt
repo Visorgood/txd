@@ -130,6 +130,8 @@ lazy val root = (project in file("."))
 lazy val common = Seq(
   libraryDependencies ++= Seq(
     "org.scalameta"      %% "munit"                  % "1.3.6"  % Test,
+    // Property tests: ScalaCheck generators and `forAll`, as munit suites.
+    "org.scalameta"      %% "munit-scalacheck"       % "1.3.1"  % Test,
     "org.typelevel"      %% "munit-cats-effect"      % "2.2.1"  % Test
   ),
   scalacOptions ++= Seq(
@@ -139,6 +141,13 @@ lazy val common = Seq(
     // One flag for every -W setting the compiler has: unused, value-discard, safe-init,
     // nonunit-statement, shadow and the rest. Replaces a hand-kept list, and makes a new
     // compiler version contribute its new warnings without an edit here.
-    "-Wall"
+    "-Wall",
+    // E235, "Catching everything can lead to unexpected behavior", fires on the last case of
+    // every enum that lists several on one line (`case Tree, Panel`): a false positive in 3.10.
+    // A real `catch case _: Throwable` still warns, with a message of its own.
+    "-Wconf:msg=Catching everything:s",
+    // Every warning fails the build. sbt 2 caches a compilation that succeeded, warnings and all,
+    // and does not print them again: a warning that does not fail it is seen once, then never.
+    "-Werror"
   )
 )

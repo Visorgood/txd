@@ -110,4 +110,7 @@ class CatalogSuite extends munit.FunSuite:
     assertEquals((opened, closed), (2, 0))
     session.close()
     assertEquals(closed, 2)
+    // A read abandoned on quitting may still ask: it is refused, not handed a client nobody closes.
+    val _ = intercept[FailureException](session.storage("mem://a/t3"))
+    assertEquals((opened, closed), (2, 2))
   }

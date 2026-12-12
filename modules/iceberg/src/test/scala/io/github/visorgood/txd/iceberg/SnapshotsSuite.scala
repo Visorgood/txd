@@ -9,7 +9,7 @@ import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
 
-/** Tests `Iceberg.snapshots` and the history panel `snapshots` prints — R4. */
+/** Tests `MetadataReads.snapshots` and the history panel `snapshots` prints — R4. */
 class SnapshotsSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -111,7 +111,7 @@ class SnapshotsSuite extends munit.FunSuite:
   // -- against a real catalog ------------------------------------------------
 
   warehouse.test("history is newest first and links each commit to its parent") { fixture =>
-    val rows = Iceberg.snapshots(fixture.catalog, Warehouse.configured)
+    val rows = Read.snapshots(fixture.catalog, Warehouse.configured)
 
     assertEquals(rows.size, 2)
     val List(newest, oldest) = rows: @unchecked
@@ -121,7 +121,7 @@ class SnapshotsSuite extends munit.FunSuite:
   }
 
   warehouse.test("per-commit deltas are the commit's own, not the running total") { fixture =>
-    val List(newest, oldest) = Iceberg.snapshots(fixture.catalog, Warehouse.configured): @unchecked
+    val List(newest, oldest) = Read.snapshots(fixture.catalog, Warehouse.configured): @unchecked
     // The fixture appends 2 files then 3. The totals would be 2 and 5.
     assertEquals(oldest.addedFiles, Some(2L))
     assertEquals(newest.addedFiles, Some(3L))
@@ -129,14 +129,14 @@ class SnapshotsSuite extends munit.FunSuite:
   }
 
   warehouse.test("each ref lands on the snapshot it points at, not on the newest") { fixture =>
-    val List(newest, oldest) = Iceberg.snapshots(fixture.catalog, Warehouse.configured): @unchecked
+    val List(newest, oldest) = Read.snapshots(fixture.catalog, Warehouse.configured): @unchecked
     // main followed the second commit; the branch and the tag were pinned to the first.
     assertEquals(newest.refs, List("main"))
     assertEquals(oldest.refs, List(Warehouse.backfillBranch, Warehouse.weeklyTag))
   }
 
   warehouse.test("a delete under merge-on-read shows what it deleted, not a blank row") { fixture =>
-    val List(update, delete, append) = Iceberg.snapshots(fixture.catalog, Warehouse.lineage): @unchecked
+    val List(update, delete, append) = Read.snapshots(fixture.catalog, Warehouse.lineage): @unchecked
 
     assertEquals(append.operation, "append")
     assertEquals(append.deletes, DeleteChanges.none)
@@ -162,5 +162,5 @@ class SnapshotsSuite extends munit.FunSuite:
   }
 
   warehouse.test("a table that was never written to has no snapshots") { fixture =>
-    assertEquals(Iceberg.snapshots(fixture.catalog, Warehouse.plain), Nil)
+    assertEquals(Read.snapshots(fixture.catalog, Warehouse.plain), Nil)
   }

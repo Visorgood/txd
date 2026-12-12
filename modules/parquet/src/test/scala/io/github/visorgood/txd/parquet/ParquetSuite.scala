@@ -92,7 +92,7 @@ class ParquetSuite extends munit.FunSuite:
 
   test("the writer names itself") {
     assert(footer.createdBy.exists(_.startsWith("parquet-mr")), footer.createdBy)
-    assertEquals(footer.encryption, "unencrypted")
+    assertEquals(footer.encryption, Encryption.Unencrypted)
   }
 
   test("a file that is not there fails with what the storage threw") {

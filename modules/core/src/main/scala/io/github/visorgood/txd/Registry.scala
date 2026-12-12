@@ -56,17 +56,26 @@ final class Session(val catalog: CatalogConnection, val registry: Registry) exte
   /** One store per provider and properties: a table opened again reads through the same client. */
   private val stores = java.util.concurrent.ConcurrentHashMap[(StorageProvider, Map[String, String]), Storage]()
 
+  /** Set before the stores are closed: a read abandoned on quitting may still ask for one. */
+  private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+
   def ref: CatalogRef = catalog.ref
 
-  /** Resolves a name and opens it with the format its reference names. */
+  /** Resolves a name, and takes the table its catalog opened, or opens it with the format its
+    * reference names.
+    */
   def open(table: TableName): TableReader =
     val tableRef = catalog.resolve(table)
-    val format = registry
-      .tableFormat(tableRef.format)
-      .getOrElse(
-        throw FailureException(Failure.Unsupported("table format", tableRef.format, registry.tableFormats.map(_.name)))
-      )
-    format.open(tableRef, this)
+    tableRef.preopened(this).getOrElse {
+      val format = registry
+        .tableFormat(tableRef.format)
+        .getOrElse(
+          throw FailureException(
+            Failure.Unsupported("table format", tableRef.format, registry.tableFormats.map(_.name))
+          )
+        )
+      format.open(tableRef.located, this)
+    }
 
   /** A store for a location, by its scheme, opened with the catalog's properties and the ones
     * given — what the catalog vended for a table, its [[TableRef.properties]].
@@ -83,15 +92,26 @@ final class Session(val catalog: CatalogConnection, val registry: Registry) exte
       .getOrElse(
         throw FailureException(Failure.Unsupported("storage for", s"$scheme://", registry.storages.flatMap(_.schemes)))
       )
-    val merged = ref.properties ++ properties
-    stores.computeIfAbsent((provider, merged), _ => provider.open(merged))
+    val key = (provider, ref.properties ++ properties)
+    if closed.get then throw Session.closed
+    val store = stores.computeIfAbsent(key, _ => provider.open(key._2))
+    // Closed while this was opening it: whichever of the two takes it out of the map closes it.
+    if closed.get then
+      if stores.remove(key, store) then store.close()
+      throw Session.closed
+    store
 
-  /** Closes every store this session opened. */
+  /** Closes every store this session opened; a store asked for after this is refused. */
   def close(): Unit =
-    val opened = stores.values.asScala.toList
-    stores.clear()
-    opened.foreach(_.close())
+    closed.set(true)
+    stores.keySet.asScala.toList.foreach(key => Option(stores.remove(key)).foreach(_.close()))
 
-  /** What went wrong, in the words the CLI would use for the same failure. */
-  def failure(error: Throwable, subject: String): List[String] =
-    Render.failure.lines(Failure.from(error, FailureContext(subject, ref), registry.failures))
+  /** What went wrong, in the user's terms, against `subject` in this catalog: what the CLI would
+    * report for the same failure.
+    */
+  def failure(error: Throwable, subject: String): Failure =
+    Failure.from(error, FailureContext(subject, ref), registry.failures)
+
+object Session:
+  private def closed =
+    FailureException(Failure.Unexpected("closed session", "the session was closed while a read was still running"))

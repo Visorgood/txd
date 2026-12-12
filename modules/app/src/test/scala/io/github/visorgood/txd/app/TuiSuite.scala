@@ -7,7 +7,7 @@ import io.github.visorgood.txd.*
 import io.github.visorgood.txd.explore.*
 import dev.tamboui.tui.event.{KeyCode, KeyEvent, KeyModifiers}
 import io.github.visorgood.txd.iceberg.*
-import io.github.visorgood.txd.parquet.{FooterSource, ParquetFile, ParquetFooter}
+import io.github.visorgood.txd.parquet.{Encryption, FooterSource, ParquetFile, ParquetFooter}
 import org.apache.iceberg.catalog.TableIdentifier
 import org.apache.iceberg.inmemory.InMemoryCatalog
 import org.apache.iceberg.types.Types
@@ -88,7 +88,10 @@ class TuiSuite extends munit.FunSuite:
     val broken = Explorer
       .update(
         waiting,
-        Msg.Loaded(Listing(session, Namespace.parse("prod")), Left(List("error: cannot reach the catalog")))
+        Msg.Loaded(
+          Listing(session, Namespace.parse("prod")),
+          Left(Failure.CatalogUnreachable("http://localhost:8181/catalog", "connection refused"))
+        )
       )
       ._1
     val frame = Tui.snapshot(broken, width = 80, height = 6)
@@ -101,7 +104,7 @@ class TuiSuite extends munit.FunSuite:
     val described = Explorer
       .update(
         table,
-        Msg.Loaded(Opened(session, TableName.parse("orders")), Left(List("error: table not found: orders")))
+        Msg.Loaded(Opened(session, TableName.parse("orders")), Left(Failure.TableNotFound("orders", session.ref)))
       )
       ._1
     // A failure is one view, so no bar: the tab bar is for a node that has loaded.
@@ -163,9 +166,10 @@ object TuiSuite:
       None,
       None
     )
-    val footer = ParquetFooter(100, 20, None, "unencrypted", Nil, Nil, Vector.empty)
+    val footer = ParquetFooter(100, 20, None, Encryption.Unencrypted, Nil, Nil, Vector.empty)
     val manifest = "memory://staging/pageviews/metadata/m0.avro"
-    val summary = PartitionSummary(key, Nil, 1, 10, 100, 0, 0, 0, 0, 0)
+    val summary =
+      PartitionSummary(key, Nil, PartitionTotals.empty.copy(dataFiles = 1, recordCount = 10, dataSizeInBytes = 100))
     val loads = Loads.empty
       .updated(
         IcebergSource.Partitions(table),

@@ -24,7 +24,9 @@ object IcebergConnector:
   val defaults: List[IcebergConnector] = List(HadoopConnector, RestConnector())
 
   def default(ref: CatalogRef): IcebergConnector =
-    defaults.find(_.accepts(ref)).getOrElse(throw IllegalArgumentException(s"no connector for ${ref.location}"))
+    defaults
+      .find(_.accepts(ref))
+      .getOrElse(throw FailureException(Failure.Unsupported("catalog type", ref.location, defaults.map(_.name))))
 
 /** A directory of tables and no server: Iceberg's `HadoopCatalog`. Takes a warehouse with no
   * server: a path, or a directory on HDFS or an object store.
@@ -98,3 +100,4 @@ final class IcebergConnection(val ref: CatalogRef, val client: Iceberg.Client) e
 final case class IcebergTableRef(name: TableName, table: Table) extends TableRef:
   def format: String = IcebergFormat.name
   def location: String = table.location
+  override def preopened(session: Session): Option[TableReader] = Some(IcebergTable(this, session))

@@ -108,13 +108,12 @@ enum Focus:
 /** The last panels built, by what each was drawn from.
   *
   * Memoization carried in the state: every state `copy` makes shares it, so one exploration
-  * keeps one, and two never mix. It is not part of what a state is, so any two are equal.
+  * keeps one, and two never mix. Compared by identity, as any object: two states are equal when
+  * they share it, which every state of one exploration does.
   */
 final class PanelMemo:
-  private val last = Last[PanelKey, Panel](16)(_ sameAs _)
+  private val last = Last[PanelKey, Panel](16)(_.sameAs(_))
   private[explore] def apply(key: PanelKey)(build: => Panel): Panel = last(key)(build)
-  override def equals(other: Any): Boolean = other.isInstanceOf[PanelMemo]
-  override def hashCode: Int = 0
   override def toString: String = "PanelMemo"
 
 /** What a panel is drawn from: a node, and how each load it reads stands. Two are the same when
@@ -145,11 +144,15 @@ object Explorer:
   def update(state: Explorer, msg: Msg): (Explorer, List[Cmd]) =
     val (next, cmds) = step(state, msg)
     msg match
-      case Msg.Pressed(_) | Msg.Loaded(_, _, _) => (forget(next), cmds)
+      case Msg.Pressed(_) | Msg.Loaded(_, _, _) => (within(forget(next)), cmds)
       case Msg.Redraw | Msg.Viewport(_) => (next, cmds)
 
   private def step(state: Explorer, msg: Msg): (Explorer, List[Cmd]) = msg match
-    case Msg.Pressed(key) if state.search.isDefined => searching(state, state.search.get, key)
+    case Msg.Pressed(key) =>
+      state.search match
+        case Some(search) => searching(state, search, key)
+        case None if state.focus == Focus.Panel => inPanel(state, key)
+        case None => pressed(state, key)
     case Msg.Loaded(source, result, tookMs) =>
       // Kept even if the user has moved on and the entry was dropped: a load that finished
       // before its cancellation landed is still a correct answer, and revisiting is free.
@@ -165,8 +168,6 @@ object Explorer:
     case Msg.Viewport(lines) =>
       val sized = state.copy(viewport = lines)
       (sized.copy(scroll = sized.scroll.min(sized.maxScroll)), Nil)
-    case Msg.Pressed(key) if state.focus == Focus.Panel => inPanel(state, key)
-    case Msg.Pressed(key) => pressed(state, key)
 
   private def pressed(state: Explorer, key: Key): (Explorer, List[Cmd]) =
     val rows = state.rows
@@ -340,6 +341,13 @@ object Explorer:
     if !state.expanded(node) then Set.empty
     else state.children(node).foldLeft(Set(node))((open, child) => open ++ openBelow(state, child))
 
+  /** The scroll kept within the panel: an answer, or a node opened, can shorten the panel under
+    * it — a tab that read a hundred lines now says it is loading. Found by a random walk
+    * (`ExplorerProperties`): the frame clamped it as it drew, but the next ↑ moved nothing.
+    */
+  private def within(state: Explorer): Explorer =
+    if state.scroll == 0 || state.scroll <= state.maxScroll then state else state.copy(scroll = state.maxScroll)
+
   /** Drops the answers that no selected or open node reads, past [[Retained]]'s budgets. */
   private def forget(state: Explorer): Explorer =
     val wanted = (state.needs(state.selected) ++ state.expanded.toList.flatMap(state.feeds)).toSet
@@ -349,10 +357,9 @@ object Explorer:
 
   /** Starts each load that has not started yet and has not already answered. */
   private def ensureLoaded(state: Explorer, sources: List[Source[?]]): (Explorer, List[Cmd]) =
-    sources.foldLeft((state, List.empty[Cmd])) { case ((current, cmds), source) =>
-      if current.loads.contains(source) then (current, cmds)
-      else (current.copy(loads = current.loads.started(source)), cmds :+ Cmd.Load(source))
-    }
+    val missing = sources.distinct.filterNot(state.loads.contains)
+    if missing.isEmpty then (state, Nil)
+    else (state.copy(loads = missing.foldLeft(state.loads)(_.started(_))), missing.map(Cmd.Load(_)))
 
 /** A key, in the explorer's terms. The screen decides which physical keys produce which.
   *
@@ -371,7 +378,7 @@ enum Msg:
     * be filed under the wrong one. The time is measured by whoever ran the load: this state reads
     * no clock.
     */
-  case Loaded[A](source: Source[A], result: Either[List[String], A], tookMs: Long = 0)
+  case Loaded[A](source: Source[A], result: Either[Failure, A], tookMs: Long = 0)
 
   /** The terminal changed size: nothing in the state changes, but the frame has to be redrawn. */
   case Redraw

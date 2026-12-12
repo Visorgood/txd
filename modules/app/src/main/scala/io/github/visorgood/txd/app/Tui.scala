@@ -23,7 +23,7 @@ import io.github.visorgood.txd.explore.*
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-/** The boundary with TamboUI, as `Iceberg.scala` is the boundary with Iceberg.
+/** The boundary with TamboUI, as `Parquet.scala` is the boundary with parquet-hadoop.
   *
   * Two jobs: turn terminal input into [[Msg]] values, and turn an [[Explorer]] into a frame.
   * Nothing else imports `dev.tamboui`, so when its API moves — it is 0.x and says it will — the
@@ -35,10 +35,11 @@ object Tui:
   /** The real terminal: raw mode and the alternate screen for as long as the resource is open. */
   def screen: Resource[IO, Screen] =
     for
-      backend <- Resource.make(IO.blocking(open()))(release)
       // JLine reports a resize from its own signal thread; the dispatcher is how a plain Java
-      // callback hands an effect to the runtime without blocking that thread.
+      // callback hands an effect to the runtime without blocking that thread. Acquired first, so
+      // it is released last: a resize between the two releases still finds it open.
       dispatcher <- Dispatcher.sequential[IO]
+      backend <- Resource.make(IO.blocking(open()))(release)
       events <- Resource.eval(Queue.unbounded[IO, Msg])
       _ <- Resource.eval(IO(backend.onResize(() => dispatcher.unsafeRunAndForget(events.offer(Msg.Redraw)))))
     yield TerminalScreen(new Terminal(backend), backend, events)
@@ -49,9 +50,9 @@ object Tui:
   private final class TerminalScreen(terminal: Terminal[JLineBackend], backend: JLineBackend, events: Queue[IO, Msg])
       extends Screen:
 
-    // The tree's scroll offset belongs to the screen, not to the explorer: it depends on the
-    // height of the pane, which only the frame knows. So it lives here, from one frame to the next.
-    private val tree = TreeWindow()
+    // What the screen keeps from one frame to the next: the tree's scroll offset, which depends
+    // on the height of the pane, and the tabs it last laid out. The screen's, not the explorer's.
+    private val kept = Kept()
 
     def messages: Stream[IO, Msg] =
       val keys = Stream
@@ -66,7 +67,7 @@ object Tui:
     def draw(state: Explorer): IO[Unit] =
       IO.blocking {
         var fits = state.viewport
-        val _ = terminal.draw(frame => fits = render(frame, state, tree))
+        val _ = terminal.draw(frame => fits = render(frame, state, kept))
         fits
       }.flatMap(fits => if fits != state.viewport then events.offer(Msg.Viewport(fits)) else IO.unit)
 
@@ -119,6 +120,15 @@ object Tui:
 
   // ---------------------------------------------------------------- output
 
+  /** What one screen remembers between its frames; a snapshot starts with a fresh one. */
+  private[txd] final class Kept:
+    val tree: TreeWindow = TreeWindow()
+
+    /** The last tabs laid out, by the tab — by identity, as the panel memo keeps it — and the
+      * width: scrolling a long grid does not lay it out again.
+      */
+    val layouts: Last[(Tab, Int), Laid] = Last[(Tab, Int), Laid](16)((a, b) => (a._1 eq b._1) && a._2 == b._2)
+
   /** Which rows of the tree are on screen, from one frame to the next: the selection stays in
     * view, and the window moves only when it would leave it.
     */
@@ -137,20 +147,20 @@ object Tui:
     * Only what fits is built: the tree's rows in view, the panel's lines in view. Everything
     * else waits for a frame that shows it (decision 6).
     */
-  private[txd] def render(frame: Frame, state: Explorer, tree: TreeWindow): Int =
+  private[txd] def render(frame: Frame, state: Explorer, kept: Kept): Int =
     val screen = Layout.vertical().constraints(Constraint.fill(), Constraint.length(1)).split(frame.area)
     // Wider than a plain file tree needs: a column chunk sits eight levels deep.
     val panes = Layout.horizontal().constraints(Constraint.percentage(35), Constraint.fill()).split(screen.get(0))
     val rows = state.rows
     val selected = rows.indexWhere(_.node == state.selected).max(0)
     val height = (panes.get(0).height - 2).max(1)
-    val first = tree.first(selected, rows.size, height)
+    val first = kept.tree.first(selected, rows.size, height)
     val shown = rows.slice(first, first + height)
     val treeWidth = (panes.get(0).width - 2).max(0)
     val list = new ListState()
     list.select(Integer.valueOf(selected - first))
     frame.renderStatefulWidget(treeWidget(state, shown, treeWidth), panes.get(0), list)
-    val fits = renderPanel(frame, state, panes.get(1))
+    val fits = renderPanel(frame, state, panes.get(1), kept.layouts)
     // The marker has a place of its own at the right, so a narrow terminal cuts the keys, not it.
     val status = Layout.horizontal().constraints(Constraint.fill(), Constraint.length(Busy.length)).split(screen.get(1))
     frame.renderWidget(statusWidget(state), status.get(0))
@@ -167,7 +177,7 @@ object Tui:
   /** The frame as plain text, one string per row: what a test compares against. */
   private[txd] def snapshot(state: Explorer, width: Int, height: Int): List[String] =
     val buffer = Buffer.empty(Rect.of(width, height))
-    val _ = render(Frame.forTesting(buffer), state, TreeWindow())
+    val _ = render(Frame.forTesting(buffer), state, Kept())
     List.tabulate(height)(y => (0 until width).map(x => buffer.get(x, y).symbol).mkString.stripTrailing)
 
   private def treeWidget(state: Explorer, rows: Vector[Row], width: Int): ListWidget =
@@ -215,7 +225,7 @@ object Tui:
   /** The panel's frame, its tab bar when it has more than one tab, and the current tab below.
     * Answers how many lines of the tab fit.
     */
-  private def renderPanel(frame: Frame, state: Explorer, area: Rect): Int =
+  private def renderPanel(frame: Frame, state: Explorer, area: Rect, layouts: Last[(Tab, Int), Laid]): Int =
     val panel = state.panel
     val block = pane(panel.title, state.focus == Focus.Panel)
     frame.renderWidget(block, area)
@@ -235,7 +245,7 @@ object Tui:
         frame.renderStatefulWidget(tabs, parts.get(0), new TabsState(current))
         parts.get(1)
     panel.tabs.lift(current).foreach { tab =>
-      val laid = laidOut((tab, body.width))(View.layout(tab, body.width))
+      val laid = layouts((tab, body.width))(View.layout(tab, body.width))
       // The explorer keeps scroll within the content; only the frame knows how much of it fits.
       val scroll = state.scroll.min((laid.height - body.height).max(0))
       val shown = laid.slice(scroll, scroll + body.height)
@@ -251,7 +261,6 @@ object Tui:
 
   // The tab compared by identity: the explorer hands out the same panel, and so the same tabs,
   // until a key or a load changes it.
-  private val laidOut = Last[(Tab, Int), Laid](16)((a, b) => (a._1 eq b._1) && a._2 == b._2)
 
   private def span(cell: Cell): Span = Span.styled(cell.text, styleOf(cell.tone))
 

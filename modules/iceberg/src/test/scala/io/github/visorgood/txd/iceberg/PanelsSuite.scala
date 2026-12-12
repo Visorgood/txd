@@ -93,14 +93,14 @@ class PanelsSuite extends munit.FunSuite:
   }
 
   test("commits are coloured by what they did") {
-    val history = Iceberg.snapshots(catalog, Warehouse.parquet)
+    val history = Read.snapshots(catalog, Warehouse.parquet)
     val operations =
       cells(IcebergPanels.history(history)).filter(cell => cell.text == "append" || cell.text == "delete")
     assertEquals(operations.map(_.tone).distinct.toSet, Set(Tone.Good, Tone.Bad))
   }
 
   test("a table's panel has its overview, schema, partitioning and properties as tabs") {
-    val description = Iceberg.describe(catalog, Warehouse.parquet)
+    val description = Read.describe(catalog, Warehouse.parquet)
     val tabs = IcebergPanels.table(description)
     assertEquals(tabs.map(_.name), List("Overview", "Schema", "Partitioning", "Properties"))
     assert(text(tabs, "Overview").exists(_.matches("  partitioned by +identity\\(country\\), day\\(event_ts\\)")))

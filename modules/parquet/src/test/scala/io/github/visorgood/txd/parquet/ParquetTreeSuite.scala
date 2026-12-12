@@ -45,7 +45,7 @@ class ParquetTreeSuite extends munit.FunSuite:
     fileSize = 1000,
     footerLength = 300,
     createdBy = Some("parquet-mr"),
-    encryption = "unencrypted",
+    encryption = Encryption.Unencrypted,
     keyValueMetadata = Nil,
     columns = List(
       ParquetColumn("id", Some(1), "INT64", None, "required", 0, 0),
@@ -91,8 +91,9 @@ class ParquetTreeSuite extends munit.FunSuite:
     assertEquals(parquet.tabs(Loads.empty).map(_.name), ParquetPanels.FileTabs)
     val loading = Loads.empty.started(parquet.footer)
     assertEquals(text(parquet.tabs(loading), "Footer"), List("loading…"))
-    val failed = Loads.empty.updated(parquet.footer, Loadable.Failed(List("error: cannot read from storage")))
-    assertEquals(text(parquet.tabs(failed), "Row groups"), List("error: cannot read from storage"))
+    val unreadable = Failure.StorageUnreadable("disk on fire")
+    val failed = Loads.empty.updated(parquet.footer, Loadable.Failed(unreadable))
+    assertEquals(text(parquet.tabs(failed), "Row groups"), Render.failure.lines(unreadable))
     assertEquals(text(parquet.tabs(read), "Row groups").head, "ROW GROUPS  2 groups, 100 rows")
   }
 

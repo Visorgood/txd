@@ -11,7 +11,7 @@ import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}
 
 import java.nio.file.Path
 
-/** Tests `Iceberg.describe` and the table panel `describe` prints — R2 and R3. */
+/** Tests `MetadataReads.describe` and the table panel `describe` prints — R2 and R3. */
 class DescribeSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -53,7 +53,14 @@ class DescribeSuite extends munit.FunSuite:
       schema: Schema = simpleSchema,
       properties: Map[String, String] = Map.empty
   ) =
-    TableDescription("db.plain", layout, schema, PartitionSpec.unpartitioned, SortOrder.unsorted, properties)
+    TableDescription(
+      "db.plain",
+      layout,
+      Decode.schema(schema),
+      Decode.spec(PartitionSpec.unpartitioned, schema.findColumnName),
+      Decode.order(SortOrder.unsorted, schema.findColumnName),
+      properties
+    )
 
   /** The table's panel as `describe` prints it. */
   private def described(description: TableDescription): List[String] =
@@ -201,7 +208,7 @@ class DescribeSuite extends munit.FunSuite:
   // -- describe against a real catalog ---------------------------------------
 
   warehouse.test("describe reads the spec, sort order and properties of a table") { fixture =>
-    val described = Iceberg.describe(fixture.catalog, Warehouse.configured)
+    val described = Read.describe(fixture.catalog, Warehouse.configured)
     val rendered = described.lines
 
     assertEquals(described.name, "prod.events.clicks")
@@ -215,8 +222,16 @@ class DescribeSuite extends munit.FunSuite:
     }
   }
 
+  warehouse.test("a description is data: two of one table are equal, and name no Iceberg type") { fixture =>
+    val once = Read.describe(fixture.catalog, Warehouse.configured)
+    // Iceberg's `Schema` has no `equals`: with it inside, these two were never equal.
+    assertEquals(Read.describe(fixture.catalog, Warehouse.configured), once)
+    assertEquals(once.sortOrder.text, "country asc nulls first, event_ts desc nulls last")
+    assertEquals(once.spec.text, "day(event_ts), identity(country)")
+  }
+
   warehouse.test("the layout comes from metadata.json, with the summary totals") { fixture =>
-    val layout = Iceberg.describe(fixture.catalog, Warehouse.configured).layout
+    val layout = Read.describe(fixture.catalog, Warehouse.configured).layout
 
     assertEquals(layout.formatVersion, 2)
     assertEquals(layout.refs, List(Warehouse.backfillBranch, "main", Warehouse.weeklyTag))
@@ -235,7 +250,7 @@ class DescribeSuite extends munit.FunSuite:
   }
 
   warehouse.test("a v3 table shows its row lineage, and its deletes beside the records") { fixture =>
-    val layout = Iceberg.describe(fixture.catalog, Warehouse.lineage).layout
+    val layout = Read.describe(fixture.catalog, Warehouse.lineage).layout
     assertEquals(layout.formatVersion, 3)
     // Rows are numbered as data files are committed: 10 000 + 20 000, then 1. Deletes add none.
     assertEquals(layout.nextRowId, Some(30001L))
@@ -251,7 +266,7 @@ class DescribeSuite extends munit.FunSuite:
   }
 
   warehouse.test("a table that was never written to has no current snapshot") { fixture =>
-    val layout = Iceberg.describe(fixture.catalog, Warehouse.plain).layout
+    val layout = Read.describe(fixture.catalog, Warehouse.plain).layout
     assertEquals(layout.current, None)
     assertEquals(layout.snapshotCount, 0)
     assert(layout.location.endsWith("prod/events/impressions"), layout.location)

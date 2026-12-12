@@ -64,7 +64,7 @@ class RestSuite extends munit.FunSuite:
   rest.test("describe renders the same tables") { fixture =>
     for table <- tables do
       val (fromDisk, overHttp) = both(fixture) { catalog =>
-        val description = Iceberg.describe(catalog, table)
+        val description = Read.describe(catalog, table)
         View.text(Panel(description.name, IcebergPanels.table(description)))
       }
       assertEquals(overHttp, fromDisk, table.toString)
@@ -72,13 +72,13 @@ class RestSuite extends munit.FunSuite:
 
   rest.test("snapshots reads the same histories") { fixture =>
     for table <- tables do
-      val (fromDisk, overHttp) = both(fixture)(Iceberg.snapshots(_, table))
+      val (fromDisk, overHttp) = both(fixture)(Read.snapshots(_, table))
       assertEquals(overHttp, fromDisk, table.toString)
       assert(overHttp.nonEmpty, s"${table.toString} has commits")
   }
 
   rest.test("refs reads the same branches and tags") { fixture =>
-    val (fromDisk, overHttp) = both(fixture)(Iceberg.refs(_, Warehouse.configured))
+    val (fromDisk, overHttp) = both(fixture)(Read.refs(_, Warehouse.configured))
     assertEquals(overHttp, fromDisk)
   }
 

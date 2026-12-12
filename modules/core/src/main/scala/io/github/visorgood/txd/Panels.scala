@@ -19,16 +19,18 @@ object Panels:
   def answered[A](load: Loadable[A])(build: A => List[Tab]): List[Tab] = load match
     case Loadable.Loaded(value) => build(value)
     case Loadable.Loading => waiting
-    case Loadable.Failed(lines) => List(Tab("", List(failed(lines))))
+    case Loadable.Failed(failure) => List(Tab("", List(failed(failure))))
 
   /** The sections of a pending load, for a tab that keeps its place while it waits. */
   def pending(load: Option[Loadable[?]]): List[Section] = load match
-    case Some(Loadable.Failed(lines)) => List(failed(lines))
+    case Some(Loadable.Failed(failure)) => List(failed(failure))
     case _ => List(Section.text(Cell.dim("loading…")))
 
   val waiting: List[Tab] = List(Tab("", List(Section.text(Cell.dim("loading…")))))
 
-  def failed(lines: List[String]): Section = Text(lines.map(line => List(Cell(line, Tone.Bad))))
+  /** A failure as the CLI prints it, each line marked bad. */
+  def failed(failure: Failure): Section =
+    Text(Render.failure.lines(failure).map(line => List(Cell(line, Tone.Bad))))
 
   def single(sections: Section*): List[Tab] = List(Tab("", sections.toList))
 

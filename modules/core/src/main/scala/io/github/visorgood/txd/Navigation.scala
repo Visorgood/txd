@@ -58,13 +58,19 @@ trait Node:
   *
   * Sources are values too, compared as keys: case classes over names and over objects whose
   * identity is stable for a session.
+  *
+  * `A` is fixed by the source's class — `Partitions extends Source[PartitionIndex]` — never left
+  * free. [[Loads]] relies on it: two equal sources must yield the same type, and a
+  * `Generic[A](id)` would make `Generic[Int](1)` and `Generic[String](1)` one key.
   */
 trait Source[A]:
   /** Performs the read. Blocking; runs on a thread that may be interrupted to cancel it. */
   def fetch(): A
 
-  /** What went wrong, as the CLI would report the same failure. */
-  def failure(error: Throwable): List[String]
+  /** What went wrong, in the user's terms: what it threw, translated against what this read was
+    * of. A value, rendered only by the panel that shows it — as the CLI would print it.
+    */
+  def failure(error: Throwable): Failure
 
   /** Whether moving away may cancel it. A load that builds the tree is worth finishing. */
   def cancellable: Boolean = true
@@ -73,8 +79,8 @@ trait Source[A]:
   *
   * A map whose value type depends on its key: a `Source[A]` maps to a `Loadable[A]`. Scala's
   * `Map` cannot say that, so the entries are stored as `Loadable[Any]` and the one cast is here,
-  * in [[apply]]. It is sound because [[updated]] is the only way in, and it takes a source and a
-  * value with the same `A`.
+  * in [[apply]]. It is sound because [[updated]] is the only way in, it takes a source and a
+  * value with the same `A`, and equal sources have the same `A` (see [[Source]]).
   */
 final case class Loads private (private val entries: Map[Source[?], Loadable[Any]]):
 
@@ -102,24 +108,26 @@ enum Loadable[+A]:
   case Loading
   case Loaded(value: A)
 
-  /** The rendered [[Failure]], so the panel says what the CLI would have said. */
-  case Failed(lines: List[String])
+  /** Why it never came. Kept as the value, so a retry, a colour or `--json` can tell one kind from
+    * another; [[Panels.failed]] renders it as the CLI would.
+    */
+  case Failed(failure: Failure)
 
 object Loadable:
-  def from[A](result: Either[List[String], A]): Loadable[A] = result.fold(Failed(_), Loaded(_))
+  def from[A](result: Either[Failure, A]): Loadable[A] = result.fold(Failed(_), Loaded(_))
 
 // ---------------------------------------------------------------- the catalog's own nodes
 
 /** What a namespace, or the warehouse root, contains. Never cancelled: it also builds the tree. */
 final case class Listing(session: Session, namespace: Namespace) extends Source[List[CatalogEntry]]:
   def fetch(): List[CatalogEntry] = session.catalog.list(namespace)
-  def failure(error: Throwable): List[String] = session.failure(error, namespace.toString)
+  def failure(error: Throwable): Failure = session.failure(error, namespace.toString)
   override def cancellable: Boolean = false
 
 /** A table, resolved by its catalog and opened by its format: the root of everything below it. */
 final case class Opened(session: Session, table: TableName) extends Source[TableReader]:
   def fetch(): TableReader = session.open(table)
-  def failure(error: Throwable): List[String] = session.failure(error, table.toString)
+  def failure(error: Throwable): Failure = session.failure(error, table.toString)
 
 /** The warehouse, or a namespace in it: a listing, shown as its children and as its panel. */
 sealed trait Listed extends Node:

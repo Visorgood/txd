@@ -33,7 +33,7 @@ object Toy:
 
   object Format extends TableFormat:
     val name = "toy"
-    def open(ref: TableRef, session: Session): TableReader = Table(ref.name, session)
+    def open(ref: LocatedTableRef, session: Session): TableReader = Table(ref.name, session)
 
   /** No bytes anywhere: a toy file format never reads. */
   object NoStorage extends Storage:
@@ -50,16 +50,16 @@ object Toy:
   /** A one-line description: what the table's own panel shows. */
   final case class Summary(table: Table) extends Source[String]:
     def fetch(): String = s"${table.name.toString}, a toy"
-    def failure(error: Throwable): List[String] = table.session.failure(error, table.name.toString)
+    def failure(error: Throwable): Failure = table.session.failure(error, table.name.toString)
 
   /** Its files, as (path, format). */
   final case class Files(table: Table) extends Source[List[(String, String)]]:
     def fetch(): List[(String, String)] = Nil
-    def failure(error: Throwable): List[String] = table.session.failure(error, table.name.toString)
+    def failure(error: Throwable): Failure = table.session.failure(error, table.name.toString)
 
   final case class Log(table: Table) extends Source[List[String]]:
     def fetch(): List[String] = Nil
-    def failure(error: Throwable): List[String] = table.session.failure(error, table.name.toString)
+    def failure(error: Throwable): Failure = table.session.failure(error, table.name.toString)
 
   final case class TableRoot(table: Table) extends Node:
     def label(loads: Loads): String = table.name.name
@@ -133,7 +133,7 @@ object Toy:
   /** The block sizes, from the file's index. */
   final case class Index(file: BlockFile) extends Source[List[Long]]:
     def fetch(): List[Long] = Nil
-    def failure(error: Throwable): List[String] = file.session.failure(error, file.path)
+    def failure(error: Throwable): Failure = file.session.failure(error, file.path)
 
   final case class Block(file: BlockFile, number: Int) extends Node:
     def label(loads: Loads): String = s"block ${number.toString}"

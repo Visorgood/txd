@@ -54,14 +54,13 @@ class IcebergTreeSuite extends munit.FunSuite:
 
   private final case class StandInFooter(path: String) extends Source[Int]:
     def fetch(): Int = 0
-    def failure(error: Throwable): List[String] = List(error.getMessage)
+    def failure(error: Throwable): Failure = Failure.Unexpected(error.getClass.getSimpleName, error.getMessage)
 
   // -- made-up files ---------------------------------------------------------
 
   private val de = PartitionKey(0, PartitionTuple(Vector("DE")))
-  private val us = PartitionKey(1, PartitionTuple(Vector("US", 20703)))
+  private val us = PartitionKey(1, PartitionTuple(Vector[Any]("US", 20703)))
   private val dePath = "s3://lake/pageviews/data/country=DE/de.parquet"
-  private val usPath = "s3://lake/pageviews/data/country=US/event_ts_day=2026-09-07/us.parquet"
   private val eqPath = "s3://lake/pageviews/data/country=DE/eq-deletes.parquet"
   private val dvPath = "s3://lake/pageviews/data/country=DE/dv.puffin"
 
@@ -102,7 +101,11 @@ class IcebergTreeSuite extends munit.FunSuite:
   private val idMetrics =
     ColumnMetrics(1, "id", "long", false, Some(10), Some(100), Some(0), None, Some("1"), Some("100"))
 
-  private def summary(key: PartitionKey) = PartitionSummary(key, valuesOf(key), 1, 100, 1000, 0, 0, 0, 0, 0)
+  private def summary(key: PartitionKey) = PartitionSummary(
+    key,
+    valuesOf(key),
+    PartitionTotals.empty.copy(dataFiles = 1, recordCount = 100, dataSizeInBytes = 1000)
+  )
 
   private val index = PartitionIndex(
     snapshotId = Some(7),
@@ -287,11 +290,11 @@ class IcebergTreeSuite extends munit.FunSuite:
   }
 
   test("a file its format cannot read is marked, and only the format's tabs say why") {
-    val failure = List("error: cannot read from storage")
+    val failure = Failure.StorageUnreadable("disk on fire")
     val (onData, _) = select(at(dePath))
     val (broken, _) = Explorer.update(onData, Msg.Loaded(StandInFooter(dePath), Left(failure)))
     assertEquals(broken.status(at(dePath)), Some(Loadable.Failed(failure)))
-    assertEquals(lines(broken.panel, 3), failure)
+    assertEquals(lines(broken.panel, 3), Render.failure.lines(failure))
     assertEquals(lines(broken.panel, 0).head, "FILE")
   }
 

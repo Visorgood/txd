@@ -92,10 +92,13 @@ object Explore:
       )
       for
         token <- IO.unique
+        // The load waits until it is registered: one that finished first would unregister
+        // nothing, then be registered for good.
+        registered <- IO.deferred[Unit]
         // Removes its own entry only. A cancelled load can finish after a newer load of the
         // same source has registered, and must not unregister that one.
-        fiber <- supervisor.supervise(offer.guarantee(inFlight.update(forget(source, token))))
-        _ <- inFlight.update(_.updated(source, token -> fiber))
+        fiber <- supervisor.supervise((registered.get *> offer).guarantee(inFlight.update(forget(source, token))))
+        _ <- inFlight.update(_.updated(source, token -> fiber)) *> registered.complete(())
       yield ()
 
     /** `io` on a fiber of its own, whose cancellation is started, not awaited.

@@ -4,7 +4,7 @@ How `txd` is put together so that it can inspect any open table format, in any s
 through any catalog, at any size — while the first release is still one combination of each:
 Iceberg, a REST catalog (Lakekeeper), Parquet, S3.
 
-**Status, 2026-12-12.** Decisions 1, 2, 3, 6, 7, 9, 10, 11 and 12 are decided; 4, 5 and 8 are
+**Status, 2026-12-12.** Decisions 1, 2, 3, 6, 7, 9, 10, 11, 12 and 13 are decided; 4, 5 and 8 are
 proposed and wait for the author. Each decision records the options, the outcome and the reason. Library facts were checked
 on that date against Maven Central and the libraries' sources, and say so.
 
@@ -883,6 +883,15 @@ own throws `FailureException` with the failure already stated, and `Failure.from
   a contract between `core` and the formats only, so a change there is checked by the compiler in
   every module at once.
 
+**Changed after review, 2026-12-12**, where the first cut broke its own rules. Each is a type that
+said less than the code meant:
+
+| Change | Why |
+|---|---|
+| `Source.failure` returns a `Failure`; `Loadable.Failed` holds it; `Panels.failed` renders it | a failure was stored as the lines the CLI would print, so nothing after it could tell one kind from another — not a retry, a colour or `--json` |
+| `TableRef.preopened` (default: none) and `TableRef.located`; `TableFormat.open` takes a `LocatedTableRef` | `IcebergFormat.open` took any reference and threw for the kinds it did not make. Now a reference whose catalog already opened the table hands it over itself, and a format opens only a table at a location — total, with no type test |
+| `Storage` is `AutoCloseable`, with nothing to close by default; a `Session` closes the stores it opened | an S3 store holds a client and its connection pool |
+
 ### 11. `explore` first: the CLI stays at four commands — **Decided 2026-12-11**
 
 The README plans a command per read: `files`, `partitions`, `history`, `manifests`, `commits` and
@@ -948,12 +957,47 @@ directory is `NoTable`.
 
 ---
 
+### 13. Inside the `iceberg` module: reads split by purity — **Decided 2026-12-12**
+
+`Iceberg.scala` had grown to a thousand lines and fifteen jobs, and the line between I/O and
+decoding ran through the middle of its functions: half of it turned Iceberg's Java values, already
+in memory, into the model, and the other half read the files that produce them.
+
+**Outcome.** The split follows what does I/O, not only the topic:
+
+| Piece | Kind | What |
+|---|---|---|
+| `TableContext` | pure, built once per table | the metadata, every schema's columns by id, the specs, the worker pool: what every read shares |
+| `Decode` | pure | Iceberg's values as the model's; the one place a nullable getter is asked, each through `Option` |
+| `MetadataReads` | pure over metadata in memory | description, snapshots, refs, the history of `metadata.json` |
+| `ManifestReads`, `PartitionReads`, `PuffinReads` | I/O | manifest lists and manifests; partitions, a partition's files, a file's metrics; a Puffin footer |
+| `StorageReads` | I/O round a pure core | what the metadata names and what storage lists, compared by `StorageReport.compare` |
+| `PartitionTotals`, `StorageReport.compare`, `PuffinReads.tail` | pure, in the model | the arithmetic and the comparisons, tested as properties |
+| `Iceberg` | I/O | building a catalog, listing it |
+
+**In Scala terms**, and what was not done:
+
+- **Objects of functions, not classes with state.** The reads have no state of their own; the
+  state is the table's, in one explicit value passed to each — the Reader pattern, by hand, as
+  `loads` is passed to nodes. A `using TableContext` would read well and hide what a learner
+  should see.
+- **No trait over the reads, no `F[_]`.** There is one implementation, and the tests read the
+  fixture warehouse for real; an algebra with one interpreter is ceremony.
+- **No type class for decoding.** Every conversion needs the context, maps one type to one, and
+  has no generic caller: plain functions say the same with no instances to find.
+- **The sums are a value.** `PartitionTotals` has an empty element and an associative `|+|`, so a
+  partition's are its files' combined and the table's its partitions', by one operation, whose
+  laws are properties. The map they sit in stays mutable: a million files, one entry each.
+  Measured on a million files, the planning pass took 4.8 s, against 4.2 s with eight mutable
+  counters per partition — within what one run varies by.
+
 ## Order of work
 
 The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
 them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
 cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, decision 11 to 260,
-decision 12 to 273, and decision 6, with the fixes a review found, to 316.
+decision 12 to 273, decision 6, with the fixes a review found, to 316, and the second review
+— of the Scala — with its properties, to 339.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The

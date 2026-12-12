@@ -8,7 +8,7 @@ import org.apache.parquet.column.statistics.Statistics
 import org.apache.parquet.format.Util
 import org.apache.parquet.format.converter.ParquetMetadataConverter
 import org.apache.parquet.hadoop.ParquetFileReader
-import org.apache.parquet.hadoop.metadata.{BlockMetaData, ColumnChunkMetaData}
+import org.apache.parquet.hadoop.metadata.{BlockMetaData, ColumnChunkMetaData, FileMetaData}
 import org.apache.parquet.io.{DelegatingSeekableInputStream, InputFile, SeekableInputStream}
 import org.apache.parquet.schema.PrimitiveType
 
@@ -20,7 +20,7 @@ import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 import scala.util.Using
 
-/** The boundary with parquet-hadoop (R15), as `Iceberg.scala` is the boundary with Iceberg.
+/** The boundary with parquet-hadoop (R15), as the iceberg module's reads and `Decode` are with Iceberg.
   *
   * Reads a Parquet file's footer — schema, row groups, column chunks and their statistics — into
   * the values below. Only the footer: no page is read, so no codec is ever exercised. The file is
@@ -61,7 +61,7 @@ object Parquet:
         fileSize = length,
         footerLength = footerSize,
         createdBy = Option(file.getCreatedBy),
-        encryption = file.getEncryptionType.toString.toLowerCase(Locale.ROOT).replace('_', ' '),
+        encryption = Encryption.of(file.getEncryptionType),
         keyValueMetadata = file.getKeyValueMetaData.asScala.toList.sortBy(_._1),
         columns = file.getSchema.getColumns.asScala.toList.map { descriptor =>
           val primitive = descriptor.getPrimitiveType
@@ -276,12 +276,26 @@ object Parquet:
         def seek(position: Long): Unit = stream.seek(position)
 
 /** A Parquet file's footer (R15): what a reader learns before reading any data. */
+/** Whether, and how much of, a file is encrypted (Parquet Modular Encryption): no part of it, its
+  * columns under a footer left readable, or its footer too.
+  */
+enum Encryption(val label: String):
+  case Unencrypted extends Encryption("unencrypted")
+  case PlaintextFooter extends Encryption("plaintext footer")
+  case EncryptedFooter extends Encryption("encrypted footer")
+
+object Encryption:
+  def of(kind: FileMetaData.EncryptionType): Encryption = kind match
+    case FileMetaData.EncryptionType.UNENCRYPTED => Unencrypted
+    case FileMetaData.EncryptionType.PLAINTEXT_FOOTER => PlaintextFooter
+    case FileMetaData.EncryptionType.ENCRYPTED_FOOTER => EncryptedFooter
+
 final case class ParquetFooter(
     fileSize: Long,
     footerLength: Long,
     /** The writer and its version: `parquet-mr version 1.17.1 (build …)`. */
     createdBy: Option[String],
-    encryption: String,
+    encryption: Encryption,
     keyValueMetadata: List[(String, String)],
     /** Leaf columns, in schema order. Their `fieldId` is the table's field id, when a table format wrote it. */
     columns: List[ParquetColumn],
