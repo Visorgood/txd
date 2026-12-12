@@ -646,7 +646,7 @@ library expects:
 - **Capabilities are read, not assumed.** A REST catalog lists the routes it serves in its
   `/v1/config` response (`ConfigResponse.endpoints()` in 1.12); a feature it does not serve is
   not offered, rather than failing when used.
-- **Profiles.** README's cross-cutting requirement: a named catalog in a config file holds its
+- **Profiles.** A cross-cutting requirement ([roadmap.md](roadmap.md)): a named catalog in a config file holds its
   connector, location, auth and storage strategy. Secrets come from the environment or a
   credentials file, never from the command line.
 
@@ -660,7 +660,7 @@ served — is covered by these strategies and by capabilities. It is proven per 
 compatibility table filled in against the real thing.
 
 **The MVP's part of it (2026-12-12).** The MVP is `explore` on an Iceberg table in a REST
-catalog, Parquet on S3, Lakekeeper first (README, Roadmap). Of this decision it needs:
+catalog, Parquet on S3, Lakekeeper first ([roadmap.md](roadmap.md#the-plan)). Of this decision it needs:
 
 - **The catalogs file: `~/.config/txd/catalogs.yaml`** (built). `$XDG_CONFIG_HOME/txd/` when
   that is set, `TXD_CONFIG` to point elsewhere. A `default` catalog name, and under `catalogs`
@@ -966,7 +966,7 @@ said less than the code meant:
 
 ### 11. `explore` first: the CLI stays at four commands — **Decided 2026-12-11**
 
-The README plans a command per read: `files`, `partitions`, `history`, `manifests`, `commits` and
+The roadmap plans a command per read: `files`, `partitions`, `history`, `manifests`, `commits` and
 more. **Outcome:** the read path grows in `explore`, and the CLI keeps `ls`, `describe`,
 `snapshots` and `refs`, adding none for now. The author's reason: what the tool does best is
 letting a table be walked — from a snapshot to the files it changed, from a file to its pages —
@@ -1080,7 +1080,7 @@ access (decision 4), then `--version`, to 366.
    `StorageAccess` (now `AccessDelegation`) as a strategy. Local and S3 are read through the
    table's FileIO; their providers move to step 4.
 3. ✅ **`CatalogAuth`** beside `AccessDelegation`; the catalogs file; client keys and credential
-   renewal — the MVP's first three steps (decision 4, and README's Roadmap). Capabilities wait.
+   renewal — the MVP's first three steps (decision 4, and [roadmap.md](roadmap.md#the-plan)). Capabilities wait.
 4. ✅ **A table by path** (`R13`, decision 12), with the format detected from the layout; Iceberg
    the only format that answers. The S3 `StorageProvider` came with it.
 5. ✅ **Seams kept honest:** a toy catalog, table format and file format in `core`'s tests, walked

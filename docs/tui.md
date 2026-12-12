@@ -2,7 +2,7 @@
 
 `txd explore <catalog>` opens a catalog as a tree you walk with the keyboard, and shows
 the selected node in a panel beside it. The catalog can be a single table with none behind it — its
-directory or one of its metadata files, local or in S3 (`R13`; [cli.md](cli.md)) — and is then a
+directory or one of its metadata files, local or in S3 (`R13`; [usage.md](usage.md)) — and is then a
 catalog of that one table. The tree goes from the catalog down to a single column of
 a single row group, and to the pages in it:
 

@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Context for AI coding agents working in this repository. For what the product is meant to do,
-read `README.md` first – it defines the personas, the use cases and the roadmap.
+read `README.md` first – what the tool is – then `docs/roadmap.md`, which defines the personas, the
+use cases and the plan, and `docs/usage.md`, what works today.
 
 This file is young and deliberately incomplete. Conventions get added here as they are decided,
 not invented ahead of time.
@@ -32,7 +33,7 @@ in view, with `/` to search the tree (decision 6). The CLI prints the panels the
 (decision 7), so a format writes them once. Catalogs are named once in
 `~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
 REST catalog asks for. A release is a tag (`docs/releasing.md`). 366 tests.
-Everything else in `README.md` is still unbuilt — check before referring to a module.
+Everything else in `docs/roadmap.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
 `modules/<name>/src/`: one per family of dependencies, and `explore` for the TUI's runtime.
@@ -105,11 +106,18 @@ sbt scalafmtCheckAll   # fail instead of rewriting — for CI
 
 ## Design documents
 
+- `README.md` — the product page: what txd is, install, a quick start, screenshots
+  (`docs/images/`, rendered from `explore` running in tmux by `docs/images/render.py`). Kept short;
+  detail goes to `docs/`.
+- `docs/usage.md` — the user's guide to what exists: naming a catalog, the catalogs file and
+  authentication, `explore`'s tree and keys, the commands, errors, limits.
+- `docs/roadmap.md` — personas, use cases (`R1`–`R18`, `W1`–`W10`), cross-cutting requirements,
+  non-goals, the plan, and what is watched in the ecosystem.
 - `docs/model.md` — the conceptual model: entities, attributes, actions, and the seam between
   the catalog plane and the table plane.
 - `docs/diagnostics.md` — design of `diagnose` (`R9`).
-- `docs/cli.md` — the `v0.1` command surface and output shapes. Read commands are named after
-  Iceberg's metadata tables; write commands after Iceberg's operations.
+- `docs/cli.md` — the command surface planned for scripts, and its output shapes. Read commands
+  are named after Iceberg's metadata tables; write commands after Iceberg's operations.
 - `docs/tui.md` — `explore`: why a TUI, why TamboUI and only its immediate mode, the libraries
   that were weighed, the rules the event loop keeps, how loads are keyed and panels are built.
 - `docs/releasing.md` — a release is a tag: what the workflow does, the version from git, the
@@ -243,7 +251,7 @@ Not yet established. To be filled in as decisions are made:
   contents of `NOTICE`; a file without one carries no attribution when copied on its own. Keep
   the year at 2026, the year of first publication; do not bump it per edit.
 
-When referring to functionality, use the use-case IDs from `README.md` (`R1`–`R16` for read path,
+When referring to functionality, use the use-case IDs from `docs/roadmap.md` (`R1`–`R18` for read path,
 `W1`–`W10` for write path). They are stable identifiers and are used in issues and design notes.
 
 ## Gotchas

@@ -1,11 +1,11 @@
-# CLI
+# CLI: the commands planned for scripts
 
-Command reference for `v0.1`. Output samples show shape, not final formatting.
-
-**Status, 2026-12-11:** `ls`, `describe`, `snapshots` and `refs` are built, and no other command
-is planned for now — the reads below are walked in `explore` instead ([architecture.md](architecture.md),
-decision 11, and [tui.md](tui.md)). The rest of this page is the original plan, kept for when a
-script needs one of them.
+**What works today** — `explore`, `ls`, `describe`, `snapshots` and `refs`, the catalogs file,
+pointing a command at a catalog or a table — **is in [usage.md](usage.md).** This page is the
+command surface planned for when a script needs more than `explore` shows: the design, kept for
+then, not a description of the tool now. The reads below are walked in `explore` instead
+([architecture.md](architecture.md), decision 11, and [tui.md](tui.md)). Output samples show
+shape, not final formatting.
 
 ## Quick start
 
@@ -46,116 +46,7 @@ diagnose   <table>                conformance checks                    R9
 
 ## Addressing a table
 
-```bash
-txd snapshots prod.events.clicks                    # via catalog
-txd snapshots s3://lake/events/metadata/v42.json    # direct, no catalog   R13
-```
-
-An argument containing `/` is a metadata file path; otherwise it is a table identifier.
-
-The catalog is named in one of two ways: by its name in the catalogs file, with `-c` — or by
-none, for the file's default — or by its location, as the first argument, whose scheme says
-which kind it is:
-
-```bash
-txd explore                                                        # the catalogs file's default
-txd ls -c lake prod.events                                         # a catalog of the file, by name
-txd ls /tmp/wh prod.events                                         # Hadoop: a directory
-txd ls http://localhost:8181/catalog --warehouse demo prod.events  # REST: a URI
-```
-
-Both a location and `-c` is an error. With `-c`, the first positional argument is what comes
-after the catalog — a namespace, a table — and a table of the default catalog needs `-c` too:
-without it, the first argument is a location.
-
-**A table by path, no catalog** (`R13`, built). The location is one table's directory or one of
-its metadata files, local or in S3, and the table name is left out:
-
-```bash
-txd describe /tmp/wh/staging/pageviews                     # the current version
-txd snapshots /tmp/wh/staging/raw/metadata/v3.metadata.json  # exactly that version
-txd explore s3://lake/warehouse/events/clicks              # the client's own AWS keys
-txd explore s3://minio-bucket/clicks -p s3.endpoint=http://localhost:9000 \
-  -p s3.path-style-access=true -p client.region=us-east-1
-```
-
-Without a metadata file named, the current one is what `version-hint.text` names, or else the one
-with the highest number. The table is read-only: nothing can commit to it. S3 is reached with the
-AWS SDK's default chain — `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `~/.aws` — or with keys passed as
-`-p s3.access-key-id=… -p s3.secret-access-key=…`. A local directory where no format finds a
-table is taken as a warehouse instead; `--type path` insists on a table:
-
-```
-$ txd describe /tmp/wh/staging
-error: name a table: /tmp/wh/staging is a catalog, not one table
-       list what is there: txd ls /tmp/wh/staging
-$ txd describe /tmp/wh/staging --type path
-error: no table at /tmp/wh/staging
-       no iceberg metadata there: name a table's directory, or a metadata file in it
-```
-
-A REST catalog serves several warehouses and needs `--warehouse` to pick one; a directory *is*
-its warehouse, and the flag is ignored there.
-
-`--type` names the connector when the location does not tell — `path`, `hadoop` or `rest` in this build —
-and `-p key=value`, repeatable, passes any other property to it: the catalog's own settings, or,
-for one run, credentials — which belong in the catalogs file, where they are references. A type
-this build lacks is an error that lists the ones it has.
-
-```bash
-txd ls http://localhost:8181/catalog --warehouse demo -p token=…  # a property for the client
-txd ls /tmp/wh --type glue                                         # error: no catalog type glue in this build
-```
-
-## The catalogs file
-
-`~/.config/txd/catalogs.yaml` — `$XDG_CONFIG_HOME/txd/catalogs.yaml` when that is set, or the file
-`TXD_CONFIG` names. Each catalog is the properties its client takes, under Iceberg's own names, as
-a Spark or PyIceberg configuration has them:
-
-```yaml
-default: lakekeeper
-
-catalogs:
-  lakekeeper:                           # Lakekeeper behind Keycloak, keys vended per table
-    uri: http://localhost:8181/catalog
-    warehouse: demo
-    credential: ${env:LAKEKEEPER_CREDENTIAL}   # client_id:client_secret
-    oauth2-server-uri: http://localhost:30080/realms/iceberg/protocol/openid-connect/token
-    scope: lakekeeper
-
-  glue:                                 # Glue's REST endpoint, signed, with your own AWS keys
-    uri: https://glue.eu-west-1.amazonaws.com/iceberg
-    warehouse: "123456789012"
-    rest.auth.type: sigv4
-    rest:                               # a nested map is joined: rest.signing-name, …
-      signing-name: glue
-      signing-region: eu-west-1
-    access: client-keys
-
-  local:
-    warehouse: /tmp/wh
-```
-
-- **Secrets** are references, read only for the catalog a command uses: `${env:NAME}` from the
-  environment, `${file:path}` from a file (its trailing line break dropped, `~/` for home). A
-  reference that cannot be read is named in the error; its value never is.
-- **Authentication** is Iceberg's `rest.auth.type` — `none`, `basic` (`rest.auth.basic.username`,
-  `.password`), `oauth2` (a `token`, or a `credential` exchanged at `oauth2-server-uri`) or `sigv4`
-  (`rest.signing-name`, `rest.signing-region`; keys from the AWS default chain or
-  `rest.access-key-id` and `rest.secret-access-key`). Left out, a `credential` or a `token` means
-  `oauth2`, and nothing means `none`, as in Iceberg. Client credentials renew their token by
-  asking again, not by token exchange, which Keycloak refuses unless told to allow it;
-  `token-exchange-enabled: true` restores Iceberg's default.
-- **`access`**, the one key that is txd's own: `vended-credentials` (the default) asks the catalog
-  for keys with each table, renewed before they expire where the catalog says how; `client-keys`
-  asks for nothing, and the files are read with your own AWS identity. Remote signing is not
-  built yet.
-- **Everything is checked before it is used**: every problem in the file is reported at once, with
-  its line, and a property a strategy cannot do without is named before a request is sent.
-
-`--warehouse`, `--type` and `-p` are laid over a named catalog for one run: `-p scope=other` wins
-over the file.
+As today: a location or `-c <name>` — see [usage.md](usage.md#pointing-it-at-a-catalog).
 
 ## Options
 

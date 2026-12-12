@@ -1,3 +1,6 @@
+# Copyright 2026 Viacheslav Inozemtsev
+# SPDX-License-Identifier: Apache-2.0
+
 # The Homebrew formula for txd. The release workflow (.github/workflows/release.yml) fills in the
 # version and the archive's checksum and writes it to Formula/txd.rb in Visorgood/homebrew-tap:
 # edit it here, not there.
