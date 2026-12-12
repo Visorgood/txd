@@ -1,4 +1,7 @@
-# txd – Table Exploration & Diagnostics
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/title-dark.png">
+  <img src="docs/images/title-light.png" alt="txd – Table Exploration &amp; Diagnostics" width="524">
+</picture>
 
 **Interactively explore and diagnose lakehouse tables in the terminal.**
 
