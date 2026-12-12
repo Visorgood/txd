@@ -224,4 +224,5 @@ tree goes on working.
   and S3 or an S3-compatible store.
 - **Not yet:** remote signing, AWS SSO profiles, Google Cloud Storage and Azure, machine-readable
   output.
-- **Java 21.** Newer JDKs are not supported: Iceberg's Hadoop libraries break on them.
+- **macOS and Linux**, each archive with its own Java 21 runtime, used whatever other Java is
+  installed. No Windows.

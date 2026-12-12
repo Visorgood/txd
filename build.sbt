@@ -95,7 +95,7 @@ lazy val aws = (project in file("modules/aws"))
 // The application: the CLI, the TUI and the composition root that wires the modules together.
 // Named `txd` so the launcher keeps its name and its path under target/.
 lazy val app = (project in file("modules/app"))
-  .enablePlugins(JavaAppPackaging)
+  .enablePlugins(JavaAppPackaging, JlinkPlugin)
   .dependsOn(
     core    % "compile;test->test",
     explore % "compile;test->test",
@@ -114,6 +114,20 @@ lazy val app = (project in file("modules/app"))
     // Text out as UTF-8 whatever the locale says. With LANG unset – a container, an ssh session –
     // the JDK writes ASCII, and every frame, arrow and dash on screen is a `?`. In the launcher
     // script, not conf/application.ini, which the Homebrew formula does not install.
+    // Java travels with the tool, under jre/, and the launcher prefers it to any other: a runtime
+    // of only the modules below, made by jlink from the JDK the build runs on – so an archive is
+    // for that JDK's platform, and the release builds one on each. The list is jdeps' over every
+    // jar, less jdk.javadoc (Hadoop's doclet, which would bring javac), plus what is only ever
+    // loaded by name: jdk.crypto.ec for TLS, jdk.security.auth for Hadoop's login, the charsets,
+    // zip file systems, DNS and the management beans. Given here, so jdeps does not run: it cannot
+    // read these jars as modules.
+    jlinkModules := Seq(
+      "java.base", "java.desktop", "java.instrument", "java.management", "java.naming", "java.rmi",
+      "java.scripting", "java.security.jgss", "java.security.sasl", "java.sql", "jdk.jfr", "jdk.net",
+      "jdk.unsupported", "jdk.crypto.ec", "jdk.security.auth", "jdk.charsets", "jdk.zipfs",
+      "jdk.naming.dns", "jdk.management"
+    ),
+    jlinkOptions ++= Seq("--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-6"),
     bashScriptExtraDefines ++= Seq(
       """addJava "-Dstdout.encoding=UTF-8"""",
       """addJava "-Dstderr.encoding=UTF-8""""

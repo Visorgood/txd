@@ -43,9 +43,10 @@ and stores are planned behind the same tree ([architecture](docs/architecture.md
 brew install visorgood/tap/txd
 ```
 
-Homebrew brings Java 21 with it. Without Homebrew, download `txd-<version>.zip` from
-[Releases](https://github.com/Visorgood/txd/releases), unpack it and run `bin/txd` with Java 21 –
-not a newer one, on which Iceberg's Hadoop libraries break. macOS and Linux.
+No Java to install: each release has an archive per platform – macOS on Apple Silicon or Intel,
+Linux on x64 or ARM – with a Java runtime of its own inside. Without Homebrew, download
+`txd-<version>-<platform>.zip` from [Releases](https://github.com/Visorgood/txd/releases), unpack
+it and run `bin/txd`.
 
 ## Quick start
 

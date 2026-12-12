@@ -92,8 +92,8 @@ sbt test               # run AFFECTED tests only – sbt 2 delegates this to tes
 sbt "testOnly *"       # run every test, in every module
 sbt "iceberg/testOnly *"  # every test of one module
 sbt "run ls /tmp/wh"   # run the application (the root delegates to app/run)
-sbt stage              # the launcher: target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd
-sbt app/Universal/packageBin  # the release archive: target/out/jvm/scala-3.10.1/txd/universal/txd-<version>.zip
+sbt stage              # the launcher, with its jre/: target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd
+sbt app/Universal/packageBin  # the release archive, for this machine's platform: target/out/jvm/scala-3.10.1/txd/universal/txd-<version>.zip
 sbt app/console        # REPL with the whole application on the classpath
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"  # the fixture warehouse, on disk
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 1000000 5000 1000"  # a million files, metadata only
@@ -451,6 +451,14 @@ Things that have already cost time, or will.
   uncommitted), so it is never edited by hand and a release is a tag (`docs/releasing.md`). A clone
   without tags builds `0.0.0+…`; CI checks out with `fetch-depth: 0` for that reason. Run from
   classes, `Main.version` is `unknown`.
+- **The archive carries its own Java, and only the modules listed.** `JlinkPlugin` makes `jre/`
+  from the build's JDK with the modules `jlinkModules` names in `build.sbt`, and the launcher uses
+  it before any `JAVA_HOME`. A dependency that needs a module not listed fails at run time with
+  `NoClassDefFoundError` for a `java.*` or `jdk.*` class, and only from the archive – `sbt run` and
+  the tests use the full JDK. The list is jdeps' over every jar's classes – extracted first: as
+  jars, the modular ones stop jdeps – plus what is loaded by name, which jdeps cannot see:
+  `jdk.crypto.ec` (TLS fails without it), `jdk.security.auth` (Hadoop's login). Check a new
+  dependency from `stage`, with no other Java on the `PATH`.
 - **The AWS SDK comes without Netty**, its asynchronous HTTP client: excluded on each SDK
   dependency in `build.sbt`, not with `excludeDependencies` on the project, which `app` – resolving
   the modules' dependencies again – would not see. S3FileIO reads with the synchronous Apache 5

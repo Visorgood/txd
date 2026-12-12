@@ -1,4 +1,4 @@
-# Every push to main and every pull request: the formatting, then every test.
+# Every push to main and every pull request: the formatting, every test, and the launcher.
 name: CI
 
 on:
@@ -26,3 +26,9 @@ jobs:
       # One command per sbt call: sbt 2's client joins quoted commands into one (AGENTS.md).
       - run: sbt scalafmtCheckAll
       - run: sbt "testOnly *"
+      # The launcher with its own Java, as a release packs it: jlink with the modules build.sbt
+      # lists, and the Java it runs on the bundled one.
+      - run: sbt app/stage
+      - run: |
+          stage="$(echo target/out/jvm/scala-*/txd/universal/stage)"
+          JAVA_OPTS=-XshowSettings:properties "$stage/bin/txd" --version 2>&1 | grep -E "java.home = .*/stage/jre$"

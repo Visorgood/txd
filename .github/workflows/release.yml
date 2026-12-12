@@ -1,5 +1,6 @@
-# A tag `v<version>` is a release (docs/releasing.md): the tests, the archive on GitHub Releases,
-# the formula in Visorgood/homebrew-tap, and an install from it on a Mac, to prove the formula.
+# A tag `v<version>` is a release (docs/releasing.md): the tests, an archive per platform with its
+# own Java runtime, the release on GitHub with all four, the formula in Visorgood/homebrew-tap,
+# and an install from it on every platform, to prove the formula.
 name: Release
 
 on:
@@ -10,10 +11,9 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  # Once: the archives below only package what these checked.
+  test:
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.archive.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,48 +26,97 @@ jobs:
       - uses: sbt/setup-sbt@v1
       - run: sbt scalafmtCheckAll
       - run: sbt "testOnly *"
+
+  # jlink makes the runtime from the JDK the build runs on, so each platform is built on its own
+  # runner, with a JDK 21 of its own architecture.
+  archive:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { platform: macos-arm64, runner: macos-latest }
+          - { platform: macos-x64, runner: macos-15-intel }
+          - { platform: linux-x64, runner: ubuntu-latest }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
       - run: sbt app/Universal/packageBin
 
       # The archive is named for the version sbt-dynver read from the tag. A tag that is not on
       # the commit checked out, or that is not `v` and a version, gives another name: stop there.
-      - name: Find the archive
-        id: archive
+      - name: Name the archive for its platform
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          archive="$(ls target/out/jvm/scala-*/txd/universal/txd-"$version".zip 2>/dev/null || true)"
-          if [ -z "$archive" ]; then
+          built="$(ls target/out/jvm/scala-*/txd/universal/txd-"$version".zip 2>/dev/null || true)"
+          if [ -z "$built" ]; then
             echo "::error::no archive for version $version; built:"
             ls target/out/jvm/scala-*/txd/universal/
             exit 1
           fi
-          sha256="$(sha256sum "$archive" | cut -d' ' -f1)"
-          echo "$sha256  $(basename "$archive")" > "$archive.sha256"
-          {
-            echo "version=$version"
-            echo "archive=$archive"
-            echo "sha256=$sha256"
-          } >> "$GITHUB_OUTPUT"
+          name="txd-$version-$PLATFORM.zip"
+          mkdir dist
+          cp "$built" "dist/$name"
+          (cd dist && shasum -a 256 "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
 
+  publish:
+    needs: archive
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.archive.outputs.version }}
-          ARCHIVE: ${{ steps.archive.outputs.archive }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --title "txd $VERSION" --generate-notes --verify-tag
 
       # The formula is kept here, next to the code it installs, and written into the tap with the
-      # version and checksum filled in. HOMEBREW_TAP_TOKEN may write to that one repository only.
+      # version and each platform's checksum filled in. HOMEBREW_TAP_TOKEN may write to that one
+      # repository only.
       - name: Update the formula in the tap
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          VERSION: ${{ steps.archive.outputs.version }}
-          SHA256: ${{ steps.archive.outputs.sha256 }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
+          sha() { cut -d' ' -f1 "dist/txd-$VERSION-$1.zip.sha256"; }
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/Visorgood/homebrew-tap.git" tap
           mkdir -p tap/Formula
-          sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$SHA256/g" packaging/homebrew/txd.rb > tap/Formula/txd.rb
+          sed -e "s/@VERSION@/$VERSION/g" \
+              -e "s/@SHA256_MACOS_ARM64@/$(sha macos-arm64)/" \
+              -e "s/@SHA256_MACOS_X64@/$(sha macos-x64)/" \
+              -e "s/@SHA256_LINUX_ARM64@/$(sha linux-arm64)/" \
+              -e "s/@SHA256_LINUX_X64@/$(sha linux-x64)/" \
+              packaging/homebrew/txd.rb > tap/Formula/txd.rb
+          if grep -n "@[A-Z0-9_]*@" tap/Formula/txd.rb; then
+            echo "::error::a placeholder in the formula was left unfilled"
+            exit 1
+          fi
           cd tap
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -75,11 +124,36 @@ jobs:
           git commit -m "txd $VERSION"
           git push
 
-  # What a user does: install from the tap, on a Mac, and run the formula's own test.
+  # What a user does: install from the tap, and run the formula's own test – on Apple Silicon and
+  # Intel Macs, the oldest macOS GitHub still runs, and Linux. Linux on ARM takes the archive as
+  # it is. Each checks that the Java it ran on is the one in the archive, not the runner's.
   install:
-    needs: release
-    runs-on: macos-latest
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, via: brew }
+          - { runner: macos-15, via: brew }
+          - { runner: macos-15-intel, via: brew }
+          - { runner: ubuntu-latest, via: brew }
+          - { runner: ubuntu-24.04-arm, via: archive }
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
     steps:
-      - run: brew install visorgood/tap/txd
-      - run: brew test visorgood/tap/txd
-      - run: txd --version | grep -F "txd ${{ needs.release.outputs.version }}"
+      # Homebrew is on the Linux images, but not on their PATH.
+      - if: matrix.via == 'brew' && runner.os == 'Linux'
+        run: echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+      - if: matrix.via == 'brew'
+        run: |
+          brew install visorgood/tap/txd
+          brew test visorgood/tap/txd
+          txd --version | grep -F "txd $VERSION"
+          JAVA_OPTS=-XshowSettings:properties txd --version 2>&1 | grep -E "java.home = .*/libexec/jre$"
+      - if: matrix.via == 'archive'
+        run: |
+          curl -fsSLo txd.zip "https://github.com/Visorgood/txd/releases/download/v$VERSION/txd-$VERSION-linux-arm64.zip"
+          unzip -q txd.zip
+          "txd-$VERSION/bin/txd" --version | grep -F "txd $VERSION"
+          JAVA_OPTS=-XshowSettings:properties "txd-$VERSION/bin/txd" --version 2>&1 | grep -E "java.home = .*/txd-$VERSION/jre$"

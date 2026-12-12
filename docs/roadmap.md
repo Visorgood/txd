@@ -122,7 +122,8 @@ Parquet on S3, reached the way a company reaches it, Lakekeeper first:
   session;
 - the table's files read with credentials the catalog vends, renewed before they expire, or with
   the client's own keys;
-- an archive on GitHub Releases and a Homebrew tap ([releasing.md](releasing.md));
+- an archive per platform, with its own Java runtime, on GitHub Releases, and a Homebrew tap
+  ([releasing.md](releasing.md));
 - proven on a real stack: Lakekeeper behind Keycloak on EC2, tables in S3, explored from a laptop
   – real STS, IAM, latency and a network between the two
   ([dev/lakekeeper-aws](../dev/lakekeeper-aws/README.md)).
@@ -145,8 +146,8 @@ it is trusted. Then `W7` and `W8`, which need an execution engine; the tool must
 one. `W9` and `W10` later.
 
 **Later.** Catalog-wide diagnosis across many tables, a container image so the tool drops into
-Airflow and Dagster as a step, OpenTelemetry export from `diagnose`; archives with a JDK of their
-own, built by jlink per platform, and a `.deb`. GraalVM native-image only as an experiment –
+Airflow and Dagster as a step, OpenTelemetry export from `diagnose`; a `.deb`. GraalVM
+native-image only as an experiment –
 Hadoop, the AWS SDK and Iceberg lean on reflection, and a TUI gains little from a faster start.
 
 ## Watching
