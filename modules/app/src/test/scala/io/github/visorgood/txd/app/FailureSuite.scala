@@ -7,6 +7,7 @@ import io.github.visorgood.txd.*
 import io.github.visorgood.txd.Render.lines
 import io.github.visorgood.txd.iceberg.{RestCatalog, Warehouse, WarehouseMissing}
 import org.apache.iceberg.exceptions.{
+  BadRequestException,
   ForbiddenException,
   NoSuchNamespaceException,
   NoSuchTableException,
@@ -141,6 +142,38 @@ class FailureSuite extends munit.FunSuite:
     Main.failure(expired, describing) match
       case Failure.AccessDenied("storage", detail) => assert(detail.contains("loading the table again"), detail)
       case other => fail(s"expected access denied by storage, got ${other.toString}")
+  }
+
+  test("an identity provider refusing the client is access denied by it, not by the catalog") {
+    val tokens = "http://idp.example/realms/lake/protocol/openid-connect/token"
+    val rest = CatalogRef.at("http://localhost:8181/catalog", Some("demo")).updated("oauth2-server-uri", tokens)
+    val listing = Invocation.Ls(rest, Namespace.root, 10)
+    // As Iceberg's OAuth2 client words what Keycloak answers to a wrong secret, and to an unknown client.
+    val refusals = List(
+      BadRequestException("Malformed request: %s: %s", "unauthorized_client", "Invalid client credentials"),
+      NotAuthorizedException("Not authorized: %s: %s", "invalid_client", "Invalid client")
+    )
+    for error <- refusals do assertEquals(Main.failure(error, listing), Failure.AccessDenied(tokens, error.getMessage))
+  }
+
+  test("a scope the identity provider does not grant says how to set one") {
+    val rest = CatalogRef(Map("uri" -> "http://localhost:8181/catalog", "warehouse" -> "demo"), Some("lake"))
+    val error = BadRequestException("Malformed request: %s: %s", "invalid_scope", "Invalid scopes: catalog")
+    Main.failure(error, Invocation.Ls(rest, Namespace.root, 10)) match
+      case Failure.Misconfigured("catalog lake", List(said, advice)) =>
+        assertEquals(said, error.getMessage)
+        assert(advice.contains("Iceberg asks for `catalog`"), advice)
+      case other => fail(s"expected a misconfigured scope, got ${other.toString}")
+  }
+
+  test("a catalog's own 401 is still the catalog's") {
+    val rest =
+      CatalogRef.at("http://localhost:8181/catalog", Some("demo")).updated("oauth2-server-uri", "http://idp/token")
+    val error = NotAuthorizedException("Not authorized: Missing Authorization Header")
+    assertEquals(
+      Main.failure(error, Invocation.Ls(rest, Namespace.root, 10)),
+      Failure.AccessDenied("http://localhost:8181/catalog", error.getMessage)
+    )
   }
 
   test("a catalog refusing the credentials is access denied, whether 401 or 403") {

@@ -16,6 +16,10 @@ Users then install with:
 brew install visorgood/tap/txd
 ```
 
+Before tagging a release that changes authentication, vended credentials or reading from S3, run
+the checks of the AWS test stand, [dev/lakekeeper-aws](../dev/lakekeeper-aws/README.md): CI has
+no real STS or identity provider.
+
 ## The version
 
 sbt-dynver derives it from git (`project/plugins.sbt`): on a tag `v0.1.0` the build is `0.1.0`;

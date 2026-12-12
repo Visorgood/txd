@@ -122,6 +122,8 @@ sbt scalafmtCheckAll   # fail instead of rewriting — for CI
   that were weighed, the rules the event loop keeps, how loads are keyed and panels are built.
 - `docs/releasing.md` — a release is a tag: what the workflow does, the version from git, the
   Homebrew formula and the tap, what to do when a release fails.
+- `dev/lakekeeper-aws/README.md` — a test stand on AWS: Lakekeeper behind Keycloak on one EC2
+  instance, tables in S3 written by PyIceberg, and the checks to run on it with `txd`.
 - `docs/architecture.md` — the axes the tool varies along (catalog, table format, file format,
   storage, scale), the seams between them, and the decisions that shape them; read before
   adding a format, a store or a catalog.

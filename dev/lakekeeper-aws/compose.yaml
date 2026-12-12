@@ -1,0 +1,101 @@
+# Copyright 2026 Viacheslav Inozemtsev
+# SPDX-License-Identifier: Apache-2.0
+#
+# The test stand's server side, on one EC2 instance: Lakekeeper and its Postgres, with Keycloak
+# issuing the tokens. The data is in S3, reached with keys Lakekeeper vends per table.
+#
+# The ports are bound to the instance's loopback only: the laptop reaches them through an SSH
+# tunnel, and the security group opens nothing but SSH (README.md). Through the tunnel both are
+# `localhost` to the laptop, so a token's issuer is http://localhost:30080/realms/iceberg, which
+# Lakekeeper is told to accept besides the http://keycloak:8080 it discovers Keycloak at.
+#
+# Secrets come from .env, next to this file (README.md, "Start the stand").
+
+name: txd-stand
+
+x-lakekeeper-env: &lakekeeper-env
+  LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://postgres:${PG_PASSWORD:?missing from .env}@db:5432/postgres
+  LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://postgres:${PG_PASSWORD:?missing from .env}@db:5432/postgres
+  LAKEKEEPER__PG_ENCRYPTION_KEY: ${PG_ENCRYPTION_KEY:?missing from .env}
+  LAKEKEEPER__AUTHZ_BACKEND: allowall
+  LAKEKEEPER__OPENID_PROVIDER_URI: http://keycloak:8080/realms/iceberg
+  LAKEKEEPER__OPENID_ADDITIONAL_ISSUERS: http://localhost:30080/realms/iceberg
+  LAKEKEEPER__OPENID_AUDIENCE: lakekeeper
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?missing from .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?missing from .env}
+    ports:
+      - "127.0.0.1:30080:8080"
+    healthcheck:
+      # The image has no curl: bash's /dev/tcp asks for the master realm, and 200 means up.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /realms/master HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          read -r status <&3 && case "$$status" in *" 200 "*) exit 0;; esac; exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
+  # The realm, the audience scope and the two clients; prints their secrets and exits.
+  keycloak-setup:
+    image: quay.io/keycloak/keycloak:26.8.2
+    entrypoint: ["/bin/bash", "/opt/setup/keycloak-setup.sh"]
+    environment:
+      SERVER: http://keycloak:8080
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?missing from .env}
+    volumes:
+      - ./keycloak-setup.sh:/opt/setup/keycloak-setup.sh:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    restart: "no"
+
+  migrate:
+    image: quay.io/lakekeeper/catalog:v0.15.3
+    entrypoint: ["/home/nonroot/lakekeeper", "migrate"]
+    environment: *lakekeeper-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # Starts after the realm exists: Lakekeeper reads the realm's OpenID configuration on start.
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:v0.15.3
+    command: ["serve"]
+    environment: *lakekeeper-env
+    ports:
+      - "127.0.0.1:8181:8181"
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 2s
+      timeout: 10s
+      retries: 15
+      start_period: 5s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      keycloak-setup:
+        condition: service_completed_successfully
+    restart: unless-stopped

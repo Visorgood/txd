@@ -1,0 +1,11 @@
+# The stand's catalog for txd, reached through the SSH tunnel (README.md):
+#   export TXD_CONFIG="$PWD/catalogs.yaml" TXD_STAND_CREDENTIAL='txd:<secret>'
+#   txd explore -c stand
+
+catalogs:
+  stand:
+    uri: http://localhost:8181/catalog
+    warehouse: lake
+    credential: ${env:TXD_STAND_CREDENTIAL}
+    oauth2-server-uri: http://localhost:30080/realms/iceberg/protocol/openid-connect/token
+    scope: lakekeeper

@@ -201,6 +201,8 @@ error: table not found: lake.nosuch
 | It says | It means |
 |---|---|
 | `access denied by <catalog>` | the catalog refused the credentials (401 or 403) |
+| `access denied by <token endpoint>` | the identity provider refused the client: a wrong secret, or a client it does not know |
+| `cannot use catalog <name>` with `invalid_scope` | the identity provider does not grant the scope asked for: set `scope` — with none set, Iceberg asks for `catalog` |
 | `access denied by storage` | the store refused the keys; if they *have expired*, `r` on the table in `explore` loads it again with new ones |
 | `cannot reach the catalog` | no answer from the URI: a wrong address, or a server that is down |
 | `cannot use <file or catalog>` | the catalogs file, or a catalog's properties, are wrong — every problem is listed |

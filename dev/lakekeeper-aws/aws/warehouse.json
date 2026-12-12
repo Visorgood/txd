@@ -1,0 +1,20 @@
+{
+  "warehouse-name": "lake",
+  "storage-credential": {
+    "type": "s3",
+    "credential-type": "access-key",
+    "aws-access-key-id": "@ACCESS_KEY_ID@",
+    "aws-secret-access-key": "@SECRET_ACCESS_KEY@"
+  },
+  "storage-profile": {
+    "type": "s3",
+    "flavor": "aws",
+    "bucket": "@BUCKET@",
+    "region": "@REGION@",
+    "key-prefix": "lake",
+    "sts-enabled": true,
+    "sts-role-arn": "arn:aws:iam::@ACCOUNT@:role/txd-stand-warehouse",
+    "sts-token-validity-seconds": 900
+  },
+  "delete-profile": { "type": "hard" }
+}
