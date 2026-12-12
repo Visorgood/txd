@@ -207,7 +207,7 @@ export PATH="$PWD/../../target/out/jvm/scala-3.10.1/txd/universal/stage/bin:$PAT
 | leave it open for 16 minutes after opening `demo.pageviews`, then **Check** a file not opened yet | the footer is read: the keys were renewed, not *access denied by storage* |
 | `TXD_STAND_CREDENTIAL=txd:wrong txd ls -c stand` | `access denied by http://localhost:30080/…/token`, Keycloak's `unauthorized_client` under it |
 | `txd ls -c stand -p scope=catalog` | `cannot use catalog stand`, `invalid_scope`, and the advice to set `scope` |
-| Ctrl-C in the tunnel's terminal, then `txd ls -c stand` | `cannot reach the catalog: http://localhost:8181/catalog`, the refused address under it |
+| Ctrl-C in the tunnel's terminal, then `txd ls -c stand` | `cannot reach the identity provider: http://localhost:30080/…/token` – the token is asked for first – with the refused address under it |
 
 When something is not as expected: the command, its output, and the server's side of it –
 `ssh -i ~/.ssh/txd-stand.pem ubuntu@"$IP" docker compose logs --tail 50 lakekeeper` (or `keycloak`).
