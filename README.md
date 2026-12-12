@@ -91,7 +91,7 @@ first release, because retrofitting them is expensive.
 - **`--dry-run` on every write command, and never writing without an explicit intent.** Anything
   that deletes files states what it would delete and requires confirmation.
 - **Catalog profiles in a config file.** Connection details are named once, not passed on every
-  invocation.
+  invocation. Built: `~/.config/txd/catalogs.yaml` and `-c <name>` ([docs/cli.md](docs/cli.md)).
 - **Meaningful exit codes.** `diagnose` can fail a CI job when a table is unhealthy.
 - **Read-only by default.** The tool must be safe to point at production before it is trusted to
   change anything there.
@@ -121,20 +121,23 @@ A table of a million files explores in a few seconds and a few dozen MiB (decisi
 **MVP — `explore` against a real lakehouse.** An Iceberg table in a REST catalog, its data in
 Parquet on S3, reached the way a company reaches it: Lakekeeper first. In order:
 
-1. **Named catalogs in a config file**, so a catalog is named once and its secrets come from the
+1. ✅ **Named catalogs in a config file**, so a catalog is named once and its secrets come from the
    environment, never from the command line (cross-cutting requirement; the file's name and
    contents are decision 4 in [docs/architecture.md](docs/architecture.md)).
-2. **Catalog authentication**: no auth, a bearer token, OAuth2 client credentials (Keycloak in
+2. ✅ **Catalog authentication**: no auth, a bearer token, OAuth2 client credentials (Keycloak in
    front of Lakekeeper), AWS SigV4 (Glue's and S3 Tables' REST endpoints) — Iceberg's own
    `rest.auth.type` managers, named in a profile, checked before connecting, and kept valid for a
    long session.
-3. **Access to the table's files**: vended credentials finished — renewed before they expire,
+3. ✅ **Access to the table's files**: vended credentials finished — renewed before they expire,
    where the catalog serves a refresh endpoint — and static keys of the client's own, with nothing
    delegated.
-4. **A real stack, locally**: Lakekeeper, MinIO and Keycloak in Docker Compose, kept in the
-   repository; then once against an S3 bucket in AWS, for real STS and IAM.
-5. **Releases an engineer can install**: a tagged build, its archive on GitHub Releases, a
-   Homebrew tap; the details are settled when it is built.
+4. **Releases an engineer can install**: a tagged build, its archive on GitHub Releases, and a
+   Homebrew tap whose formula depends on Java 21 — one archive for every platform, since the
+   tool is a JVM application. The distribution keeps nothing it does not use, as long as cutting
+   costs nothing else. The repository turns public before the first release.
+5. **Proven on a real stack**, once the above is built: Lakekeeper in Docker on a small EC2
+   instance, a bucket in S3 and a couple of tables, explored from a laptop — real STS, IAM,
+   latency and network between the two.
 
 Out of scope for the MVP: `--json`, and every command but `explore` (`ls`, `describe`,
 `snapshots` and `refs` stay as they are). Soon after it: AWS SSO profiles (the SDK's `sso` and
@@ -145,6 +148,11 @@ in practice), and the cost of each read over S3 (threads for I/O, the manifest c
 first screen an engineer wants when a table misbehaves; `R18` time travel, the cheapest of the
 three, since every read starts from one `TableContext`, which would start from the snapshot asked
 for instead of the current one; then `R14`, the pruning walk down to row groups.
+
+**Releases, later.** Archives with a JDK of their own, built by jlink per platform, so nothing
+has to be installed first; a `.deb` attached to each release, and an apt repository if asked
+for; GraalVM native-image only as an experiment — Hadoop, the AWS SDK and Iceberg lean on
+reflection, and a TUI gains little from a faster start.
 
 **v0.1 — read-only inspection.** `R1`–`R7`, `R9`, `R10`, `R13`. Hadoop and REST catalogs, JSON
 output, profiles. No writes at all: the tool has to be indispensable at reading before it earns

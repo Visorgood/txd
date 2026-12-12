@@ -21,6 +21,10 @@ import java.nio.file.Path
 /** Classification and wording of user-facing errors, with every module's translations in place. */
 class FailureSuite extends munit.FunSuite:
 
+  /** A command pointed at a location, run as the command line would run it. */
+  private def attempt(invocation: Invocation[CatalogRef]): Either[Failure, Unit] =
+    Main.attempt(invocation.map(Target.At(_)))
+
   /** A filesystem warehouse, which is what most of these cases are about. */
   private def at(location: String) = CatalogRef.at(location)
 
@@ -122,6 +126,23 @@ class FailureSuite extends munit.FunSuite:
     )
   }
 
+  test("keys that have expired are access denied by storage, with how to get new ones, though S3 says 400") {
+    val expired = software.amazon.awssdk.services.s3.model.S3Exception
+      .builder()
+      .statusCode(400)
+      .awsErrorDetails(
+        software.amazon.awssdk.awscore.exception.AwsErrorDetails
+          .builder()
+          .errorCode("ExpiredToken")
+          .errorMessage("The provided token has expired.")
+          .build()
+      )
+      .build()
+    Main.failure(expired, describing) match
+      case Failure.AccessDenied("storage", detail) => assert(detail.contains("loading the table again"), detail)
+      case other => fail(s"expected access denied by storage, got ${other.toString}")
+  }
+
   test("a catalog refusing the credentials is access denied, whether 401 or 403") {
     val rest = CatalogRef.at("https://catalog.example/api", Some("lake"))
     val describe = Invocation.Describe(rest, Some(TableName.parse("prod.events.clicks")))
@@ -208,11 +229,11 @@ class FailureSuite extends munit.FunSuite:
     val warehouse = Warehouse.createTemporary()
     try
       assertEquals(
-        Main.attempt(Invocation.Describe(at(warehouse.toString), Some(TableName.parse("prod.events.nosuch")))),
+        attempt(Invocation.Describe(at(warehouse.toString), Some(TableName.parse("prod.events.nosuch")))),
         Left(Failure.TableNotFound("prod.events.nosuch", at(warehouse.toString)))
       )
       assertEquals(
-        Main.attempt(Invocation.Ls(at("/tmp/no-such-warehouse-here"), Namespace.root, 10)),
+        attempt(Invocation.Ls(at("/tmp/no-such-warehouse-here"), Namespace.root, 10)),
         Left(Failure.WarehouseNotFound(at("/tmp/no-such-warehouse-here")))
       )
     finally Warehouse.deleteRecursively(warehouse)
@@ -222,7 +243,7 @@ class FailureSuite extends munit.FunSuite:
     val warehouse = Warehouse.createTemporary()
     try
       assertEquals(
-        Main.attempt(Invocation.Refs(at(warehouse.toString), Some(TableName.parse("prod.events.clicks")), 10)),
+        attempt(Invocation.Refs(at(warehouse.toString), Some(TableName.parse("prod.events.clicks")), 10)),
         Right(())
       )
     finally Warehouse.deleteRecursively(warehouse)
@@ -264,13 +285,13 @@ class FailureSuite extends munit.FunSuite:
 
   rest.test("a warehouse the catalog does not have") { served =>
     val wrong = served.server.ref.updated(CatalogRef.Warehouse, "nosuch")
-    assertEquals(Main.attempt(Invocation.Ls(wrong, Namespace.root, 10)), Left(Failure.WarehouseNotFound(wrong)))
+    assertEquals(attempt(Invocation.Ls(wrong, Namespace.root, 10)), Left(Failure.WarehouseNotFound(wrong)))
   }
 
   rest.test("a table that does not exist") { served =>
     val ref = served.server.ref
     assertEquals(
-      Main.attempt(Invocation.Describe(ref, Some(TableName.parse("prod.events.nosuch")))),
+      attempt(Invocation.Describe(ref, Some(TableName.parse("prod.events.nosuch")))),
       Left(Failure.TableNotFound("prod.events.nosuch", ref))
     )
   }
@@ -278,7 +299,7 @@ class FailureSuite extends munit.FunSuite:
   rest.test("a namespace that does not exist") { served =>
     val ref = served.server.ref
     assertEquals(
-      Main.attempt(Invocation.Ls(ref, Namespace.parse("nowhere"), 10)),
+      attempt(Invocation.Ls(ref, Namespace.parse("nowhere"), 10)),
       Left(Failure.NamespaceNotFound("nowhere", ref))
     )
   }
@@ -286,6 +307,6 @@ class FailureSuite extends munit.FunSuite:
   test("a catalog nobody is listening on") {
     // Port 9 is `discard`, which nothing runs nowadays, so the connection is refused at once.
     val ref = CatalogRef.at("http://127.0.0.1:9/catalog", Some("demo"))
-    val result = Main.attempt(Invocation.Ls(ref, Namespace.root, 10))
+    val result = attempt(Invocation.Ls(ref, Namespace.root, 10))
     assert(clue(result).left.exists(_.isInstanceOf[Failure.CatalogUnreachable]))
   }

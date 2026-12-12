@@ -97,7 +97,9 @@ object Render:
     def lines(entries: List[CatalogEntry]): List[String] =
       columns(entries.map(entry => List(entry.fullName, entry.kind)))
 
-  /** Two lines at most: what went wrong, then what to do about it. */
+  /** What went wrong, then what to do about it: two lines, as a rule — a configuration gets one per
+    * problem in it, so all of them are fixed in one go.
+    */
   given failure: Render[Failure] = new Render[Failure]:
     def lines(value: Failure): List[String] = value match
       case Failure.TableNotFound(table, catalog) =>
@@ -121,13 +123,15 @@ object Render:
           advice(s"no ${formats.mkString(" or ")} metadata there: name a table's directory, or a metadata file in it")
         )
       case Failure.WarehouseNotFound(catalog) =>
-        catalog.uri match
+        val wrong = catalog.uri match
           case Some(server) =>
             List(
-              problem(s"no such warehouse: ${catalog.label}"),
+              problem(s"no such warehouse: ${catalog.warehouse.getOrElse(catalog.label)}"),
               advice(s"the catalog at $server has none by that name")
             )
           case None => List(problem(s"not a warehouse: ${catalog.location}"), advice("no such directory"))
+        // A catalog of the catalogs file: the place to fix it is there, not on the command line.
+        wrong ++ catalog.name.map(named => advice(s"it is catalog $named's, in the catalogs file"))
       case Failure.CatalogUnreachable(catalog, detail) =>
         List(problem(s"cannot reach the catalog: $catalog"), advice(detail))
       case Failure.AccessDenied(by, detail) =>
@@ -140,6 +144,8 @@ object Render:
           advice(detail),
           advice("it was deleted outside the table format, or the table was copied without its data")
         )
+      case Failure.Misconfigured(source, problems) =>
+        problem(s"cannot use $source") :: problems.map(advice)
       case Failure.Unsupported(what, name, supported) =>
         val known = if supported.isEmpty then "none" else supported.mkString(", ")
         List(problem(s"no $what $name in this build"), advice(s"this build has: $known"))

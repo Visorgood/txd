@@ -17,7 +17,19 @@ object AwsFailures extends FailureTranslation:
   /** Iceberg's name for the client's region, which `-p` passes as it is. */
   val Region = "client.region"
 
+  /** What a session's keys are told when they have run out. S3 answers it with a 400, not a 403. */
+  val Expired = Set("ExpiredToken", "TokenRefreshRequired")
+
   def recognise(context: FailureContext): PartialFunction[Throwable, Failure] =
+    // Keys that worked and stopped: a catalog's vended ones that nothing renewed, or the user's own
+    // session. Before the general cases, which would call it unreadable storage.
+    case failed: AwsServiceException
+        if Option(failed.awsErrorDetails).flatMap(d => Option(d.errorCode)).exists(Expired) =>
+      Failure.AccessDenied(
+        "storage",
+        "the keys have expired: a catalog's are renewed by loading the table again — r on it in explore — " +
+          "and your own by renewing your AWS session"
+      )
     // Object storage answering, but no. 401 and 403 are the keys refused — a fix in the
     // credentials, not in the path; anything else, a 404 for a bucket, say, is the store's own
     // answer. The SDK's message already names the status and the service, so it is passed on whole.

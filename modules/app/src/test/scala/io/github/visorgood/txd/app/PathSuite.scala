@@ -22,6 +22,10 @@ import scala.util.Using
 /** A table with no catalog: found by its directory, or by one of its metadata files (R13). */
 class PathSuite extends munit.FunSuite:
 
+  /** A command pointed at a location, run as the command line would run it. */
+  private def attempt(invocation: Invocation[CatalogRef]): Either[Failure, Unit] =
+    Main.attempt(invocation.map(Target.At(_)))
+
   private var dir: Path = scala.compiletime.uninitialized
 
   override def beforeAll(): Unit = dir = Warehouse.createTemporary()
@@ -41,7 +45,7 @@ class PathSuite extends munit.FunSuite:
     table.asInstanceOf[HasTableOperations].operations.current.metadataFileLocation
 
   private def describe(location: String): Either[Failure, Unit] =
-    Main.attempt(Invocation.Describe(CatalogRef.at(location), None))
+    attempt(Invocation.Describe(CatalogRef.at(location), None))
 
   test("a table's directory is a catalog of that one table, taken before a directory catalog would take it") {
     val ref = CatalogRef.at(directoryOf(Warehouse.configured).toString)
@@ -152,7 +156,7 @@ class PathSuite extends munit.FunSuite:
     assertEquals(describe(missing), Left(Failure.NoTable(missing, List("iceberg"))))
     val notATable = CatalogRef.at(dir.resolve("prod").toString).updated(CatalogRef.Type, "path")
     assertEquals(
-      Main.attempt(Invocation.Describe(notATable, None)),
+      attempt(Invocation.Describe(notATable, None)),
       Left(Failure.NoTable(dir.resolve("prod").toString, List("iceberg")))
     )
     assertEquals(

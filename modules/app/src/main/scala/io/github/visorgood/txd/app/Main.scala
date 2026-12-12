@@ -28,18 +28,18 @@ object Main:
     shown.lines.foreach(println)
     Render.limitNote(rows.size, limit).foreach(println)
 
-  private def run(invocation: Invocation): Unit = invocation match
-    case Invocation.Ls(target, namespace, limit) =>
-      Using.resource(Modules.registry.connect(target))(catalog => printLimited(catalog.list(namespace), limit))
-    case Invocation.Describe(target, table) => print(target)(session => show(session, named(session, table), None, 0))
-    case Invocation.Snapshots(target, table, limit) =>
-      print(target)(session => show(session, named(session, table), Some("snapshots"), limit))
-    case Invocation.Refs(target, table, limit) =>
-      print(target)(session => show(session, named(session, table), Some("refs"), limit))
-    case Invocation.Explore(target) =>
+  private def run(invocation: Invocation[CatalogRef]): Unit = invocation match
+    case Invocation.Ls(ref, namespace, limit) =>
+      Using.resource(Modules.registry.connect(ref))(catalog => printLimited(catalog.list(namespace), limit))
+    case Invocation.Describe(ref, table) => print(ref)(session => show(session, named(session, table), None, 0))
+    case Invocation.Snapshots(ref, table, limit) =>
+      print(ref)(session => show(session, named(session, table), Some("snapshots"), limit))
+    case Invocation.Refs(ref, table, limit) =>
+      print(ref)(session => show(session, named(session, table), Some("refs"), limit))
+    case Invocation.Explore(ref) =>
       // The one command that runs on Cats Effect. The rest stay plain Scala until they need
       // concurrency of their own, so the runtime is entered here rather than in `main`.
-      val _ = explore(target, Tui.screen).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+      val _ = explore(ref, Tui.screen).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 
   /** A table, or a part of it its format names — `snapshots`, `refs` — printed as the TUI shows it.
     *
@@ -98,16 +98,47 @@ object Main:
       .use((session, screen) => Explore.loop(CatalogRoot(session), screen))
 
   /** What went wrong, against what the command was pointed at. */
-  private[txd] def failure(error: Throwable, invocation: Invocation): Failure =
+  private[txd] def failure(error: Throwable, invocation: Invocation[CatalogRef]): Failure =
     Failure.from(error, FailureContext(invocation.subject, invocation.catalog), Modules.registry.failures)
+
+  /** The catalog the command line names, as a reference to connect to.
+    *
+    * A location is one already. A name is looked up in the catalogs file, its references are read
+    * from the environment and from files, and the command line's flags are laid over it: in that
+    * order, so `-p` wins, and a value typed on the command line is never taken for a reference.
+    */
+  private[txd] def resolve(target: Target, env: Map[String, String]): Either[Failure, CatalogRef] =
+    target match
+      case Target.At(ref) => Right(ref)
+      case Target.Named(name, overrides) =>
+        for
+          file <- CatalogsFile.load(env)
+          found <- file.toRight(unnamed(name, CatalogsFile.location(env).toString))
+          ref <- found.catalog(name)
+          expanded <- CatalogsFile.expand(ref, env)
+        yield expanded.copy(properties = expanded.properties ++ overrides)
+
+  private def unnamed(name: Option[String], path: String): Failure =
+    Failure.Misconfigured(
+      "the command line",
+      List(
+        name.fold("no catalog given: name a location, or a catalog of the catalogs file with -c")(named =>
+          s"no catalog '$named': there is no catalogs file"
+        ),
+        s"the catalogs file would be $path"
+      )
+    )
 
   /** Runs a command and hands back what went wrong instead of printing it.
     *
     * Separating the decision from the exit makes the whole failure path testable; `Try` catches
     * exactly `NonFatal`, so `OutOfMemoryError` and friends still go uncaught.
     */
-  private[txd] def attempt(invocation: Invocation): Either[Failure, Unit] =
-    Try(run(invocation)).toEither.left.map(failure(_, invocation))
+  private[txd] def attempt(invocation: Invocation[Target], env: Map[String, String] = sys.env): Either[Failure, Unit] =
+    resolve(invocation.catalog, env).flatMap { ref =>
+      val resolved = invocation.map(_ => ref)
+      Try(run(resolved)).toEither.left.map(failure(_, resolved))
+    }
 
   def main(args: Array[String]): Unit =
     Cli.parse(args.toList) match

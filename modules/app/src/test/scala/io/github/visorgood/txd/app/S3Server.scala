@@ -36,6 +36,10 @@ final class S3Server private (server: HttpServer, keys: S3Server.Keys):
 
   val endpoint: String = s"http://127.0.0.1:${server.getAddress.getPort}"
 
+  /** What a client needs to reach this server rather than AWS, as for MinIO. */
+  def reach: Map[String, String] =
+    Map("s3.endpoint" -> endpoint, "s3.path-style-access" -> "true", "client.region" -> "us-east-1")
+
   def close(): Unit = server.stop(0)
 
   private val files = InMemoryFileIO()
@@ -117,15 +121,20 @@ object S3Server:
 
   final case class Keys(accessKeyId: String, secretAccessKey: String, sessionToken: String):
 
+    /** As a storage credential carries them, with when they expire. */
+    def credential(expiresAt: Long): Map[String, String] = Map(
+      "s3.access-key-id" -> accessKeyId,
+      "s3.secret-access-key" -> secretAccessKey,
+      "s3.session-token" -> sessionToken,
+      "s3.session-token-expires-at-ms" -> expiresAt.toString
+    )
+
     /** As a REST catalog vends them in a table's `config`, with what a client needs to reach MinIO. */
     def vendedFor(server: S3Server): Map[String, String] = Map(
       "s3.access-key-id" -> accessKeyId,
       "s3.secret-access-key" -> secretAccessKey,
-      "s3.session-token" -> sessionToken,
-      "s3.endpoint" -> server.endpoint,
-      "s3.path-style-access" -> "true",
-      "client.region" -> "us-east-1"
-    )
+      "s3.session-token" -> sessionToken
+    ) ++ server.reach
 
   final case class Request(
       method: String,

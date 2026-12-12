@@ -153,7 +153,8 @@ sealed trait Listed extends Node:
 final case class CatalogRoot(session: Session) extends Listed:
   def namespace: Namespace = Namespace.root
   def label(loads: Loads): String = session.ref.label
-  def title(loads: Loads): String = session.ref.asArguments
+  def title(loads: Loads): String =
+    session.ref.name.fold(session.ref.located)(named => s"$named · ${session.ref.located}")
   override def tone(loads: Loads): Tone = Tone.Name
 
 final case class NamespaceNode(session: Session, namespace: Namespace) extends Listed:

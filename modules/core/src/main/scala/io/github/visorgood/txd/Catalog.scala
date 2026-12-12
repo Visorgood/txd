@@ -5,16 +5,20 @@ package io.github.visorgood.txd
 
 // The catalog axis: where the tables are, and how the tool gets in (docs/architecture.md).
 
-/** A catalog, as configured: the properties its client is opened with.
+/** A catalog, as configured: the properties its client is opened with, and the name it has in
+  * the catalogs file, when it came from there.
   *
   * The shape every Iceberg client already takes — Spark's `spark.sql.catalog.<name>.*`,
-  * PyIceberg's `.pyiceberg.yaml` — and the one a profile saves. Three keys mean something to the
-  * tool: `type` names the connector, `uri` where a server is, `warehouse` which warehouse, or which
-  * directory. Everything else goes to the connector's client untouched: a token, an endpoint, a
-  * Nessie branch, a Glue region. A map rather than fields, so a catalog with settings of its own
-  * needs no change here.
+  * PyIceberg's `.pyiceberg.yaml` — and the one the catalogs file holds. Four keys mean something
+  * to the tool: `type` names the connector, `uri` where a server is, `warehouse` which warehouse,
+  * or which directory, and `access` how the catalog is asked for the table's files. Everything
+  * else goes to the connector's client untouched: a token, an endpoint, a Nessie branch, a Glue
+  * region. A map rather than fields, so a catalog with settings of its own needs no change here.
+  *
+  * The name is not a property: no client is told it. It is how a person calls the catalog, and
+  * how a suggested command reaches it again — `-c prod` carries its credentials, a URI does not.
   */
-final case class CatalogRef(properties: Map[String, String]):
+final case class CatalogRef(properties: Map[String, String], name: Option[String] = None):
 
   def get(key: String): Option[String] = properties.get(key)
 
@@ -23,27 +27,38 @@ final case class CatalogRef(properties: Map[String, String]):
   def uri: Option[String] = get(CatalogRef.Uri)
   def warehouse: Option[String] = get(CatalogRef.Warehouse)
 
-  /** What a person calls it: the warehouse where there is one, else the server. */
-  def label: String = warehouse.orElse(uri).orElse(kind).getOrElse("catalog")
+  /** How the client is to reach the table's files, when it is said: see `AccessDelegation`. */
+  def access: Option[String] = get(CatalogRef.Access)
+
+  /** What a person calls it: its name, else the warehouse where there is one, else the server. */
+  def label: String = name.orElse(warehouse).orElse(uri).orElse(kind).getOrElse("catalog")
 
   /** Where it is: the server, or the warehouse directory. */
   def location: String = uri.orElse(warehouse).getOrElse(label)
 
   /** This reference as it would be typed again, so an error can suggest a command that works.
     *
-    * Only the keys the command line has flags for. Other properties are left out on purpose: they
-    * are where tokens and secrets go, and a suggestion is printed.
+    * A named catalog by its name, which brings everything else back with it. Otherwise only the
+    * keys the command line has flags for. Other properties are left out on purpose: they are where
+    * tokens and secrets go, and a suggestion is printed.
     */
-  def asArguments: String =
-    val located = uri.fold(warehouse.getOrElse(label))(server => warehouse.fold(server)(w => s"$server --warehouse $w"))
-    kind.fold(located)(name => s"$located --type $name")
+  def asArguments: String = name.fold(located)(named => s"-c $named")
 
-  def updated(key: String, value: String): CatalogRef = CatalogRef(properties.updated(key, value))
+  /** Where it is, as the command line would say it: the location and the flags it needs. */
+  def located: String =
+    val at = uri.fold(warehouse.getOrElse(label))(server => warehouse.fold(server)(w => s"$server --warehouse $w"))
+    kind.fold(at)(named => s"$at --type $named")
+
+  def updated(key: String, value: String): CatalogRef = copy(properties = properties.updated(key, value))
+
+  /** The properties for the connector's client: the tool's own keys taken out. */
+  def forClient: Map[String, String] = properties - CatalogRef.Access
 
 object CatalogRef:
   val Type = "type"
   val Uri = "uri"
   val Warehouse = "warehouse"
+  val Access = "access"
 
   def apply(pairs: (String, String)*): CatalogRef = CatalogRef(pairs.toMap)
 

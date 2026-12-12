@@ -43,6 +43,12 @@ enum Failure:
     */
   case FileMissing(detail: String)
 
+  /** A configuration the tool cannot use, with everything wrong in it at once: the catalogs file,
+    * or a catalog's properties checked before it is connected to. `source` says where — a file, a
+    * catalog — so the fix can be found.
+    */
+  case Misconfigured(source: String, problems: List[String])
+
   /** Something this build has no implementation for: a table format, a catalog type, a scheme. */
   case Unsupported(what: String, name: String, supported: List[String])
 

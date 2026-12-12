@@ -24,7 +24,7 @@ object Modules:
   val registry: Registry = Registry(
     // A path first: a directory is one table when a format finds its metadata there, and a
     // warehouse otherwise.
-    connectors = List(PathConnector(tableFormats, storages), HadoopConnector, RestConnector()),
+    connectors = List(PathConnector(tableFormats, storages), HadoopConnector, RestConnector),
     tableFormats = tableFormats,
     fileFormats = List(ParquetFormat, PuffinFormat),
     storages = storages,

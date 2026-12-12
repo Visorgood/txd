@@ -9,7 +9,7 @@ import io.github.visorgood.txd.*
 class CliSuite extends munit.FunSuite:
 
   /** A filesystem warehouse, which is what most of these cases are about. */
-  private def at(location: String) = CatalogRef.at(location)
+  private def at(location: String): Target = Target.At(CatalogRef.at(location))
 
   test("ls takes a warehouse") {
     assertEquals(
@@ -36,9 +36,38 @@ class CliSuite extends munit.FunSuite:
     )
   }
 
-  test("a missing argument is an error, not a crash") {
-    val help = Cli.parse(List("describe")).left.getOrElse(fail("expected a failure"))
-    assert(help.errors.nonEmpty, help.toString)
+  test("no location means the catalogs file's default; a location and -c is one catalog too many") {
+    assertEquals(Cli.parse(List("describe")), Right(Invocation.Describe(Target.Named(None, Map.empty), None)))
+    assertEquals(Cli.parse(List("explore")), Right(Invocation.Explore(Target.Named(None, Map.empty))))
+    for args <- List(List("explore", "/tmp/wh", "-c", "prod"), List("describe", "/tmp/wh", "a.b", "-c", "prod")) do
+      val help = Cli.parse(args).left.getOrElse(fail(s"expected a failure: ${args.mkString(" ")}"))
+      assert(help.errors.exists(_.contains("not both")), help.errors.toString)
+  }
+
+  test("with -c, the first positional argument is what comes after the catalog") {
+    assertEquals(
+      Cli.parse(List("describe", "-c", "prod", "prod.events.clicks")),
+      Right(Invocation.Describe(Target.Named(Some("prod"), Map.empty), Some(TableName.parse("prod.events.clicks"))))
+    )
+    assertEquals(
+      Cli.parse(List("ls", "--catalog", "prod", "prod.events", "-n", "3")),
+      Right(Invocation.Ls(Target.Named(Some("prod"), Map.empty), Namespace.parse("prod.events"), 3))
+    )
+    assertEquals(
+      Cli.parse(List("explore", "-c", "prod")),
+      Right(Invocation.Explore(Target.Named(Some("prod"), Map.empty)))
+    )
+  }
+
+  test("flags with -c are laid over the named catalog, -p last") {
+    assertEquals(
+      Cli.parse(List("explore", "-c", "prod", "--warehouse", "other", "-p", "scope=x", "-p", "warehouse=last")),
+      Right(Invocation.Explore(Target.Named(Some("prod"), Map(CatalogRef.Warehouse -> "last", "scope" -> "x"))))
+    )
+  }
+
+  test("--warehouse says nothing about a path, which is the warehouse") {
+    assertEquals(Cli.parse(List("explore", "/tmp/wh", "--warehouse", "demo")), Right(Invocation.Explore(at("/tmp/wh"))))
   }
 
   test("an unknown subcommand is an error") {
@@ -76,7 +105,11 @@ class CliSuite extends munit.FunSuite:
     assertEquals(
       Cli.parse(List("ls", "http://localhost:8181/catalog", "--warehouse", "demo")),
       Right(
-        Invocation.Ls(CatalogRef.at("http://localhost:8181/catalog", Some("demo")), Namespace.root, Cli.DefaultLimit)
+        Invocation.Ls(
+          Target.At(CatalogRef.at("http://localhost:8181/catalog", Some("demo"))),
+          Namespace.root,
+          Cli.DefaultLimit
+        )
       )
     )
   }
@@ -86,7 +119,7 @@ class CliSuite extends munit.FunSuite:
       Cli.parse(List("ls", "http://localhost:8181/catalog", "--warehouse", "demo", "prod.events")),
       Right(
         Invocation.Ls(
-          CatalogRef.at("http://localhost:8181/catalog", Some("demo")),
+          Target.At(CatalogRef.at("http://localhost:8181/catalog", Some("demo"))),
           Namespace.parse("prod.events"),
           Cli.DefaultLimit
         )
@@ -106,7 +139,7 @@ class CliSuite extends munit.FunSuite:
   }
 
   test("a URL names a server and a path a warehouse, as Iceberg's own properties") {
-    assertEquals(at("/tmp/wh"), CatalogRef(CatalogRef.Warehouse -> "/tmp/wh"))
+    assertEquals(CatalogRef.at("/tmp/wh"), CatalogRef(CatalogRef.Warehouse -> "/tmp/wh"))
     assertEquals(
       CatalogRef.at("https://example.test/catalog", Some("w")),
       CatalogRef(CatalogRef.Uri -> "https://example.test/catalog", CatalogRef.Warehouse -> "w")
@@ -122,7 +155,7 @@ class CliSuite extends munit.FunSuite:
       CatalogRef.Type -> "hive",
       "token" -> "a=b"
     )
-    assertEquals(parsed.map(_.catalog), Right(expected))
+    assertEquals(parsed.map(_.catalog), Right(Target.At(expected)))
   }
 
   test("a property that is not key=value is rejected") {

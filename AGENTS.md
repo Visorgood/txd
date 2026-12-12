@@ -29,7 +29,9 @@ a table by path instead of a catalog — its directory or a metadata file, local
 decision 12). A table of a million files is explored without holding them: partitions are summed,
 a partition's files and a file's metrics are read when selected, and the TUI draws only what is
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
-(decision 7), so a format writes them once. 339 tests.
+(decision 7), so a format writes them once. Catalogs are named once in
+`~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
+REST catalog asks for. 364 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -42,21 +44,20 @@ and read its panels as text.
 |---|---|---|
 | `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`; `Path.scala`, the catalog that is one table found by path (`PathConnector`, R13). `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
 | `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure, a line at a time on demand; `View.text`, a panel as the CLI prints it), `Last.scala` (the memo of the last few answers, which keeps a frame from rebuilding a panel). No TamboUI. |
-| `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs — over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces — the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
+| `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs — over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces — the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors; `RestAuth` and `RestAccess`, the REST strategies, chosen from a reference's properties), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `aws` | `….txd.aws` | `AwsFailures.scala`; `S3Storage.scala`, the S3 `StorageProvider` over `S3FileIO`, for a table by path; the AWS SDK and iceberg-aws. |
-| `app` | `….txd.app` | `Main.scala`, `Cli.scala`, `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
+| `app` | `….txd.app` | `Main.scala` (resolves the catalog the command line names, then runs), `Cli.scala` (`Target`: a location or a name; `Invocation[C]`, mapped from a `Target` to a `CatalogRef`), `CatalogsFile.scala` (the catalogs file: YAML's node tree into catalogs, every problem at once, references read for the one used), `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
 
-**A production catalog is one step away: credentials.** A REST catalog that asks for none —
-Lakekeeper in its default setup — works end to end. Files and footers in `s3://` are read with
-`S3FileIO` (iceberg-aws) and the keys the catalog vends with each table: `AccessDelegation` (a
-trait in `core`, on the catalog axis) is the strategy, and `VendedCredentials` (in `iceberg`) the
-one built. Still to come:
-the two other strategies — remote signing, and keys from the client's environment — and
-authentication to the catalog itself, which hosted catalogs require: an OAuth2 or bearer token
-(Polaris, Unity) or an AWS SigV4 signature (Glue, S3 Tables). `CatalogAuth` is the trait for it;
-`Anonymous` is the only implementation yet. Without a catalog, a table is read by path (`R13`):
-`PathConnector` comes before `HadoopCatalog`, and S3 is then reached with the client's own keys.
+**A production catalog: credentials, built (decision 4).** A catalog is named once in the
+catalogs file (`CatalogsFile`, in `app`) and its secrets are references there. In `iceberg`,
+`RestConnector` chooses two strategies from a reference's properties: `RestAuth` (`CatalogAuth`) —
+none, basic, a bearer token, OAuth2 client credentials, SigV4 — and `RestAccess`
+(`AccessDelegation`) — vended credentials, which Iceberg renews where the catalog says how, or the
+client's own keys. Each names what it is missing before a request is sent. Still to come: remote
+signing, AWS SSO profiles, and what partial permissions look like. Without a catalog, a table is
+read by path (`R13`): `PathConnector` comes before `HadoopCatalog`, and S3 is then reached with
+the client's own keys.
 
 ## Toolchain
 
@@ -412,11 +413,24 @@ Things that have already cost time, or will.
   by default too. `iceberg-aws-bundle` would bring everything, at 69 MB.
 - **Iceberg's Java REST client asks for no access delegation unless told to.** A catalog property
   named `header.<Name>` becomes an HTTP header on every request, which is how
-  `VendedCredentials` (in `Catalogs.scala`) sends `X-Iceberg-Access-Delegation: vended-credentials`.
+  `RestAccess.VendedCredentials` (in `Catalogs.scala`) sends `X-Iceberg-Access-Delegation: vended-credentials`.
   Lakekeeper 0.14.1 decides for a client that sends nothing — vended credentials when the
   warehouse has STS enabled, remote signing otherwise — and falls back the same way when the
   method asked for is disabled (`generate_table_config` in its `service/storage/s3.rs`). The keys
   arrive in the table's `config` and reach `S3FileIO` through the table's FileIO properties.
+- **Iceberg renews an OAuth2 token by token exchange unless told otherwise**
+  (`token-exchange-enabled`, default true), and most identity providers refuse a client that
+  exchange — Keycloak among them, unless the client is set up for it. The renewal fails, its five
+  retries end long before a token of minutes does, and the session dies with its first token.
+  `RestAuth.ClientCredentials` sets it to false, so renewal asks again with the credentials; a
+  token that has already expired is fetched that way in any case. `AuthSuite` shows the grant
+  each setting sends, against `RestCatalog`'s token endpoint, which issues JWT-shaped tokens
+  because Iceberg reads a renewed token's lifetime from its `exp` claim.
+- **The catalogs file is read with snakeyaml-engine's `Compose`, never `Load`.** `Load` builds Java
+  objects: `warehouse: 0123` would come back as the number 123, and the line of every value is
+  lost. The node tree keeps the text as written and each node's position; a
+  duplicate key, which the composer lets through and a map would silently resolve, is checked by
+  hand.
 - **`StorageSuite` runs S3 without S3.** `S3Server` is a JDK `HttpServer` answering the `HEAD`
   and ranged `GET` that `S3FileIO` reads with, from what Iceberg's `InMemoryFileIO` holds — one
   static map for the whole JVM, so a table written into an `InMemoryCatalog` under `s3://` is

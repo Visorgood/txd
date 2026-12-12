@@ -106,6 +106,10 @@ lazy val app = (project in file("modules/app"))
       // Argument parsing. `decline` (not `decline-effect`) brings only cats-core;
       // cats-laws and discipline-scalatest in its pom are test-scoped.
       "com.monovore"       %% "decline"                % "2.6.2",
+      // The catalogs file. Read as YAML's node tree, not as Java objects: every value stays the
+      // text that was written — `warehouse: 0123` is not the number 123 — and every node knows
+      // its line, for the error. YAML 1.2, no dependencies of its own.
+      "org.snakeyaml"      %  "snakeyaml-engine"       % "3.2",
       // TamboUI draws; the loop, the state and the loads are ours. Only the JLine backend: the
       // Panama one is compiled for Java 22 and will not load on the JDK 21 this project pins.
       "dev.tamboui"        %  "tamboui-widgets"        % tambouiVersion,
