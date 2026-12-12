@@ -52,9 +52,11 @@ command has to go, which is what determines whether it answers in milliseconds o
 | **R11** | **Delete-file analysis.** Position deletes vs equality deletes vs deletion vectors; delete-to-data ratio; which data files carry the most deletes; accumulation of unmerged deletes. | DE, PE | manifests | v0.2 |
 | **R12** | **Snapshot diff.** Between two snapshots or refs: files added and removed, row deltas, partitions touched. For incident forensics. | DE | manifests | v0.2 |
 | **R13** | **Offline inspection.** Read a table directly from a `metadata.json` path with no catalog involved — for when the catalog is unavailable or all you have is a storage path. | DE, PE | metadata | v0.1 |
-| **R14** | **Query pruning simulation.** Given a predicate over columns, report how many partitions and files survive partition pruning and bounds-based file pruning. Answers "will filtering on this column actually help?" | AE, DE | manifests | v0.3 |
+| **R14** | **Query pruning simulation.** Given a predicate over columns (`id = 157 and event_time >= X and event_type in ('a', 'b')`), walk it through every stage of data skipping and show what survives each: manifests by the partition summaries in the manifest list, files by their partition values and column bounds, then, inside each Parquet file left, row groups by their statistics, dictionaries and bloom filters, and pages by the column index. The answer is the list of files and row groups a reader would open. Engines agree on the first stages, which are Iceberg's own evaluators, and differ inside the file, where each has its own reader: what is shown is what Iceberg's and parquet-java's readers would do, and where engines are known to differ is said. Answers "will filtering on this column actually help, and did I lay the table out for it?" | AE, DE | manifests, footers | after MVP |
 | **R15** | **File internals.** Inspect a single Parquet file (row groups, column chunks, encodings, compression, page statistics) or Puffin file (blob types, referenced fields, sketch contents). | DE | data files | v0.3 |
 | **R16** | **Orphan file report.** List files under the table location that no retained snapshot references, with an age threshold. Reports only; deleting is a separate operation. | PE | storage listing | v0.2 |
+| **R17** | **Health overview.** The first thing an engineer looks at when a table misbehaves: its shape in a screen, and where it is out of balance — file sizes against `write.target-file-size-bytes`, the small-file tail, files whose bounds overlap on the sort columns (a sort order not kept), skew between partitions and between files, metadata growing (`metadata.json` size, manifests per snapshot, snapshots retained). Distributions and signals are shown as facts; a verdict only against a threshold the table has — its own property or Iceberg's default — which is `R9`'s rule. | DE, PE | manifests | after MVP |
+| **R18** | **Time travel.** Browse the table as of a snapshot, a timestamp or a ref — partitions, files, manifests and metrics as they were — not only list the snapshots. The schema is the one the snapshot was written with. | DE | manifests | after MVP |
 
 ## Use cases — write path
 
@@ -84,7 +86,8 @@ These are not features to be scheduled — they are properties every command mus
 first release, because retrofitting them is expensive.
 
 - **`--json` on every command.** Human-readable output is the default; machine-readable output is
-  what lets the tool be called from Airflow, CI and alerting. A tool without it stays a toy.
+  what lets the tool be called from Airflow, CI and alerting. A tool without it stays a toy. Not
+  in the MVP, which is `explore` alone; it comes with the first command meant for a script.
 - **`--dry-run` on every write command, and never writing without an explicit intent.** Anything
   that deletes files states what it would delete and requires confirmation.
 - **Catalog profiles in a config file.** Connection details are named once, not passed on every
@@ -115,6 +118,34 @@ report) and `R12` for one commit are there already, and `R13`: any command, `exp
 takes a table's directory or metadata file, local or in S3, instead of a catalog (decision 12).
 A table of a million files explores in a few seconds and a few dozen MiB (decision 6).
 
+**MVP — `explore` against a real lakehouse.** An Iceberg table in a REST catalog, its data in
+Parquet on S3, reached the way a company reaches it: Lakekeeper first. In order:
+
+1. **Named catalogs in a config file**, so a catalog is named once and its secrets come from the
+   environment, never from the command line (cross-cutting requirement; the file's name and
+   contents are decision 4 in [docs/architecture.md](docs/architecture.md)).
+2. **Catalog authentication**: no auth, a bearer token, OAuth2 client credentials (Keycloak in
+   front of Lakekeeper), AWS SigV4 (Glue's and S3 Tables' REST endpoints) — Iceberg's own
+   `rest.auth.type` managers, named in a profile, checked before connecting, and kept valid for a
+   long session.
+3. **Access to the table's files**: vended credentials finished — renewed before they expire,
+   where the catalog serves a refresh endpoint — and static keys of the client's own, with nothing
+   delegated.
+4. **A real stack, locally**: Lakekeeper, MinIO and Keycloak in Docker Compose, kept in the
+   repository; then once against an S3 bucket in AWS, for real STS and IAM.
+5. **Releases an engineer can install**: a tagged build, its archive on GitHub Releases, a
+   Homebrew tap; the details are settled when it is built.
+
+Out of scope for the MVP: `--json`, and every command but `explore` (`ls`, `describe`,
+`snapshots` and `refs` stay as they are). Soon after it: AWS SSO profiles (the SDK's `sso` and
+`ssooidc` modules are not in the build), remote signing, how partial permissions show (when met
+in practice), and the cost of each read over S3 (threads for I/O, the manifest cache).
+
+**After the MVP — three reads in `explore`**, in this order: `R17` health, because it is the
+first screen an engineer wants when a table misbehaves; `R18` time travel, the cheapest of the
+three, since every read starts from one `TableContext`, which would start from the snapshot asked
+for instead of the current one; then `R14`, the pruning walk down to row groups.
+
 **v0.1 — read-only inspection.** `R1`–`R7`, `R9`, `R10`, `R13`. Hadoop and REST catalogs, JSON
 output, profiles. No writes at all: the tool has to be indispensable at reading before it earns
 the right to change anything.
@@ -132,7 +163,7 @@ the scan and return filtered scan tasks instead of fanning out over manifests ou
 minutes into seconds on `R7`, `R8` and `R14` — and the Java client already exists, while
 iceberg-go has no support for it at all.
 
-**v0.3 — file deletion and pruning analysis.** `R14`, `R15`, `W4`, `W6`. Irreversible operations
+**v0.3 — file deletion.** `R15`, `W4`, `W6`. Irreversible operations
 arrive only once the reporting that justifies them is trusted.
 
 **v0.4 — engine-backed maintenance.** `W7`, `W8`. Requires an execution capability; the design has

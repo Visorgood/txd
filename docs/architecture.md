@@ -660,6 +660,55 @@ step 3.
 served — is covered by these strategies and by capabilities. It is proven per catalog, by a
 compatibility table filled in against the real thing.
 
+**The MVP's part of it (2026-12-12).** The MVP is `explore` on an Iceberg table in a REST
+catalog, Parquet on S3, Lakekeeper first (README, Roadmap). Of this decision it needs:
+
+- **Profiles: `~/.config/txd/catalogs.yaml`** — proposed, the name and shape to be confirmed.
+  `$XDG_CONFIG_HOME/txd/` when that is set, `TXD_CONFIG` to point elsewhere. A `default` catalog
+  name, and under `catalogs` each catalog as the properties Spark and PyIceberg already take, under
+  the same names, so an existing configuration is copied rather than translated. One key is txd's
+  own, `access`, because Iceberg has no property for delegation, only a raw header. YAML because
+  the keys have dots in them: in YAML `s3.endpoint` is one key, in TOML and HOCON it is a path and
+  has to be quoted. Secrets are references — `${env:NAME}`, `${file:path}` — never on the command
+  line. Chosen with `-c name`; a URI or path as the first argument keeps working, and `-p` still
+  overrides one run.
+- **`CatalogAuth`: `none`, `basic`, `oauth2`, `sigv4`.** `oauth2` covers a static `token` and
+  client credentials (`credential`, `oauth2-server-uri`, `scope`) — Keycloak in front of
+  Lakekeeper; `sigv4` covers Glue's and S3 Tables' REST endpoints (`rest.signing-name`,
+  `rest.signing-region`). Not `google`: its manager is in iceberg-gcp, which is not in the build.
+  Each strategy checks its properties before connecting and names the one missing. A session
+  outlives a token: Iceberg's OAuth2 manager refreshes it (`token-refresh-enabled`, default true),
+  which is to be shown against a Keycloak whose tokens live a minute.
+- **`AccessDelegation`: vended credentials finished, and client keys.** In Iceberg 1.12 the S3
+  FileIO renews vended credentials only if the catalog returns `client.refresh-credentials-endpoint`
+  with the table (`client.refresh-credentials-enabled` defaults to true); the REST client does not
+  build that URL itself, though the route exists (`/v1/{prefix}/namespaces/{ns}/tables/{t}/credentials`,
+  checked in the 1.12 jars). Whether Lakekeeper returns it is to be checked. Where a catalog does
+  not, a read that fails on an expired token reloads the table — a new load brings new credentials
+  — and is tried once more. **Client keys** send no delegation header: the files are read with
+  the client's own AWS identity, from the SDK's default chain or `s3.access-key-id` /
+  `s3.secret-access-key` / `s3.session-token` given as references.
+
+Recorded, not built in the MVP:
+
+- **AWS SSO profiles — likely needed soon.** IAM Identity Center is how most companies hand out
+  AWS access, and `AWS_PROFILE` naming an SSO profile fails today: the SDK's `sso` and `ssooidc`
+  modules are not in the build. With them on the classpath the default chain reads such a
+  profile after `aws sso login`, so the change is two dependencies and a test.
+- **Remote signing — to do.** The catalog signs each S3 request instead of handing out keys
+  (`s3.remote-signing-enabled`, iceberg-aws's `S3V4RestSignerClient`). It is the mode for stores
+  without STS and for catalogs that do not vend; Lakekeeper falls back to it when STS is off.
+- **Authorization.** What a user without every right sees: namespaces filtered, a table that
+  loads but whose files are forbidden, a route answered 403. Today each becomes
+  `Failure.AccessDenied` on the panel that hit it. Decided once met in practice.
+
+**Proven on a real stack, locally first.** Lakekeeper, Postgres, MinIO with STS and Keycloak in
+Docker Compose, kept in the repository, ports published to the host so txd runs outside Docker.
+The S3 endpoint the catalog hands out has to resolve both inside Docker and on the host. Then the
+same Lakekeeper against an S3 bucket in AWS, vending through STS with an IAM role it assumes: real
+STS, IAM and latency, with txd still on the laptop. SigV4 is only proven against AWS — Glue's
+REST endpoint, with client keys.
+
 ### 5. The navigation protocol: trees contributed by formats — **Proposed**
 
 Before the skeleton, `Node` was one enum holding every kind of place, Iceberg's and Parquet's
@@ -1006,7 +1055,8 @@ decision 12 to 273, decision 6, with the fixes a review found, to 316, and the s
    moved, not translated — Hadoop and REST as its catalogs, Parquet as the first file format,
    `StorageAccess` (now `AccessDelegation`) as a strategy. Local and S3 are read through the
    table's FileIO; their providers move to step 4.
-3. **`CatalogAuth`** beside `AccessDelegation`; profiles in a config file.
+3. **`CatalogAuth`** beside `AccessDelegation`; profiles in a config file; client keys and
+   credential refresh — the MVP (decision 4, and README's Roadmap).
 4. ✅ **A table by path** (`R13`, decision 12), with the format detected from the layout; Iceberg
    the only format that answers. The S3 `StorageProvider` came with it.
 5. ✅ **Seams kept honest:** a toy catalog, table format and file format in `core`'s tests, walked
