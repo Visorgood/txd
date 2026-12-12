@@ -121,6 +121,19 @@ class PathSuite extends munit.FunSuite:
     }
   }
 
+  test("through a catalog too, local files are read with the tool's local store, the rest with the table's FileIO") {
+    session(CatalogRef.at(dir.toString)) { s =>
+      val table = s.open(TableName.parse(Warehouse.parquet.toString)).asInstanceOf[IcebergTable]
+      table.storage match
+        case LocalFirst(local, rest) =>
+          assertEquals(local, LocalStorage)
+          assert(rest.isInstanceOf[FileIOStorage], rest)
+        case other => fail(s"expected local files apart, got $other")
+      val report = Iceberg.storageReport(table.loaded, table.storage, Instant.now, Duration.ofDays(3))
+      assertEquals(report.orphans.map(_.path.split('/').last), Vector("00000-9-failed.parquet", "snap-0-1-failed.avro"))
+    }
+  }
+
   test("read-only by construction: the table refuses a commit, and its storage a write") {
     opened(CatalogRef.at(directoryOf(Warehouse.configured).toString)) { table =>
       val _ = intercept[UnsupportedOperationException](table.loaded.updateProperties().set("k", "v").commit())

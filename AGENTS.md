@@ -29,7 +29,7 @@ a table by path instead of a catalog — its directory or a metadata file, local
 decision 12). A table of a million files is explored without holding them: partitions are summed,
 a partition's files and a file's metrics are read when selected, and the TUI draws only what is
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
-(decision 7), so a format writes them once. 296 tests.
+(decision 7), so a format writes them once. 297 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -94,6 +94,7 @@ sbt app/console        # REPL with the whole application on the classpath
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"  # the fixture warehouse, on disk
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 1000000 5000 1000"  # a million files, metadata only
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigFile /tmp/bigfile 2048 16"  # one real 2 GiB Parquet file, 16 MiB row groups
+sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Lake /tmp/wh 20000"  # lake.pageviews into the warehouse: 20 000 real files, three months of history
 sbt "app/Test/runMain io.github.visorgood.txd.app.ScaleBench /tmp/big/big/events"  # what exploring it costs; any table
 sbt dependencyUpdates  # dependency versions vs the repositories — plugins are NOT covered
 sbt scalafmtAll        # format every module's sources (build.sbt is excluded on purpose)
@@ -261,6 +262,10 @@ Things that have already cost time, or will.
 - **Every cancellable load waits `Explore.Settle` (120 ms) before it reads.** A test that wants a
   load to be cancelled mid-read has to wait until the read has started, not only until the load
   is `Loading` — `ExploreSuite`'s slow catalog says when it has.
+- **Hadoop's local file system starts a process per file it lists** (`ls -ld`, for permissions,
+  without Hadoop's native library): 77 s to list `lake.pageviews` through `HadoopFileIO`, 3 s
+  through `java.nio`. So `IcebergTable.storage` reads local paths with `LocalStorage` whatever
+  FileIO the catalog gave the table (`LocalFirst`).
 - **The JDK's `%,d` and `%.1f` follow the locale**: a dot for thousands and a comma for decimals
   in German. `Render.count` and `Render.tenths` format by hand.
 

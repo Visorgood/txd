@@ -240,7 +240,7 @@ object Warehouse:
   /** A Puffin file with one blob of the kind engines write for distinct counts. The sketch is a
     * stand-in: nothing here reads it, only the metadata that points at it.
     */
-  private def addStatistics(table: Table, snapshot: Snapshot): Unit =
+  private[iceberg] def addStatistics(table: Table, snapshot: Snapshot): Unit =
     val path = s"${table.location}/metadata/stats-${snapshot.snapshotId}.puffin"
     val writer = Puffin.write(table.io.newOutputFile(path)).createdBy("txd fixture").build()
     Using.resource(writer)(

@@ -44,6 +44,15 @@ final case class FileIOStorage(io: FileIO) extends Storage:
       }
     case other => throw UnsupportedOperationException(s"${other.getClass.getSimpleName} cannot list $prefix")
 
+/** Local files through `local`, every other through `rest`: a path's scheme decides, so a table
+  * whose files are spread over stores is still read whole.
+  */
+final case class LocalFirst(local: Storage, rest: Storage) extends Storage:
+  private def of(path: String): Storage = if Storage.scheme(path) == "file" then local else rest
+  def length(path: String): Long = of(path).length(path)
+  def open(path: String): SeekableInputStream = of(path).open(path)
+  def list(prefix: String): Iterator[FileInfo] = of(prefix).list(prefix)
+
 /** The other way round: the tool's [[Storage]] as Iceberg's `FileIO`, for a table found by path
   * with no catalog (R13). Iceberg reads its metadata, manifest lists and manifests through it,
   * from the store the tool opened itself with the client's own keys.

@@ -32,12 +32,20 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
 
   def root: Node = IcebergNode.Table(this)
 
-  /** The table's own FileIO, which every file below is read through; for a table found by path,
-    * the store the tool opened itself.
+  /** What every file below is read through: the table's own FileIO, which holds what the catalog
+    * vended; for a table found by path, the store the tool opened itself.
+    *
+    * Local files go through the tool's local store either way. They need nothing a catalog could
+    * vend, and Hadoop's local file system — what Iceberg's `HadoopFileIO` reads them with — starts
+    * a process per file it lists, to read the file's permissions: over a minute for a table of
+    * twenty thousand files, where `java.nio` takes a second.
     */
   lazy val storage: Storage = loaded.io match
     case adapted: StorageFileIO => adapted.storage
-    case io => FileIOStorage(io)
+    case io =>
+      session.registry
+        .storageFor("file")
+        .fold(FileIOStorage(io))(local => LocalFirst(local.open(Map.empty), FileIOStorage(io)))
 
   /** The file as its format reads it, when this build has a reader for that format.
     *

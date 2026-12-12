@@ -259,12 +259,21 @@ it needs — so going back to a node a moment later shows it at once, storage in
 **Big tables** (decision 6). Opening `partitions` sums them in one planning pass and keeps no
 file; a partition's files are read when it is selected, and a file's column metrics when it is.
 A grid of partitions, files or a storage report's files stops at a thousand rows and says so; the
-tree lists every partition and file, and only the rows in view are drawn. To try it on a million files:
+tree lists every partition and file, and only the rows in view are drawn. Two tables to try it
+on: the first lived in, with every file real, added to the fixture's warehouse; the second a
+million files of metadata only, whose data files are missing by design.
 
 ```
+sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Lake /tmp/wh 20000"
+txd explore /tmp/wh
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 1000000 5000 1000"
 txd explore /tmp/big/big/events
 ```
+
+`lake.pageviews` has 20 000 files of 500 rows over 90 days, a manifest per commit, a partition
+spec that gains `country` on day 30 and a column `referrer` halfway, position deletes, one
+equality delete, the first four days compacted into files of three row groups, statistics files,
+tags, and three files no snapshot names.
 
 ## Not yet
 
