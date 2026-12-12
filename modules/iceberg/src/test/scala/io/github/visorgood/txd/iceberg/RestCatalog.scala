@@ -33,7 +33,7 @@ import scala.util.control.NonFatal
 
 /** A REST catalog in front of a [[Warehouse]], serving only the routes the CLI reads.
   *
-  * Four routes of the REST spec — config, list namespaces, list tables, load table — answered
+  * Four routes of the REST spec – config, list namespaces, list tables, load table – answered
   * by Iceberg's own `CatalogHandlers` over a backend catalog: the `HadoopCatalog` of a
   * [[Warehouse]], or any other. The client under test is the real `RESTCatalog` making real HTTP
   * requests; only this end of the wire is ours.
@@ -84,8 +84,8 @@ object RestCatalog:
     case Vended(config: Map[String, String])
 
     /** As Lakekeeper vends since 0.11: `config` with the table, and keys as a storage credential for
-      * everything under `prefix` — `vended`, with when they expire and the route that renews them
-      * — which that route answers with `renewed`.
+      * everything under `prefix` – `vended`, with when they expire and the route that renews them
+      * – which that route answers with `renewed`.
       */
     case Renewable(
         config: Map[String, String],
@@ -158,7 +158,7 @@ object RestCatalog:
         )
 
   /** The token endpoint: client credentials in the form or in a Basic header, a JWT-shaped token
-    * back — Iceberg reads a token's expiry from its `exp` claim when it renews one.
+    * back – Iceberg reads a token's expiry from its `exp` claim when it renews one.
     */
   private def token(
       guard: Guard,
@@ -302,8 +302,8 @@ object RestCatalog:
   *
   * [[RestCatalog]] hands it to the client as the catalog's `io-impl`. A REST catalog sends a
   * table's metadata inline in the response to `loadTable`, so `describe`, `snapshots` and `refs`
-  * have no reason to touch storage; if one of them ever starts to — reading a manifest list,
-  * say — the test running it fails with the path it tried, instead of quietly passing because
+  * have no reason to touch storage; if one of them ever starts to – reading a manifest list,
+  * say – the test running it fails with the path it tried, instead of quietly passing because
   * the files happened to be on local disk.
   *
   * Public with a no-argument constructor because Iceberg instantiates it by class name.

@@ -27,16 +27,16 @@ object AwsFailures extends FailureTranslation:
         if Option(failed.awsErrorDetails).flatMap(d => Option(d.errorCode)).exists(Expired) =>
       Failure.AccessDenied(
         "storage",
-        "the keys have expired: a catalog's are renewed by loading the table again — r on it in explore — " +
+        "the keys have expired: a catalog's are renewed by loading the table again – r on it in explore – " +
           "and your own by renewing your AWS session"
       )
-    // Object storage answering, but no. 401 and 403 are the keys refused — a fix in the
+    // Object storage answering, but no. 401 and 403 are the keys refused – a fix in the
     // credentials, not in the path; anything else, a 404 for a bucket, say, is the store's own
     // answer. The SDK's message already names the status and the service, so it is passed on whole.
     case failed: AwsServiceException if failed.statusCode == 401 || failed.statusCode == 403 =>
       Failure.AccessDenied("storage", Failure.describe(failed))
     case failed: AwsServiceException => Failure.StorageUnreadable(Failure.describe(failed))
-    // The client's own setup, missing before any request is made — the usual first try at a table
+    // The client's own setup, missing before any request is made – the usual first try at a table
     // by path (R13). The SDK lists every provider it asked; what to set is shorter.
     case failed: SdkClientException if Option(failed.getMessage).exists(_.startsWith("Unable to load region")) =>
       Failure.StorageUnreadable(s"no AWS region: set AWS_REGION, or pass -p ${AwsFailures.Region}=<region>")

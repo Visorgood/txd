@@ -18,7 +18,7 @@ object Modules:
   val tableFormats: List[TableFormat] = List(IcebergFormat)
 
   // For a table found by path, and a format with no I/O of its own. A table a catalog loaded
-  // is read through its format's own — Iceberg's FileIO, holding what the catalog vended.
+  // is read through its format's own – Iceberg's FileIO, holding what the catalog vended.
   val storages: List[StorageProvider] = List(LocalStorage, S3StorageProvider)
 
   val registry: Registry = Registry(

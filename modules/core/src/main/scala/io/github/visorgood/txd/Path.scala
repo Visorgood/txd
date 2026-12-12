@@ -5,7 +5,7 @@ package io.github.visorgood.txd
 
 /** No catalog at all: one table, found by its location (R13).
   *
-  * For when a catalog is down, unreachable, or never was — all there is is a directory or a
+  * For when a catalog is down, unreachable, or never was – all there is is a directory or a
   * bucket prefix. The location is a table's directory, or one of its metadata files; which format
   * the table is in, its formats say, each by the layout it knows. Nothing here knows one.
   *
@@ -16,8 +16,8 @@ final case class PathConnector(formats: List[TableFormat], storages: List[Storag
   val name = "path"
 
   /** A metadata file; any location in an object store this build reads, where a directory
-    * catalog cannot go; or a local directory a format finds its metadata in. Any other location —
-    * `hdfs://`, `abfss://` — is a directory catalog's: Hadoop's file systems reach those.
+    * catalog cannot go; or a local directory a format finds its metadata in. Any other location –
+    * `hdfs://`, `abfss://` – is a directory catalog's: Hadoop's file systems reach those.
     */
   def accepts(ref: CatalogRef): Boolean =
     ref.uri.isEmpty && ref.warehouse.exists { location =>

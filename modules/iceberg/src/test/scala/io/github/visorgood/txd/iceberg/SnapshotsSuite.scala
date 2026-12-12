@@ -9,7 +9,7 @@ import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
 
-/** Tests `MetadataReads.snapshots` and the history panel `snapshots` prints — R4. */
+/** Tests `MetadataReads.snapshots` and the history panel `snapshots` prints – R4. */
 class SnapshotsSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -56,7 +56,7 @@ class SnapshotsSuite extends munit.FunSuite:
   test("an empty history says so rather than printing a bare header") {
     assertEquals(
       List.empty[SnapshotRow].lines,
-      List("SNAPSHOTS  none — the table has never been written to")
+      List("SNAPSHOTS  none – the table has never been written to")
     )
   }
 
@@ -72,8 +72,8 @@ class SnapshotsSuite extends munit.FunSuite:
 
   test("anything absent renders as a dash rather than an empty cell") {
     val rendered = List(row(id = 7)).lines
-    // No parent, no data-file, record, delete-file or delete delta, no engine — six dashes.
-    assertEquals(rendered.last.count(_ == '—'), 6, rendered.mkString("\n"))
+    // No parent, no data-file, record, delete-file or delete delta, no engine – six dashes.
+    assertEquals(rendered.last.count(_ == '–'), 6, rendered.mkString("\n"))
   }
 
   private def added(value: Long) = Change(Some(value), None)

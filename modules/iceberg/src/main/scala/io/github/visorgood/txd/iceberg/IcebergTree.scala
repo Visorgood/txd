@@ -37,7 +37,7 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
     * vended; for a table found by path, the store the tool opened itself.
     *
     * Local files go through the tool's local store either way. They need nothing a catalog could
-    * vend, and Hadoop's local file system — what Iceberg's `HadoopFileIO` reads them with — starts
+    * vend, and Hadoop's local file system – what Iceberg's `HadoopFileIO` reads them with – starts
     * a process per file it lists, to read the file's permissions: over a minute for a table of
     * twenty thousand files, where `java.nio` takes a second.
     */
@@ -50,7 +50,7 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
 
   /** The file as its format reads it, when this build has a reader for that format.
     *
-    * The format is a name, not a closed set — Iceberg's file formats are pluggable since 1.11 —
+    * The format is a name, not a closed set – Iceberg's file formats are pluggable since 1.11 –
     * so a file in one this build does not know is shown as a file and nothing below it.
     */
   def openFile(row: FileRow): Option[File] = open(row.format, row.path, hints(row))
@@ -59,13 +59,13 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
   def open(format: String, path: String, hints: FileHints): Option[File] =
     session.registry.fileFormat(format).map(_.open(storage, path, hints, session))
 
-  /** What the table knows of a file of its own metadata — a statistics file: the columns its
+  /** What the table knows of a file of its own metadata – a statistics file: the columns its
     * blobs name by field id, and its size.
     */
   def metadataHints(size: Long): FileHints = FileHints(columns = Decode.columns(loaded), size = Some(size))
 
-  /** What the table knows about the file: its columns' names and types now, by field id — the
-    * only way Iceberg finds a column — with the metrics the manifest keeps for each, the file's
+  /** What the table knows about the file: its columns' names and types now, by field id – the
+    * only way Iceberg finds a column – with the metrics the manifest keeps for each, the file's
     * size, so the store is not asked for it, and its record count.
     */
   private def hints(row: FileRow): FileHints =
@@ -91,7 +91,7 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
 /** The reads below an Iceberg table, each a [[Source]] the explorer can run.
   *
   * Description, history, refs and the metadata log come from the metadata the catalog already
-  * sent. The rest go deeper: a manifest list, manifests, or — for storage — a listing of the
+  * sent. The rest go deeper: a manifest list, manifests, or – for storage – a listing of the
   * table's whole location.
   */
 sealed trait IcebergSource[A] extends Source[A]:
@@ -163,9 +163,9 @@ sealed trait IcebergNode extends Node:
 
 object IcebergNode:
 
-  /** The table: its description, and the ways down, in the order Iceberg's layers stack —
+  /** The table: its description, and the ways down, in the order Iceberg's layers stack –
     * `metadata.json`, the snapshots it lists, their manifests, the files those list by partition,
-    * and storage under it all — then the refs that name snapshots.
+    * and storage under it all – then the refs that name snapshots.
     */
   final case class Table(table: IcebergTable) extends IcebergNode:
     private def description = IcebergSource.Description(table)
@@ -218,7 +218,7 @@ object IcebergNode:
       Panels.from(loads, index)(found => IcebergPanels.partition(found, key, loads(filesOf(key))))
 
   /** A data or delete file: Iceberg's `ContentFile`. What is below it, and the tabs after
-    * Iceberg's own, come from its file format — opened once its column metrics are in, since
+    * Iceberg's own, come from its file format – opened once its column metrics are in, since
     * the format checks its own footer against them.
     */
   final case class ContentFile(table: IcebergTable, key: PartitionKey, path: String) extends IcebergNode:
@@ -332,7 +332,7 @@ object IcebergNode:
       }
 
   /** What `metadata.json` keeps of the table's past: its earlier files, the moves of the current
-    * snapshot, every schema, spec and sort order — and the statistics files it names, which open
+    * snapshot, every schema, spec and sort order – and the statistics files it names, which open
     * as files of their format.
     */
   final case class Metadata(table: IcebergTable) extends IcebergNode:
@@ -349,7 +349,7 @@ object IcebergNode:
     def tabs(loads: Loads): List[Tab] = Panels.from(loads, history)(MetadataPanels.metadata)
 
   /** A statistics file `metadata.json` names: Puffin sketches for a snapshot, or a partition
-    * statistics table — a Parquet file, read as any other.
+    * statistics table – a Parquet file, read as any other.
     */
   final case class StatisticsFile(table: IcebergTable, path: String) extends IcebergNode:
     private def history = IcebergSource.Metadata(table)

@@ -41,7 +41,7 @@ object Main:
       // concurrency of their own, so the runtime is entered here rather than in `main`.
       val _ = explore(ref, Tui.screen).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
 
-  /** A table, or a part of it its format names — `snapshots`, `refs` — printed as the TUI shows it.
+  /** A table, or a part of it its format names – `snapshots`, `refs` – printed as the TUI shows it.
     *
     * A command names a part by the label of a node right below the table, so a format's commands
     * carry its own names (docs/architecture.md, decision 8), and a table whose format has no such
@@ -71,7 +71,7 @@ object Main:
       lines(use(Session(catalog, Modules.registry))).foreach(println)
     }.get
 
-  /** Every load `node` needs, run here, one after another, until it needs nothing more — a table
+  /** Every load `node` needs, run here, one after another, until it needs nothing more – a table
     * opens first, and only then says what its panel reads. Whatever a load throws is thrown on,
     * so a failure is reported as any other command's.
     */
@@ -88,7 +88,7 @@ object Main:
     * The catalog opens before the screen does, so a wrong warehouse or an unreachable catalog is
     * reported on the ordinary terminal rather than flashed on an alternate screen. Released the
     * other way round: the terminal is given back first, then the session's stores and the
-    * catalog are closed — which ends any read still waiting on them.
+    * catalog are closed – which ends any read still waiting on them.
     */
   private[txd] def explore(target: CatalogRef, screen: Resource[IO, Screen]): IO[Explorer] =
     Resource
@@ -142,7 +142,7 @@ object Main:
 
   /** This build's version: the git tag it was built from (sbt-dynver), as sbt writes it into the
     * jar's manifest. Read from there rather than generated into a source file, which needs no
-    * plugin; run from classes rather than a jar — `sbt run`, some tests — there is no manifest.
+    * plugin; run from classes rather than a jar – `sbt run`, some tests – there is no manifest.
     */
   val version: String =
     Option(getClass.getPackage).flatMap(found => Option(found.getImplementationVersion)).getOrElse("unknown")

@@ -18,7 +18,7 @@ import scala.util.Using
   * sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 100000 2000 100"
   * }}}
   * makes `big.events` under `/tmp/big`: that many data files with metrics on ten columns, spread
-  * round-robin over that many partitions by that many appends — so every manifest spans every
+  * round-robin over that many partitions by that many appends – so every manifest spans every
   * partition, as a stream of small appends leaves them, and no manifest can be skipped by its
   * partition bounds. Then one delete file in every tenth partition, which applies to each data
   * file there: what scan planning matches, and what the tool keeps for each.

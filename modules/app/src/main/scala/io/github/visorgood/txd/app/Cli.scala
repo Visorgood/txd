@@ -9,13 +9,13 @@ import com.monovore.decline.{Command as DeclineCommand, Help, Opts}
 import io.github.visorgood.txd.{CatalogRef, Namespace, TableName, Txd}
 
 /** Where a command's catalog comes from, as the command line says it: a location, or a name in the
-  * catalogs file — or nothing, for the file's default.
+  * catalogs file – or nothing, for the file's default.
   *
   * Not yet a `CatalogRef`: a name is turned into one by reading a file and the environment
   * (`Main.resolve`), and parsing reads neither, so that it stays a function of the arguments.
   */
 enum Target:
-  /** A location typed out — a directory, a URI, a metadata file — with its flags and `-p`. */
+  /** A location typed out – a directory, a URI, a metadata file – with its flags and `-p`. */
   case At(ref: CatalogRef)
 
   /** A catalog of the catalogs file, or its default when `name` is empty; `--warehouse`, `--type`
@@ -31,8 +31,8 @@ enum Request:
 /** A parsed command line. Kept separate from running it so parsing can be tested on its own.
   *
   * Generic in what it names the catalog by: the command line gives a [[Target]], and a command runs
-  * against a `CatalogRef`. `map` turns one into the other and leaves the rest as it was — the
-  * case, the namespace or table, the limit — so resolving the catalog cannot change the command.
+  * against a `CatalogRef`. `map` turns one into the other and leaves the rest as it was – the
+  * case, the namespace or table, the limit – so resolving the catalog cannot change the command.
   */
 enum Invocation[+C]:
   case Ls(catalog: C, namespace: Namespace, limit: Int)
@@ -69,7 +69,7 @@ object Cli:
 
   /** The flags that say how to talk to a catalog, wherever it came from.
     *
-    * `-p` passes anything to the catalog's client as it is — a token, an endpoint — and wins over
+    * `-p` passes anything to the catalog's client as it is – a token, an endpoint – and wins over
     * what the other flags set, and over the catalogs file.
     */
   private final case class Flags(warehouse: Option[String], kind: Option[String], properties: Map[String, String]):
@@ -93,7 +93,7 @@ object Cli:
       .option[String]("catalog", s"A catalog of the catalogs file (${CatalogsFile.Name}), by name.", "c", "name")
       .orNone
 
-  /** The catalog, and the one positional argument after it — a namespace, a table — if `after`
+  /** The catalog, and the one positional argument after it – a namespace, a table – if `after`
     * names one.
     *
     * A location is one positional argument for every kind: a separate argument per kind would give
@@ -129,8 +129,8 @@ object Cli:
     case Array(key, value) if key.nonEmpty => Validated.validNel(key -> value)
     case _ => Validated.invalidNel(s"expected key=value, got: $text")
 
-  /** The catalog, and a table in it: optional, because a catalog that is one table — a table's
-    * directory, a metadata file — needs no name.
+  /** The catalog, and a table in it: optional, because a catalog that is one table – a table's
+    * directory, a metadata file – needs no name.
     */
   private val table: Opts[(Target, Option[TableName])] =
     addressed(Some("table")).mapValidated { (target, text) =>

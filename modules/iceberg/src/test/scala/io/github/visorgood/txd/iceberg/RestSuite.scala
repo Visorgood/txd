@@ -12,8 +12,8 @@ import scala.util.Using
 
 /** The read commands against a REST catalog, over real HTTP.
   *
-  * The same warehouse is read twice — from disk through `HadoopCatalog`, and over HTTP through
-  * [[RestCatalog]] — and the two answers must agree. What this suite checks is the REST path:
+  * The same warehouse is read twice – from disk through `HadoopCatalog`, and over HTTP through
+  * [[RestCatalog]] – and the two answers must agree. What this suite checks is the REST path:
   * what each command reads is checked by that command's own suite, against disk.
   */
 class RestSuite extends munit.FunSuite:

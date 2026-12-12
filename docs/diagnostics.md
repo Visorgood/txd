@@ -1,12 +1,12 @@
 # Diagnostics
 
-Design for `R9` — the `diagnose` command. This is the feature the project is named after, so it
+Design for `R9` – the `diagnose` command. This is the feature the project is named after, so it
 gets its own document.
 
 ## Governing principle
 
-**Do not build a vocabulary on top of Iceberg's.** Everything a user sees — the thing being
-checked, the threshold, the evidence, the fix — is expressed in terms Iceberg already defines:
+**Do not build a vocabulary on top of Iceberg's.** Everything a user sees – the thing being
+checked, the threshold, the evidence, the fix – is expressed in terms Iceberg already defines:
 snapshots, manifests, manifest lists, data files, delete files, partition specs, sort orders,
 refs, sequence numbers, and table properties by their real names.
 
@@ -21,9 +21,9 @@ A **conformance check** asks one question:
 
 Nothing else ships in the first versions. Two other kinds of check are deliberately deferred:
 
-- **Policy** — "does this table meet *our* standards?" Thresholds come from the user, not the
+- **Policy** – "does this table meet *our* standards?" Thresholds come from the user, not the
   table. Needs a config format and a scoping model; not yet.
-- **Sanity** — "is the declared intent itself suspicious?" (`gc.enabled=false`,
+- **Sanity** – "is the declared intent itself suspicious?" (`gc.enabled=false`,
   `write.metadata.metrics.default=none`). These are the tool's opinion. Valuable, but opinion has
   to be earned; conformance has to be trusted first.
 
@@ -39,14 +39,14 @@ There is no third source. Nothing is invented, so nothing is arguable except the
 
 **One caveat on `table-property`.** "The table set this explicitly" is softer than it sounds:
 writers put properties into `metadata.json` at creation time that nobody chose. Creating a table
-through `HadoopCatalog` with two properties of our own produced three — Iceberg had written
+through `HadoopCatalog` with two properties of our own produced three – Iceberg had written
 `write.parquet.compression-codec: zstd` itself, stored identically to the ones we set and
 indistinguishable from them afterwards.
 
 None of the properties the conformance checks read appeared this way, so the design holds. But
 the claim a finding makes is precisely *this value is in the table's properties*, not *someone
 deliberately chose it*. Each check should confirm, when it is implemented, that its property is
-not one a writer injects — otherwise the tool measures conformance to a default the owner never
+not one a writer injects – otherwise the tool measures conformance to a default the owner never
 saw.
 
 ## A check is identified by what it checks
@@ -73,13 +73,13 @@ verify: SELECT file_path, file_size_in_bytes FROM prod.events.clicks.files
 ```
 
 This is the principle made concrete. The tool is a faster path to an answer the user could always
-have reached themselves — not a black box with its own truth.
+have reached themselves – not a black box with its own truth.
 
 ## Finding structure
 
 ```
 property     the Iceberg property or metadata field being checked
-subject      table | partition | ref | spec — what this finding is about
+subject      table | partition | ref | spec – what this finding is about
 measurement  the observed facts, in Iceberg's units
 threshold    value + source (table-property | iceberg-default)
 impact       bytes, or file opens (see below)
@@ -103,23 +103,23 @@ automation, not the thing the user is meant to read.
 
 Two currencies, both grounded in the format rather than invented:
 
-- **Bytes** — storage retained beyond what the table's declared retention allows.
-- **File opens** — Iceberg declares `read.split.open-file-cost` (default 4 MB): its own estimate
+- **Bytes** – storage retained beyond what the table's declared retention allows.
+- **File opens** – Iceberg declares `read.split.open-file-cost` (default 4 MB): its own estimate
   of what opening a file costs, expressed in bytes of scanning. A file smaller than that costs
   more to open than to read. So the waste from small files is
-  `Σ max(0, open-file-cost − file_size)` — Iceberg's arithmetic, not ours.
+  `Σ max(0, open-file-cost − file_size)` – Iceberg's arithmetic, not ours.
 
 A monetary figure, if shown, is derived from bytes with a user-supplied rate. It is not a third
 measurement.
 
 ### Where opinion unavoidably leaks, make it visible
 
-"Small file" needs a cutoff, and `write.target-file-size-bytes` alone does not give one — almost
+"Small file" needs a cutoff, and `write.target-file-size-bytes` alone does not give one – almost
 every file is below target. Two responses, both staying inside Iceberg:
 
 1. Report the **distribution relative to target** (p50, p95 as a ratio) and let the deviation
    speak, rather than classifying each file.
-2. Count files below `read.split.open-file-cost` separately. That is not a judgement — by
+2. Count files below `read.split.open-file-cost` separately. That is not a judgement – by
    Iceberg's own cost model such a file is pathological.
 
 Any cutoff beyond these is a named parameter printed in the output, never a hidden constant.
@@ -165,7 +165,7 @@ are actually ordered requires reading the file.
 3. **Exit codes**: `0` nothing at or above the gate, `1` findings at or above it, `2` the tool
    itself failed. The gate is a flag.
 4. **Remedies are structured**, so a DAG branches on the operation instead of parsing prose. The
-   operation is named as Iceberg names it — `rewrite_data_files`, `expire_snapshots` — which is
+   operation is named as Iceberg names it – `rewrite_data_files`, `expire_snapshots` – which is
    also the command that performs it, so there is nothing to translate.
 5. **Suppressions** map table + property to a reason and an expiry. Without them a DAG drowns in
    known findings within a month and stops being read.
@@ -193,8 +193,8 @@ Refs carry their own `max-snapshot-age-ms` and `min-snapshots-to-keep`, which ov
 property for snapshots reachable from that ref. Retention checks are therefore per-ref, not
 per-table.
 
-**Build order:** two or three checks with the full frame around them — threshold provenance,
-derived severity, three-valued results, depth reporting, the output contract — before adding the
+**Build order:** two or three checks with the full frame around them – threshold provenance,
+derived severity, three-valued results, depth reporting, the output contract – before adding the
 rest. The frame has to settle on a small number of cases. Once it has, each further check is one
 file.
 

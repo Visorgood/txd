@@ -12,7 +12,7 @@ import scala.util.control.NoStackTrace
   *
   * Every failure here ends the run, so these are values only at the edge: libraries throw as
   * they do and the translations below turn what they threw into one of these, once. A check that
-  * fails without ending the run — which `diagnose` will have — is a different thing and belongs
+  * fails without ending the run – which `diagnose` will have – is a different thing and belongs
   * in the answer, not here.
   */
 enum Failure:
@@ -26,7 +26,7 @@ enum Failure:
   case NoTable(location: String, formats: List[String])
 
   /** One case for both kinds: a directory that is not there, and a name the catalog rejects.
-    * They are the same mistake — the warehouse named does not exist — and only the wording of
+    * They are the same mistake – the warehouse named does not exist – and only the wording of
     * the advice differs, which is `Render`'s job, not this enum's.
     */
   case WarehouseNotFound(catalog: CatalogRef)
@@ -44,8 +44,8 @@ enum Failure:
   case FileMissing(detail: String)
 
   /** A configuration the tool cannot use, with everything wrong in it at once: the catalogs file,
-    * or a catalog's properties checked before it is connected to. `source` says where — a file, a
-    * catalog — so the fix can be found.
+    * or a catalog's properties checked before it is connected to. `source` says where – a file, a
+    * catalog – so the fix can be found.
     */
   case Misconfigured(source: String, problems: List[String])
 
@@ -64,8 +64,8 @@ enum Failure:
 
 /** A failure already stated in the user's terms, thrown where it is first known.
   *
-  * For the tool's own checks — a format missing from this build, a file whose magic bytes are
-  * wrong — which have no library exception to translate. `Failure.from` takes it as it is.
+  * For the tool's own checks – a format missing from this build, a file whose magic bytes are
+  * wrong – which have no library exception to translate. `Failure.from` takes it as it is.
   * `NoStackTrace` because this is control flow, not a defect.
   */
 final class FailureException(val failure: Failure) extends RuntimeException(failure.toString) with NoStackTrace
@@ -76,7 +76,7 @@ final case class FailureContext(subject: String, catalog: CatalogRef)
 /** One module's knowledge of what its library throws.
   *
   * The Chain of Responsibility: each module adds a translation for its own library's exceptions
-  * — Iceberg's, the AWS SDK's — and the registry tries them in order. The core knows only the
+  * – Iceberg's, the AWS SDK's – and the registry tries them in order. The core knows only the
   * JDK's ([[JvmFailures]]), because the core depends on no other library.
   */
 trait FailureTranslation:
@@ -110,7 +110,7 @@ object Failure:
   private[txd] def describe(error: Throwable): String =
     Option(error.getMessage).filter(_.nonEmpty).getOrElse(error.getClass.getName)
 
-  /** The namespace a table lives in — where `ls` should be pointed to find the right name. */
+  /** The namespace a table lives in – where `ls` should be pointed to find the right name. */
   private[txd] def parentOf(table: String): String =
     table.split('.').dropRight(1).mkString(".")
 

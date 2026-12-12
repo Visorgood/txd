@@ -12,7 +12,7 @@ import java.util.Locale
 /** One snapshot in a table's history (R4), with what that commit changed.
   *
   * The counts here are per-commit deltas from the snapshot summary, not the running totals of
-  * [[CurrentSnapshot]] — a snapshot records both, and confusing them is easy.
+  * [[CurrentSnapshot]] – a snapshot records both, and confusing them is easy.
   */
 final case class SnapshotRow(
     id: Long,
@@ -45,7 +45,7 @@ object Change:
   * one predicate that may match any number of rows, so a sum of the two counts nothing.
   *
   * A deletion vector is Iceberg's v3 encoding of position deletes. The summary counts DVs apart
-  * from position-delete *files* — `added-dvs` against `added-position-delete-files` — but the
+  * from position-delete *files* – `added-dvs` against `added-position-delete-files` – but the
   * rows a DV deletes are in `added-position-deletes` like any others. The fields follow that
   * split rather than redrawing it.
   */
@@ -136,7 +136,7 @@ final case class EncryptionKeyRow(keyId: String, encryptedBy: Option[String])
 /** The logical shape of a table (R2), with its physical shape attached (R3).
   *
   * As values of our own, not Iceberg's `Schema`, `PartitionSpec` and `SortOrder`: only what is
-  * shown, so that two descriptions of one table are equal — Iceberg's `Schema` has no `equals` —
+  * shown, so that two descriptions of one table are equal – Iceberg's `Schema` has no `equals` –
   * and a description can be written out as data (`--json`, decision 7).
   */
 final case class TableDescription(
@@ -204,8 +204,8 @@ object OrderField:
 
 /** What a content file holds (R6).
   *
-  * Iceberg's own `FileContent` has three values; a deletion vector is one of them —
-  * `POSITION_DELETES` — stored in Puffin rather than in a data file format. It is a case of its
+  * Iceberg's own `FileContent` has three values; a deletion vector is one of them –
+  * `POSITION_DELETES` – stored in Puffin rather than in a data file format. It is a case of its
   * own here because everything about it differs: it targets one data file, it is a blob inside
   * a larger file, and the snapshot summary counts it apart (`added-dvs`).
   */
@@ -233,7 +233,7 @@ final case class PartitionValue(field: String, transform: String, source: String
 
 /** Iceberg's metrics for one column of one file, as its manifest entry keeps them.
   *
-  * Every metric is optional: the table's metrics mode decides which were written — `none`,
+  * Every metric is optional: the table's metrics mode decides which were written – `none`,
   * `counts`, `truncate(16)` (the default, which also shortens string bounds) or `full`. The
   * bounds are rendered by Iceberg itself, so a timestamp reads as a timestamp.
   */
@@ -282,8 +282,8 @@ final case class FileRow(
 ):
   def name: String = path.substring(path.lastIndexOf('/') + 1)
 
-/** A partition's values as Iceberg stores them — days since 1970 for `day(event_ts)`, not
-  * `2026-09-07` — in the order of its spec's fields, a null where the value is null. What tells
+/** A partition's values as Iceberg stores them – days since 1970 for `day(event_ts)`, not
+  * `2026-09-07` – in the order of its spec's fields, a null where the value is null. What tells
   * two partitions apart, and what Iceberg's own code is given to find a partition's files again;
   * [[PartitionValue]] is what is shown.
   */
@@ -294,7 +294,7 @@ object PartitionTuple:
 
 /** What some live files add up to: one file's, a partition's, the table's.
   *
-  * A value with an empty element and an associative `|+|` — a monoid, in the algebra's words —
+  * A value with an empty element and an associative `|+|` – a monoid, in the algebra's words –
   * so a partition's totals are its files' combined, and the table's its partitions' combined, by
   * the same operation. Written by hand: one instance does not need cats' `Monoid`, and the laws
   * are tested as properties (`IcebergProperties`).
@@ -330,7 +330,7 @@ object PartitionTotals:
 
 /** A partition (R7): what the live files that share one tuple under one spec add up to.
   *
-  * Partitions are not stored anywhere in Iceberg — this is the grouping its `partitions`
+  * Partitions are not stored anywhere in Iceberg – this is the grouping its `partitions`
   * metadata table performs, done while planning, without keeping the files. Deletion vectors
   * are counted apart from position-delete files, as the snapshot summary counts them.
   */
@@ -347,7 +347,7 @@ final case class PartitionSummary(key: PartitionKey, values: List[PartitionValue
   *
   * One pass of scan planning with no column metrics, summed as it goes: a table of a million
   * files is a few thousand summaries here, not a million rows. The pairs of data file and delete
-  * files are Iceberg's own matching — by partition, sequence number and referenced file — kept
+  * files are Iceberg's own matching – by partition, sequence number and referenced file – kept
   * for the data files that have any. Delete files are counted from the delete manifests
   * directly, so one that no longer applies to anything is still counted.
   */
@@ -384,7 +384,7 @@ final case class PartitionIndex(
     )
 
 /** One partition's live files, read when it is opened: data files first, then delete files,
-  * each by path. Without column metrics — those are read per manifest, for a file opened.
+  * each by path. Without column metrics – those are read per manifest, for a file opened.
   */
 final case class PartitionFiles(key: PartitionKey, files: Vector[FileRow]):
   lazy val byPath: Map[String, FileRow] = files.map(file => file.path -> file).toMap
@@ -438,12 +438,12 @@ final case class FieldSummary(
 )
 
 /** One entry of a manifest, as written: whether the snapshot that wrote the manifest added the
-  * file, kept it from an earlier manifest, or deleted it — a tombstone, which stays until the
+  * file, kept it from an earlier manifest, or deleted it – a tombstone, which stays until the
   * manifest is rewritten. A live entry carries the file as the table reads it.
   */
 final case class ManifestEntryRow(
     status: ManifestEntryRow.Status,
-    /** The snapshot that added the file — for a tombstone, the one that deleted it. */
+    /** The snapshot that added the file – for a tombstone, the one that deleted it. */
     snapshotId: Option[Long],
     dataSequenceNumber: Option[Long],
     fileSequenceNumber: Option[Long],
@@ -536,7 +536,7 @@ final case class MetadataLogRow(timestampMs: Long, file: String)
 /** One move of the current snapshot: how it relates to the one before it.
   *
   * `commit` when the new one descends from the old, `rollback` when the old descends from the new,
-  * `jump` when neither does — a cherry-pick or a snapshot set by hand — and `unknown` when either
+  * `jump` when neither does – a cherry-pick or a snapshot set by hand – and `unknown` when either
   * has been expired, so the line between them cannot be followed.
   */
 final case class SnapshotLogRow(timestampMs: Long, snapshotId: Long, move: SnapshotLogRow.Move)
@@ -555,7 +555,7 @@ final case class SchemaVersion(schemaId: Int, isCurrent: Boolean, fieldCount: In
 /** A partition spec or a sort order, by id, as `describe` spells its fields. */
 final case class VersionRow(id: Int, fields: Option[String], isDefault: Boolean)
 
-/** A Puffin file of statistics — sketches of distinct values, say — for one snapshot. */
+/** A Puffin file of statistics – sketches of distinct values, say – for one snapshot. */
 final case class StatisticsRow(
     snapshotId: Long,
     path: String,
@@ -589,7 +589,7 @@ object NamedFile:
 /** The table's location as storage has it, against every file its metadata names (R16).
   *
   * A report only: nothing is deleted. A file is an orphan when nothing names it and it is older
-  * than the threshold — younger, it may belong to a commit still being written, which names its
+  * than the threshold – younger, it may belong to a commit still being written, which names its
   * files only once it lands.
   */
 final case class StorageReport(
@@ -604,7 +604,7 @@ final case class StorageReport(
     orphans: Vector[StoredFile],
     recent: Vector[StoredFile],
     missing: Vector[NamedFile],
-    /** Named under another prefix — `write.data.path`, say — so this listing cannot vouch for them. */
+    /** Named under another prefix – `write.data.path`, say – so this listing cannot vouch for them. */
     outside: Vector[NamedFile],
     /** The same path spelled with another scheme or authority: `s3a://` against `s3://`. Neither an
       * orphan nor missing until the two are known to be one store.
@@ -717,7 +717,7 @@ private[iceberg] object StorageLocation:
 /** A Puffin file's footer: what a reader learns before reading any blob.
   *
   * Puffin is Iceberg's own file format for what is not rows: statistics sketches, and in v3 the
-  * deletion vectors. A file is a magic, the blobs, then the footer — a JSON payload between a
+  * deletion vectors. A file is a magic, the blobs, then the footer – a JSON payload between a
   * magic and twelve bytes that give its size and flags, then the magic again.
   */
 final case class PuffinFooter(

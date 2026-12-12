@@ -11,7 +11,7 @@ import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}
 
 import java.nio.file.Path
 
-/** Tests `MetadataReads.describe` and the table panel `describe` prints — R2 and R3. */
+/** Tests `MetadataReads.describe` and the table panel `describe` prints – R2 and R3. */
 class DescribeSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -86,7 +86,7 @@ class DescribeSuite extends munit.FunSuite:
         "  refs                  none",
         "  last sequence number  0",
         "",
-        "CURRENT SNAPSHOT  none — the table has never been written to",
+        "CURRENT SNAPSHOT  none – the table has never been written to",
         "",
         "SCHEMA  schema-id 0, last column id 2",
         "  ID  NAME  TYPE    NULLABILITY  DOC",

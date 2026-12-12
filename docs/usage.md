@@ -26,7 +26,7 @@ txd explore                                                    # the catalogs fi
 **A table by path** needs no catalog at all: its directory or one of its metadata files, local or
 in S3. Without a metadata file named, the current one is what `version-hint.text` names, or else
 the one with the highest number. Nothing can commit to a table opened this way. S3 is reached with
-the AWS SDK's default chain — `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `~/.aws` — or with keys passed
+the AWS SDK's default chain – `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `~/.aws` – or with keys passed
 as properties; an S3-compatible store needs its endpoint:
 
 ```bash
@@ -52,9 +52,9 @@ after the catalog: `txd ls -c lake prod.events`.
 
 ## The catalogs file
 
-`~/.config/txd/catalogs.yaml` — under `$XDG_CONFIG_HOME` when that is set, or wherever
+`~/.config/txd/catalogs.yaml` – under `$XDG_CONFIG_HOME` when that is set, or wherever
 `TXD_CONFIG` points. Each catalog is the properties its client takes, under Iceberg's own names,
-as a Spark or PyIceberg configuration already has them — copied, not translated:
+as a Spark or PyIceberg configuration already has them – copied, not translated:
 
 ```yaml
 default: lakekeeper
@@ -87,10 +87,10 @@ catalogs:
 
   | Type | Properties |
   |---|---|
-  | `none` | — |
+  | `none` | – |
   | `basic` | `rest.auth.basic.username`, `rest.auth.basic.password` |
-  | `oauth2`, a token | `token` — sent as is, never renewed |
-  | `oauth2`, client credentials | `credential` (`client_id:client_secret`), `oauth2-server-uri`, `scope` — the token is renewed before it expires |
+  | `oauth2`, a token | `token` – sent as is, never renewed |
+  | `oauth2`, client credentials | `credential` (`client_id:client_secret`), `oauth2-server-uri`, `scope` – the token is renewed before it expires |
   | `sigv4` | `rest.signing-name` (`glue`, `s3tables`), `rest.signing-region`; keys from the AWS default chain, or `rest.access-key-id` and `rest.secret-access-key` |
 
   Left out, a `credential` or a `token` means `oauth2` and nothing means `none`, as in Iceberg.
@@ -123,7 +123,7 @@ What is in the tree, under a table:
 | `snapshots` | every snapshot: its summary, the files it added and removed, its manifests |
 | `manifests` | the current manifests, each with its partition summaries and live entries |
 | `partitions` | every partition under every spec, with files, records, bytes and deletes; a partition's data and delete files, which delete applies to which file |
-| a data file | its manifest record and column metrics; the deletes that apply to it; its row groups and footer; **Check** — the table's record and the footer side by side |
+| a data file | its manifest record and column metrics; the deletes that apply to it; its row groups and footer; **Check** – the table's record and the footer side by side |
 | a row group | its column chunks: codec, encodings, sizes, statistics, dictionary, bloom filter, the page index |
 | a column chunk | its pages, from the page index: rows, offset, size, nulls and bounds per page |
 | `storage` | the location listed against everything the metadata names: orphans by directory and age, files too new to judge, files named but missing |
@@ -134,7 +134,7 @@ What is in the tree, under a table:
 
 ![One column chunk of one row group: codec, encodings, statistics and indexes](images/column-chunk.png)
 
-**Keys.** The arrows move in one pane at a time — the tree, or the panel; the pane they move in
+**Keys.** The arrows move in one pane at a time – the tree, or the panel; the pane they move in
 has the bright frame, and the status line lists its keys.
 
 | In the tree | Does |
@@ -202,10 +202,10 @@ error: table not found: lake.nosuch
 |---|---|
 | `access denied by <catalog>` | the catalog refused the credentials (401 or 403) |
 | `access denied by <token endpoint>` | the identity provider refused the client: a wrong secret, or a client it does not know |
-| `cannot use catalog <name>` with `invalid_scope` | the identity provider does not grant the scope asked for: set `scope` — with none set, Iceberg asks for `catalog` |
+| `cannot use catalog <name>` with `invalid_scope` | the identity provider does not grant the scope asked for: set `scope` – with none set, Iceberg asks for `catalog` |
 | `access denied by storage` | the store refused the keys; if they *have expired*, `r` on the table in `explore` loads it again with new ones |
 | `cannot reach the catalog` | no answer from the URI: a wrong address, or a server that is down |
-| `cannot use <file or catalog>` | the catalogs file, or a catalog's properties, are wrong — every problem is listed |
+| `cannot use <file or catalog>` | the catalogs file, or a catalog's properties, are wrong – every problem is listed |
 | `not a warehouse`, `no such warehouse` | a directory that is not there, or a warehouse name the REST catalog does not have |
 | `the table names a file storage does not have` | a file deleted outside the table format, or a table copied without its data |
 

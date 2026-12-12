@@ -64,7 +64,7 @@ object ManifestReads:
   /** One snapshot in full: every summary key, what it added and removed, and its manifests.
     *
     * The changed files come from the manifests the snapshot itself wrote, through Iceberg's
-    * `SnapshotChanges` — which reads each of them whole: after a commit that merged manifests,
+    * `SnapshotChanges` – which reads each of them whole: after a commit that merged manifests,
     * every merged one. The manifest list is the snapshot's own file.
     */
   def snapshot(context: TableContext, snapshotId: Long): SnapshotDetail =
@@ -92,8 +92,8 @@ object ManifestReads:
 
   /** Every entry of one manifest of the current snapshot, tombstones included, with its status.
     *
-    * Iceberg's reader yields the live files and keeps the entries themselves to itself — its
-    * `entries()` is package-private — so the manifest is also read as the Avro file it is
+    * Iceberg's reader yields the live files and keeps the entries themselves to itself – its
+    * `entries()` is package-private – so the manifest is also read as the Avro file it is
     * ([[AvroEntries]]). Both reads leave the column metrics out.
     */
   def entries(context: TableContext, path: String): Vector[ManifestEntryRow] =
@@ -189,8 +189,8 @@ object ManifestReads:
         }
       )
 
-    /** A numeric field of an Avro record, absent when the schema has no such field — a v1
-      * manifest has no sequence numbers — or when its value is null.
+    /** A numeric field of an Avro record, absent when the schema has no such field – a v1
+      * manifest has no sequence numbers – or when its value is null.
       */
     private def long(record: GenericRecord, name: String): Option[Long] =
       Option(record.getSchema.getField(name))

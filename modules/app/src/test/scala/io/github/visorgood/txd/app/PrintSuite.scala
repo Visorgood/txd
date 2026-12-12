@@ -54,13 +54,13 @@ class PrintSuite extends munit.FunSuite:
 
   test("--limit keeps the first rows of a grid and says how many were left out") {
     val printed = show(clicks, Some("snapshots"), limit = 1)
-    assertEquals(printed.last, "showing 1 of 2 — raise --limit to see the rest")
+    assertEquals(printed.last, "showing 1 of 2 – raise --limit to see the rest")
     assertEquals(printed.count(_.matches("  \\d+ .*")), 1, printed.mkString("\n"))
     assertEquals(show(clicks, Some("snapshots"), limit = 2).count(_.matches("  \\d+ .*")), 2)
   }
 
   test("a table never written to prints its panel all the same") {
-    assertEquals(show(impressions, Some("snapshots")).last, "SNAPSHOTS  none — the table has never been written to")
+    assertEquals(show(impressions, Some("snapshots")).last, "SNAPSHOTS  none – the table has never been written to")
   }
 
   test("a part the table's format does not have is the format's answer, with describe as the way on") {

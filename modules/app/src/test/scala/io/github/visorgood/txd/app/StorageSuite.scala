@@ -20,7 +20,7 @@ import scala.util.Using
   * The whole path is real except its two ends: the client is Iceberg's `RESTCatalog` with
   * `S3FileIO` and the AWS SDK, talking HTTP to [[RestCatalog]] for metadata and to [[S3Server]]
   * for files. The table is `staging.pageviews` from [[Warehouse]], written by Iceberg into an
-  * `InMemoryCatalog` under an `s3://` location — which is where the S3 server reads it from.
+  * `InMemoryCatalog` under an `s3://` location – which is where the S3 server reads it from.
   */
 class StorageSuite extends munit.FunSuite:
 

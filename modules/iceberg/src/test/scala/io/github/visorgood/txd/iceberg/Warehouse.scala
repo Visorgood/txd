@@ -62,7 +62,7 @@ object Warehouse:
 
   /** The one table that carries a partition spec, a sort order and properties.
     *
-    * The others are left bare so that both shapes are covered — `describe` has to render an
+    * The others are left bare so that both shapes are covered – `describe` has to render an
     * unpartitioned, unsorted table without properties just as readably.
     */
   val configured: TableIdentifier =
@@ -167,10 +167,10 @@ object Warehouse:
   /** Three commits that leave a v3 table with deletes of every kind it can carry.
     *
     *   1. append two data files, 10 000 and 20 000 rows;
-    *   1. delete 5 rows of the first through a deletion vector — what `DELETE` does under
+    *   1. delete 5 rows of the first through a deletion vector – what `DELETE` does under
     *      merge-on-read in v3;
     *   1. add a one-row data file, a deletion vector for 1 row of the second file and an
-    *      equality-delete file with 3 predicates — what an `UPDATE` plus a streaming upsert leave.
+    *      equality-delete file with 3 predicates – what an `UPDATE` plus a streaming upsert leave.
     *
     * As in [[appendFiles]], nothing here is read: a deletion vector's offset and length point
     * into a Puffin file that does not exist, and the summary counts come from the record counts
@@ -206,8 +206,8 @@ object Warehouse:
     *   1. add `url` and `visits int` (schema 1); rename `country` to `country_code` and widen
     *      `visits` to `long` (schema 2); drop `url` (schema 3);
     *   1. partition by `day(event_ts)` (spec 1) and sort by `event_ts` (sort order 1);
-    *   1. overwrite one of the first two files with a new one — the manifest that held them is
-    *      rewritten, the one deleted and the other existing — then append another, and roll
+    *   1. overwrite one of the first two files with a new one – the manifest that held them is
+    *      rewritten, the one deleted and the other existing – then append another, and roll
     *      `main` back to the overwrite;
     *   1. a statistics file for each of those two snapshots: one current, one not.
     *
@@ -327,7 +327,7 @@ object Warehouse:
     TableProperties.PARQUET_PAGE_ROW_LIMIT -> "50",
     s"${TableProperties.PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX}id" -> "true",
     // Without an expected NDV a filter takes the whole `bloom-filter-max-bytes`, 1 MiB by
-    // default — per column, per row group — and would outweigh this fixture's data 500 to 1.
+    // default – per column, per row group – and would outweigh this fixture's data 500 to 1.
     s"${TableProperties.PARQUET_BLOOM_FILTER_COLUMN_NDV_PREFIX}id" -> "300",
     s"${TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX}url" -> "counts"
   )
@@ -336,7 +336,7 @@ object Warehouse:
     *
     *   1. append two files under spec 0, `identity(country)`: 600 rows for `DE`, 400 for `US`;
     *   1. delete two `DE` rows by equality on `id`;
-    *   1. evolve the spec to `identity(country), day(event_ts)` — spec 1 — and append 300 `US`
+    *   1. evolve the spec to `identity(country), day(event_ts)` – spec 1 – and append 300 `US`
     *      rows for 2026-09-07, every tenth with a null `url`;
     *   1. delete the first three rows of that file by position.
     *
@@ -344,8 +344,8 @@ object Warehouse:
     */
   /** `staging.pageviews` in any catalog: in this warehouse, or behind an S3 endpoint in a test.
     *
-    * Every file goes through `table.io`, so whatever FileIO the catalog gives the table — local
-    * files here, memory under an `s3://` location in `StorageSuite` — holds the result.
+    * Every file goes through `table.io`, so whatever FileIO the catalog gives the table – local
+    * files here, memory under an `s3://` location in `StorageSuite` – holds the result.
     */
   def createPageviews(catalog: org.apache.iceberg.catalog.Catalog, id: TableIdentifier): Table =
     val table = catalog

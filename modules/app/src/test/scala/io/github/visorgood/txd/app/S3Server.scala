@@ -18,10 +18,10 @@ import scala.util.Using
 /** An S3 endpoint for tests, serving what Iceberg's `InMemoryFileIO` holds.
   *
   * Only what `S3FileIO` reads with: `HEAD` for an object's length, `GET` for the whole object or
-  * a byte range, and `ListObjectsV2` for the objects under a prefix — what finds a table with no
+  * a byte range, and `ListObjectsV2` for the objects under a prefix – what finds a table with no
   * catalog. Path-style addressing, `/<bucket>/<key>`, as MinIO and its forks are reached.
-  * The objects are the ones a catalog wrote through `InMemoryFileIO` under `s3://` locations —
-  * that FileIO keeps every file in one static map — so a table written there is readable here by
+  * The objects are the ones a catalog wrote through `InMemoryFileIO` under `s3://` locations –
+  * that FileIO keeps every file in one static map – so a table written there is readable here by
   * a real `S3FileIO`, over real HTTP, with the AWS SDK doing everything it does against S3.
   *
   * It checks who is asking, not the signature: the access key in the SigV4 `Authorization`

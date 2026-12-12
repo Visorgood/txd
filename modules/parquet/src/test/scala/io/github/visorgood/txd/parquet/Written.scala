@@ -47,7 +47,7 @@ object Written:
 
   /** A string column that starts with three values and goes on with distinct ones, and a
     * dictionary too small for those: the first pages are dictionary-encoded, then the dictionary
-    * fills and the writer goes on in plain encoding — what a column whose cardinality grows does
+    * fills and the writer goes on in plain encoding – what a column whose cardinality grows does
     * to a dictionary sized for the start of it. Had it filled before the first page, the writer
     * would have re-encoded that page too, leaving no trace of the dictionary at all.
     */

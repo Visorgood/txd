@@ -9,7 +9,7 @@ import org.apache.iceberg.{Schema, SnapshotRef}
 
 import scala.jdk.CollectionConverters.*
 
-/** What `metadata.json` says, read from the table the catalog loaded (R2–R5): its description,
+/** What `metadata.json` says, read from the table the catalog loaded (R2-R5): its description,
   * history, refs and past. No read: over REST the metadata came inline with the table, and from a
   * directory it was read when the table was opened. Pure, then, though it reads Iceberg's objects.
   */
@@ -83,7 +83,7 @@ object MetadataReads:
         )
       }
       // MAIN_BRANCH is Iceberg's own name for the default ref, so putting it first is not a
-      // preference of ours — it is the one every other ref is measured against.
+      // preference of ours – it is the one every other ref is measured against.
       .sortBy(row => (row.kind.ordinal, if row.name == SnapshotRef.MAIN_BRANCH then 0 else 1, row.name))
 
   // ---------------------------------------------------------------- R4: snapshots

@@ -77,7 +77,7 @@ object PartitionReads:
   /** One partition's live files, data and deletes, without their column metrics.
     *
     * Only the manifests that can hold it are read: those written under its spec whose partition
-    * bounds include its values — Iceberg's own pruning, the way a query with a filter on the
+    * bounds include its values – Iceberg's own pruning, the way a query with a filter on the
     * partition is planned. A table appended to in small batches has manifests that each span
     * every partition, and then none can be skipped; they are read in the worker pool. Each entry
     * is matched to the partition by its spec and values, so the pruning only decides how much is
@@ -100,7 +100,7 @@ object PartitionReads:
     *
     * A manifest is Avro, read entry by entry; the read stops at the file and keeps nothing of
     * the entries before it. Kept per file, not per manifest: that would make the next file of
-    * the same manifest free, but hold the metrics of every file it lists — tens of thousands, in
+    * the same manifest free, but hold the metrics of every file it lists – tens of thousands, in
     * a partition of a hundred thousand files.
     */
   def metrics(context: TableContext, manifestPath: String, key: PartitionKey, path: String): List[ColumnMetrics] =

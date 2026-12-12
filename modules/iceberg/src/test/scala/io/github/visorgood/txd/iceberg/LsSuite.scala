@@ -10,7 +10,7 @@ import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
 
-/** Tests `Iceberg.list`, `Render.limitNote` and the `Render` instance for a listing — R1. */
+/** Tests `Iceberg.list`, `Render.limitNote` and the `Render` instance for a listing – R1. */
 class LsSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -91,7 +91,7 @@ class LsSuite extends munit.FunSuite:
   test("the note says how much was cut off") {
     assertEquals(
       Render.limitNote(total = 312, limit = 10),
-      Some("showing 10 of 312 — raise --limit to see the rest")
+      Some("showing 10 of 312 – raise --limit to see the rest")
     )
   }
 

@@ -26,7 +26,7 @@ import scala.util.control.NonFatal
 /** The boundary with TamboUI, as `Parquet.scala` is the boundary with parquet-hadoop.
   *
   * Two jobs: turn terminal input into [[Msg]] values, and turn an [[Explorer]] into a frame.
-  * Nothing else imports `dev.tamboui`, so when its API moves — it is 0.x and says it will — the
+  * Nothing else imports `dev.tamboui`, so when its API moves – it is 0.x and says it will – the
   * change stops here. Only the immediate-mode layer is used: TamboUI draws widgets into a buffer
   * and diffs it onto the terminal; the event loop, the state and the threads are ours.
   */
@@ -45,7 +45,7 @@ object Tui:
     yield TerminalScreen(new Terminal(backend), backend, events)
 
   /** `events` is what the screen itself has to say: that the terminal was resized, and how many
-    * lines of the panel now fit — which only a frame knows, and scrolling has to stop at.
+    * lines of the panel now fit – which only a frame knows, and scrolling has to stop at.
     */
   private final class TerminalScreen(terminal: Terminal[JLineBackend], backend: JLineBackend, events: Queue[IO, Msg])
       extends Screen:
@@ -94,7 +94,7 @@ object Tui:
   // ---------------------------------------------------------------- input
 
   /** The keys as they are: arrows, Enter, Escape, Backspace, Tab and Shift-Tab, and any letter
-    * typed. What a letter does — `j` moves, unless a search is being typed — is the explorer's
+    * typed. What a letter does – `j` moves, unless a search is being typed – is the explorer's
     * to decide.
     */
   private[txd] def keyOf(event: KeyEvent): Option[Key] =
@@ -124,7 +124,7 @@ object Tui:
   private[txd] final class Kept:
     val tree: TreeWindow = TreeWindow()
 
-    /** The last tabs laid out, by the tab — by identity, as the panel memo keeps it — and the
+    /** The last tabs laid out, by the tab – by identity, as the panel memo keeps it – and the
       * width: scrolling a long grid does not lay it out again.
       */
     val layouts: Last[(Tab, Int), Laid] = Last[(Tab, Int), Laid](16)((a, b) => (a._1 eq b._1) && a._2 == b._2)

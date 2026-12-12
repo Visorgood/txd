@@ -17,7 +17,7 @@ import scala.jdk.CollectionConverters.*
   *
   * Built once per table ([[IcebergTable.context]]), not once per read: the column index walks
   * every schema the table has had, and a table with hundreds of them paid for that on every file
-  * selected. The environment the reads take explicitly, as the nodes take their loads — the
+  * selected. The environment the reads take explicitly, as the nodes take their loads – the
   * Reader pattern, with the reader passed by hand.
   *
   * Pure: everything here is derived from metadata already in memory. The table is the catalog's
@@ -46,7 +46,7 @@ final class TableContext(val table: Table, val pool: ExecutorService = ThreadPoo
 /** Names and types by field id, across every schema the table has had.
   *
   * A file keeps the field ids it was written with, so a column renamed since is found under its
-  * new name and one dropped since is found in an older schema — which is why the lookup is by id
+  * new name and one dropped since is found in an older schema – which is why the lookup is by id
   * and never by name.
   */
 private[iceberg] final class ColumnIndex(table: Table):

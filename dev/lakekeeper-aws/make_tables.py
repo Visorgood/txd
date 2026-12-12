@@ -4,10 +4,10 @@
 
 Two tables in the namespace `demo`, with the history txd is there to show:
 
-- `demo.pageviews` — 30 days of page views, a commit per day: partitioned by day, then by
+- `demo.pageviews` – 30 days of page views, a commit per day: partitioned by day, then by
   country too from day 11 (a spec that evolves), sorted by time, a column added on day 21,
   a tag, and a delete of one country's rows for one day (an overwrite).
-- `demo.orders` — small and unpartitioned, a handful of commits.
+- `demo.orders` – small and unpartitioned, a handful of commits.
 
 The data goes to S3 with the keys Lakekeeper vends with each table, as any client's would.
 

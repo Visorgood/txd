@@ -38,7 +38,7 @@ class ExplorerProperties extends ScalaCheckSuite:
     case _: Toy.Index => Right(List(10L, 20L, 30L))
     case other => Left(Failure.Unexpected("source", other.toString))
 
-  /** One step: a key, or the answer to the n-th load in flight — or its failure. */
+  /** One step: a key, or the answer to the n-th load in flight – or its failure. */
   private enum Step:
     case Press(key: Key)
     case Answer(n: Int, fails: Boolean)

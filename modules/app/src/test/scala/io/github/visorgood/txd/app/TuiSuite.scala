@@ -61,7 +61,7 @@ class TuiSuite extends munit.FunSuite:
   // -- frames ----------------------------------------------------------------
 
   test("the tree on the left, the selected node's panel on the right, the keys at the bottom") {
-    // A table is foldable too — it opens onto its metadata, snapshots, manifests, files, storage and refs.
+    // A table is foldable too – it opens onto its metadata, snapshots, manifests, files, storage and refs.
     assertEquals(
       Tui.snapshot(opened, width = 60, height = 7),
       List(

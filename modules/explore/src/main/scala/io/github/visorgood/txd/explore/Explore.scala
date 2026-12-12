@@ -24,7 +24,7 @@ trait Screen:
   *
   * The loop in one line: `messages → update → (state, cmds) → run cmds, draw state`. Results of
   * the loads come back as messages on the same stream, so the state is only ever changed by
-  * `update`, on one fiber, one message at a time — no locks, and no state shared with a load.
+  * `update`, on one fiber, one message at a time – no locks, and no state shared with a load.
   */
 object Explore:
 
@@ -105,8 +105,8 @@ object Explore:
       *
       * Cancelling `IO.interruptible` interrupts the thread and then waits for the call to
       * return, and a socket read may not notice the interrupt. Leaving `explore` cancels every
-      * load still running, so quitting during such a read would wait — the terminal still in raw
-      * mode — until the socket gave up. Here the thread is interrupted all the same, and whatever
+      * load still running, so quitting during such a read would wait – the terminal still in raw
+      * mode – until the socket gave up. Here the thread is interrupted all the same, and whatever
       * the read answers later is dropped; closing the catalog, which comes next, ends it.
       */
     private def abandonable[A](io: IO[A]): IO[A] =

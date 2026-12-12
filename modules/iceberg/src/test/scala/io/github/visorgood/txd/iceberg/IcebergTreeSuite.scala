@@ -12,7 +12,7 @@ import org.apache.iceberg.{PartitionSpec, Schema}
 
 import scala.jdk.CollectionConverters.*
 
-/** Iceberg's nodes in the tree: what each lists, is called and asks for — over made-up files, so
+/** Iceberg's nodes in the tree: what each lists, is called and asks for – over made-up files, so
   * nothing is read.
   *
   * The table is a real Iceberg table, in memory, because a node holds one; its files are not, so
@@ -131,7 +131,7 @@ class IcebergTreeSuite extends munit.FunSuite:
   private def partition(key: PartitionKey) = IcebergNode.Partition(table, key)
   private def at(path: String) = IcebergNode.ContentFile(table, de, path)
 
-  /** Rooted at the table — any node can be a root — with the index read, the DE partition open
+  /** Rooted at the table – any node can be a root – with the index read, the DE partition open
     * with its files read, and the metrics of the manifest they are in.
     */
   private val opened: Explorer =

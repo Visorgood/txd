@@ -8,8 +8,8 @@ import io.github.visorgood.txd.Section.Grid
 /** A catalog, a table format and a file format small enough to read at a glance: every seam of
   * the core, implemented with no library behind it.
   *
-  * Shaped like the real ones — a table with a list of files and a log, a file format whose files
-  * have parts — so the explorer is tested on the walk it really makes. In `ExplorerSuite` nothing
+  * Shaped like the real ones – a table with a list of files and a log, a file format whose files
+  * have parts – so the explorer is tested on the walk it really makes. In `ExplorerSuite` nothing
   * is fetched: loads arrive as messages, so `fetch` only says where an answer would come from.
   */
 object Toy:

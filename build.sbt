@@ -26,7 +26,7 @@ lazy val explore = (project in file("modules/explore"))
     common,
     name := "txd-explore",
     libraryDependencies ++= Seq(
-      // A TUI whose loads run in the background and are cancelled when the user moves on — the
+      // A TUI whose loads run in the background and are cancelled when the user moves on – the
       // cancellation trigger AGENTS.md names for bringing Cats Effect back. fs2 carries the
       // stream of keys, resizes and finished loads that the update loop folds over.
       "org.typelevel"      %% "cats-effect"            % "3.7.1",
@@ -43,7 +43,7 @@ lazy val iceberg = (project in file("modules/iceberg"))
     libraryDependencies ++= Seq(
       "org.apache.iceberg" %  "iceberg-core"           % icebergVersion,
       // iceberg-core does not depend on Hadoop; HadoopCatalog needs it at compile time.
-      // The shaded client pair is two jars — hadoop-common declares 67 dependencies.
+      // The shaded client pair is two jars – hadoop-common declares 67 dependencies.
       "org.apache.hadoop"  %  "hadoop-client-api"      % hadoopVersion,
       "org.apache.hadoop"  %  "hadoop-client-runtime"  % hadoopVersion % Runtime,
       // Real Parquet files for the fixture, written the way Iceberg writes them.
@@ -76,7 +76,7 @@ lazy val aws = (project in file("modules/aws"))
     name := "txd-aws",
     libraryDependencies ++= Seq(
       // `s3://` files: S3FileIO, which takes the keys a REST catalog vends with each table.
-      // iceberg-aws declares no AWS SDK dependency of its own — the SDK is the caller's choice —
+      // iceberg-aws declares no AWS SDK dependency of its own – the SDK is the caller's choice –
       // so the S3 module is named here rather than the 69 MB iceberg-aws-bundle.
       "org.apache.iceberg" %  "iceberg-aws"            % icebergVersion,
       // The one group id too long for the columns above. KMS and STS although neither is used:
@@ -116,7 +116,7 @@ lazy val app = (project in file("modules/app"))
       // cats-laws and discipline-scalatest in its pom are test-scoped.
       "com.monovore"       %% "decline"                % "2.6.2",
       // The catalogs file. Read as YAML's node tree, not as Java objects: every value stays the
-      // text that was written — `warehouse: 0123` is not the number 123 — and every node knows
+      // text that was written – `warehouse: 0123` is not the number 123 – and every node knows
       // its line, for the error. YAML 1.2, no dependencies of its own.
       "org.snakeyaml"      %  "snakeyaml-engine"       % "3.2",
       // TamboUI draws; the loop, the state and the loads are ours. Only the JLine backend: the

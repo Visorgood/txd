@@ -18,7 +18,7 @@ import scala.util.Using
 object StorageReads:
 
   /** Named: the current `metadata.json` and the earlier ones its log keeps, every snapshot's
-    * manifest list and manifests, every file those manifests list, statistics files — what
+    * manifest list and manifests, every file those manifests list, statistics files – what
     * Iceberg's own orphan-file action counts as reachable.
     */
   def report(context: TableContext, storage: Storage, now: Instant, olderThan: Duration): StorageReport =

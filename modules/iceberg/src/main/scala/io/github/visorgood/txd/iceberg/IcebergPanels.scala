@@ -10,8 +10,8 @@ import org.apache.iceberg.DataOperations
 
 /** What each Iceberg node's panel holds: the domain values, arranged as tabs, sections and cells.
   *
-  * Iceberg's vocabulary throughout — the headings and labels are the names of fields in its
-  * metadata and of columns in its metadata tables — and no judgement: a bar shows how big
+  * Iceberg's vocabulary throughout – the headings and labels are the names of fields in its
+  * metadata and of columns in its metadata tables – and no judgement: a bar shows how big
   * something is next to its neighbours, never whether that is too big. Thresholds belong to
   * `diagnose`, and come from the table's own properties.
   */
@@ -75,7 +75,7 @@ object IcebergPanels:
     )
     val current = layout.current match
       case None =>
-        Section.text(Cell("CURRENT SNAPSHOT", Tone.Heading), Cell.dim("  none — the table has never been written to"))
+        Section.text(Cell("CURRENT SNAPSHOT", Tone.Heading), Cell.dim("  none – the table has never been written to"))
       case Some(snapshot) =>
         def row(label: String, value: Option[Long], cell: Long => Cell = num) =
           value.map(v => Fact(label, cell(v))).toList
@@ -205,7 +205,7 @@ object IcebergPanels:
       )
     }
     single(
-      gridOr("none — the table has never been written to")("SNAPSHOTS", s"${rows.size}, newest first", columns, cells)
+      gridOr("none – the table has never been written to")("SNAPSHOTS", s"${rows.size}, newest first", columns, cells)
     )
 
   /** A commit's change to a counter: `+3`, `+8 -8`, or nothing at all. */
@@ -236,7 +236,7 @@ object IcebergPanels:
       )
     ).orElse(signed(deletes.deleteFiles))
 
-  /** Deleted rows for `pos`, delete predicates for `eq` — which is why they are never summed. */
+  /** Deleted rows for `pos`, delete predicates for `eq` – which is why they are never summed. */
   private[iceberg] def deletesChange(deletes: DeleteChanges): Option[String] =
     byKind(List("pos" -> deletes.positionDeletes, "eq" -> deletes.equalityDeletes))
 
@@ -267,7 +267,7 @@ object IcebergPanels:
 
   def partitions(index: PartitionIndex): List[Tab] =
     index.snapshotId match
-      case None => single(Section.text(Cell.dim("no snapshot — the table has never been written to")))
+      case None => single(Section.text(Cell.dim("no snapshot – the table has never been written to")))
       case Some(snapshot) =>
         val all = index.partitions
         val total = index.total
@@ -310,9 +310,9 @@ object IcebergPanels:
 
   /** A grid the tree lists in full, cut at [[Panels.Shown]] rows. */
   private def shown(total: Int, order: String): String =
-    if total <= Shown then order else s"${Panels.shown(total, order)} — the tree lists every one"
+    if total <= Shown then order else s"${Panels.shown(total, order)} – the tree lists every one"
 
-  /** `3 pos, 1 eq` — kinds are never summed: an equality delete is a predicate, not a row. */
+  /** `3 pos, 1 eq` – kinds are never summed: an equality delete is a predicate, not a row. */
   private def tagged(counts: List[(String, Long)]): Cell =
     val parts = counts.collect { case (tag, n) if n > 0 => s"${Render.count(n)} $tag" }
     if parts.isEmpty then Cell.Dash else Cell(parts.mkString(", "), Tone.Bad)
@@ -388,7 +388,7 @@ object IcebergPanels:
 
   // ---------------------------------------------------------------- one file
 
-  /** Iceberg's three tabs for a file, then the ones its format adds — `formatTabs`. Its column
+  /** Iceberg's three tabs for a file, then the ones its format adds – `formatTabs`. Its column
     * metrics are read apart from it, so its Columns tab waits for them.
     */
   def file(
@@ -476,12 +476,12 @@ object IcebergPanels:
         text(metrics.upperBound)
       )
     }
-    gridOr("none — the table's metrics mode is none")("COLUMN METRICS", "as the manifest records them", columns, rows)
+    gridOr("none – the table's metrics mode is none")("COLUMN METRICS", "as the manifest records them", columns, rows)
 
   /** For a data file, the delete files merged into it on read; for a delete file, the reverse.
     *
     * The pairs are the index's; the details are the partition's files. A file in another
-    * partition — an equality delete written unpartitioned applies everywhere — is named only.
+    * partition – an equality delete written unpartitioned applies everywhere – is named only.
     */
   private def linked(index: PartitionIndex, partition: PartitionFiles, row: FileRow): Tab =
     val columns = List(left("CONTENT"), right("RECORDS"), right("SIZE"), Column("FILE", shrink = Shrink.KeepEnd))

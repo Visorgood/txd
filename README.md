@@ -1,19 +1,18 @@
-# txd — Table Exploration & Diagnostics
+# txd – Table Exploration & Diagnostics
 
-**Explore and diagnose lakehouse tables in the terminal.**
+**Interactively explore and diagnose lakehouse tables in the terminal.**
 
 [![CI](https://github.com/Visorgood/txd/actions/workflows/ci.yml/badge.svg)](https://github.com/Visorgood/txd/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Visorgood/txd)](https://github.com/Visorgood/txd/releases)
 [![License](https://img.shields.io/github/license/Visorgood/txd)](LICENSE)
 
-`txd` opens a catalog — or a single table, by its path — as a tree you can walk: from the catalog
-to a table, through the table's metadata and history, down to its data files and what is inside
-them. It reads only what you look at, so it stays quick on tables of millions of files, and it
-never writes. It answers the questions that otherwise take a notebook and a handful of
-metadata queries: why is this table slow, what did that commit change, which files does nothing
-reference any more.
+`txd` opens tables in a catalog as a tree you can walk: from the catalog to a table, through the
+table's metadata and history, down to its data files and what is inside them. It reads only what
+you look at, so it stays quick on tables of millions of files, and it never writes. It answers the
+questions that otherwise take a notebook and a handful of metadata queries: why is this table slow,
+what did that commit change, which files does nothing reference any more.
 
-Today `txd` reads **Apache Iceberg** tables with **Parquet** data files — from REST catalogs,
+Today `txd` reads **Apache Iceberg** tables with **Parquet** data files – from REST catalogs,
 Hadoop-layout warehouses or a plain path, on local disk or S3. Other table formats, file formats
 and stores are planned behind the same tree ([architecture](docs/architecture.md#the-axes)).
 
@@ -21,18 +20,18 @@ and stores are planned behind the same tree ([architecture](docs/architecture.md
 
 ## An Iceberg table, from the catalog to a Parquet page
 
-- **The table as Iceberg keeps it** — schema, partition spec and sort order with their history,
+- **The table as Iceberg keeps it** – schema, partition spec and sort order with their history,
   every snapshot's summary, refs, the manifests and their partition summaries.
-- **What a commit changed** — the files a snapshot added and removed: a compaction, an
+- **What a commit changed** – the files a snapshot added and removed: a compaction, an
   overwrite, a delete.
-- **Partitions and files** — files, records, bytes and deletes per partition, and which delete
+- **Partitions and files** – files, records, bytes and deletes per partition, and which delete
   files apply to which data file. The small-file tail is one screen away.
-- **Inside a Parquet file** — row groups; column chunks with their codec, encodings, statistics,
+- **Inside a Parquet file** – row groups; column chunks with their codec, encodings, statistics,
   dictionary and bloom filter; pages from the page index; and the footer checked against what the
   table records about the file.
-- **Storage against metadata** — orphan files in S3 or on disk that nothing names, and files
+- **Storage against metadata** – orphan files in S3 or on disk that nothing names, and files
   named but missing.
-- **Big tables** — a million files explore in a few seconds and a few dozen MiB, because nothing
+- **Big tables** – a million files explore in a few seconds and a few dozen MiB, because nothing
   is read until it is selected.
 
 ## Install
@@ -51,7 +50,7 @@ txd explore /path/to/warehouse            # a directory of Iceberg tables
 txd explore s3://bucket/path/to/table     # one table, by its location: no catalog needed
 ```
 
-A REST catalog — Lakekeeper, Polaris, Gravitino, Nessie — is named once, in
+A REST catalog – Lakekeeper, Polaris, Gravitino, Nessie – is named once, in
 `~/.config/txd/catalogs.yaml`, with the same properties Spark or PyIceberg take:
 
 ```yaml
@@ -77,12 +76,17 @@ The arrows move and → opens; Tab moves to the panel and `[` `]` switch its tab
 
 ![A partition of lake.pageviews with its data files and deletes](docs/images/partition.png)
 
-**A Parquet file checked against the table's record of it** — counts, nulls and bounds side by
+**A Parquet file checked against the table's record of it** – counts, nulls and bounds side by
 side:
 
 ![The Check tab of a data file: the table's metrics beside the footer's](docs/images/footer-check.png)
 
-**Storage against metadata** — what is under the table's location that no snapshot names:
+**A row group, column by column** – each chunk's type, codec, encodings and size against the
+largest, then its nulls, bounds and indexes:
+
+![A row group of a data file: its column chunks with their codecs, encodings, sizes and statistics](docs/images/row-group.png)
+
+**Storage against metadata** – what is under the table's location that no snapshot names:
 
 ![The storage report: files listed, named, orphaned and missing](docs/images/storage.png)
 
@@ -93,7 +97,7 @@ side:
 | [Usage](docs/usage.md) | naming a catalog, the catalogs file and authentication, `explore`'s tree and keys, the commands, errors |
 | [Roadmap](docs/roadmap.md) | who it is for, the use cases, what is built and what comes next |
 | [Model](docs/model.md) | Iceberg's metadata as `txd` reads it |
-| [Architecture](docs/architecture.md) | how it is built — catalog, table format, file format and storage as axes — and the decisions behind it |
+| [Architecture](docs/architecture.md) | how it is built – catalog, table format, file format and storage as axes – and the decisions behind it |
 | [The TUI](docs/tui.md) | how `explore` works: the loop, loads that are cancelled when you move on |
 | [Diagnostics](docs/diagnostics.md) | the design of `diagnose`, to come |
 | [CLI plan](docs/cli.md) | the commands planned for scripts |
@@ -101,8 +105,8 @@ side:
 
 ## Status
 
-Early: `explore` and four commands that print what it shows — `ls`, `describe`, `snapshots`,
-`refs`. Written in Scala 3 on Apache Iceberg's Java library, the reference implementation — so
+Early: `explore` and four commands that print what it shows – `ls`, `describe`, `snapshots`,
+`refs`. Written in Scala 3 on Apache Iceberg's Java library, the reference implementation – so
 what format v3 adds, such as deletion vectors, is read as it is written. What comes next is in the
 [roadmap](docs/roadmap.md#the-plan).
 

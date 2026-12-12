@@ -30,7 +30,7 @@ object LocalStorage extends StorageProvider, Storage:
     *
     * Without Hadoop's checksums: its local file system writes a `.<name>.crc` beside every file
     * it writes and leaves them out of its own listings, so a table Spark or Iceberg wrote locally
-    * lists here as it does there — and a checksum is never taken for an orphan.
+    * lists here as it does there – and a checksum is never taken for an orphan.
     */
   def list(prefix: String): Iterator[FileInfo] =
     val root = pathOf(prefix)

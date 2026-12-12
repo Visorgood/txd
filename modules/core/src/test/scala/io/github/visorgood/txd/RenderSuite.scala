@@ -7,7 +7,7 @@ import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
-/** The numbers every panel prints, as properties over every value — boundaries first.
+/** The numbers every panel prints, as properties over every value – boundaries first.
   *
   * Generators aimed at the edges, not spread evenly: drawn uniformly, a value that rounds up to
   * the next unit is one in millions, and 500 runs never find it. The three bugs these found had

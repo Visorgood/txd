@@ -10,12 +10,12 @@ import scala.annotation.unused
   * The navigation protocol (docs/architecture.md, decision 5). Every format contributes nodes of
   * its own, and the explorer knows nothing else about them: it asks a node for its children, the
   * loads it needs and its panel, and draws what comes back. Each kind of node answers for itself
-  * — a sealed family of case classes per format, not an enum matched on — so a new kind is a new
+  * – a sealed family of case classes per format, not an enum matched on – so a new kind is a new
   * class, and nothing that walks the tree changes.
   *
   * A node is also a key. Two nodes are the same place when they are equal, which is what lets the
   * state keep what was loaded for each one, and find the selection again however the tree is
-  * folded. So nodes are values — case classes and enum cases — and hold nothing that changes.
+  * folded. So nodes are values – case classes and enum cases – and hold nothing that changes.
   *
   * Every question takes the loads so far: what a node shows depends on what has arrived.
   */
@@ -52,14 +52,14 @@ trait Node:
 /** A read, described: a key in the loads, and the way to perform it.
   *
   * The Command pattern: a source knows how to fetch itself, so the loop runs any source without
-  * knowing which axis it belongs to. Its type parameter is what it yields — `Source[ParquetFooter]`
-  * — and that ties a load's answer to its key: [[Loads]] hands back a `ParquetFooter` for it, and a
+  * knowing which axis it belongs to. Its type parameter is what it yields – `Source[ParquetFooter]`
+  * – and that ties a load's answer to its key: [[Loads]] hands back a `ParquetFooter` for it, and a
   * `Msg.Loaded` cannot file an answer of another type under it.
   *
   * Sources are values too, compared as keys: case classes over names and over objects whose
   * identity is stable for a session.
   *
-  * `A` is fixed by the source's class — `Partitions extends Source[PartitionIndex]` — never left
+  * `A` is fixed by the source's class – `Partitions extends Source[PartitionIndex]` – never left
   * free. [[Loads]] relies on it: two equal sources must yield the same type, and a
   * `Generic[A](id)` would make `Generic[Int](1)` and `Generic[String](1)` one key.
   */
@@ -68,7 +68,7 @@ trait Source[A]:
   def fetch(): A
 
   /** What went wrong, in the user's terms: what it threw, translated against what this read was
-    * of. A value, rendered only by the panel that shows it — as the CLI would print it.
+    * of. A value, rendered only by the panel that shows it – as the CLI would print it.
     */
   def failure(error: Throwable): Failure
 
@@ -165,7 +165,7 @@ final case class NamespaceNode(session: Session, namespace: Namespace) extends L
 /** A table as the catalog lists it. Once opened, its format's root node answers for it.
   *
   * The one place the catalog axis hands over to the table format axis: everything below a table
-  * — and its panel — comes from whatever `TableFormat` opened it.
+  * – and its panel – comes from whatever `TableFormat` opened it.
   */
 final case class TableNode(session: Session, table: TableName) extends Node:
 

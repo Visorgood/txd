@@ -13,7 +13,7 @@ import scala.util.Try
 /** A table's own `FileIO`, as the tool's [[Storage]].
   *
   * The Adapter that lets every file format read a table's files with whatever the catalog
-  * arranged for them — vended keys, a signer — without knowing any of it. Iceberg picks the
+  * arranged for them – vended keys, a signer – without knowing any of it. Iceberg picks the
   * implementation by scheme: `S3FileIO` for `s3://`, `HadoopFileIO` for a path.
   */
 final case class FileIOStorage(io: FileIO) extends Storage:
@@ -29,8 +29,8 @@ final case class FileIOStorage(io: FileIO) extends Storage:
       def position: Long = stream.getPos
       def seek(position: Long): Unit = stream.seek(position)
 
-  /** Every implementation the tool reaches through — `S3FileIO`, `HadoopFileIO`,
-    * `ResolvingFileIO` — can list a prefix; an in-memory one cannot.
+  /** Every implementation the tool reaches through – `S3FileIO`, `HadoopFileIO`,
+    * `ResolvingFileIO` – can list a prefix; an in-memory one cannot.
     */
   def list(prefix: String): Iterator[FileInfo] = io match
     case prefixed: SupportsPrefixOperations =>
@@ -74,7 +74,7 @@ final class StorageFileIO(val storage: Storage) extends FileIO:
   override def properties(): java.util.Map[String, String] = java.util.Map.of()
 
 /** A file in the tool's [[Storage]] as Iceberg's `InputFile`, for the readers in iceberg-core
-  * that take one — Puffin's, and every reader of a table opened by path. Its length is asked
+  * that take one – Puffin's, and every reader of a table opened by path. Its length is asked
   * once, when it is not known already.
   */
 final class StorageInputFile(storage: Storage, path: String, known: Option[Long] = None) extends InputFile:

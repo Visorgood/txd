@@ -9,7 +9,7 @@ import org.apache.iceberg.aws.s3.S3FileIO
 import java.time.Instant
 import scala.jdk.CollectionConverters.*
 
-/** S3, and anything that speaks its API — MinIO, R2, Ceph — reached with the client's own keys.
+/** S3, and anything that speaks its API – MinIO, R2, Ceph – reached with the client's own keys.
   *
   * For files no catalog vended keys for: a table found by path (R13), later a file on its own.
   * Iceberg's `S3FileIO` does the reading, configured by Iceberg's property names, which `-p`

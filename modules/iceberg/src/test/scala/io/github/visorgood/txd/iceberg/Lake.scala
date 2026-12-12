@@ -45,13 +45,13 @@ import scala.util.Using
   *     hundreds of snapshots and manifests, each spanning the partitions of its day.
   *   - Partitioned by `day(event_ts)` for 30 days, then by `day(event_ts), identity(country)`
   *     too: a tag `before-country` marks the last snapshot under the old spec, and the table's
-  *     partitions are under two specs — about 1 200, for twenty countries.
+  *     partitions are under two specs – about 1 200, for twenty countries.
   *   - A column, `referrer`, added halfway: older files do not have it.
   *   - Position deletes every twentieth commit, and one equality delete.
   *   - The first four days compacted into one file each, of several row groups and pages: a
   *     `replace` snapshot, with a tag `before-compaction` on the one before it.
   *   - Partition statistics and a Puffin statistics file for the current snapshot; three files
-  *     no snapshot names — two old enough to be orphans, one in flight.
+  *     no snapshot names – two old enough to be orphans, one in flight.
   */
 object Lake:
 
@@ -136,7 +136,7 @@ object Lake:
       .withSortOrder(SortOrder.builderFor(schema).asc("event_ts").build())
       .withProperty(TableProperties.FORMAT_VERSION, "2")
       // As a streaming writer leaves a table no maintenance has run on: a manifest per commit,
-      // never merged — the shape `rewrite_manifests` exists for.
+      // never merged – the shape `rewrite_manifests` exists for.
       .withProperty(TableProperties.MANIFEST_MERGE_ENABLED, "false")
       .create()
     val pool = Executors.newFixedThreadPool(Runtime.getRuntime.availableProcessors.max(2))
@@ -173,7 +173,7 @@ object Lake:
     val day = s"event_ts_day=${start.plusDays(plan.day.toLong).toLocalDate.toString}"
     if table.spec.fields.size == 1 then day else s"$day/country=${plan.country}"
 
-  /** The rows of one planned file: what its index, day and country say, every time — with the
+  /** The rows of one planned file: what its index, day and country say, every time – with the
     * table's spec and schema as they were when it was written.
     */
   private def rows(schema: Schema, plan: Planned, byCountry: Boolean, withReferrer: Boolean): Iterator[Record] =

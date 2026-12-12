@@ -12,7 +12,7 @@ import scala.util.Using
   *
   * The JDK's case conversion does: under Turkish, `"PUFFIN".toLowerCase` is `puffın`, with a
   * dotless i, and a deletion vector's format is then one this build has no reader for. Labels
-  * change too — `nulls_fırst`, `optıonal`. Every conversion names `Locale.ROOT`; this reads the
+  * change too – `nulls_fırst`, `optıonal`. Every conversion names `Locale.ROOT`; this reads the
   * sources for one that does not, since a test running under Turkish would change the locale of
   * every suite running beside it.
   */

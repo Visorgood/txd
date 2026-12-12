@@ -32,7 +32,7 @@ import scala.util.matching.Regex
   *     scope: lakekeeper
   * }}}
   *
-  * A catalog is the properties its client takes, under Iceberg's own names — what a Spark or
+  * A catalog is the properties its client takes, under Iceberg's own names – what a Spark or
   * PyIceberg configuration already has, copied rather than translated (docs/architecture.md,
   * decision 4). A value may hold references, `${env:NAME}` and `${file:path}`, which are read
   * only for the catalog a command uses: a variable another catalog needs may be unset.
@@ -57,7 +57,7 @@ object CatalogsFile:
   val Name = "catalogs.yaml"
 
   /** Where the file is: `TXD_CONFIG` when set, else `txd/catalogs.yaml` under `XDG_CONFIG_HOME`,
-    * else under `~/.config` — on macOS too, as `gh`, `git` and most command-line tools do.
+    * else under `~/.config` – on macOS too, as `gh`, `git` and most command-line tools do.
     */
   def location(env: Map[String, String]): Path =
     env.get("TXD_CONFIG").filter(_.nonEmpty).map(Path.of(_)).getOrElse {
@@ -67,8 +67,8 @@ object CatalogsFile:
 
   private def home(env: Map[String, String]): Path = Path.of(env.getOrElse("HOME", System.getProperty("user.home")))
 
-  /** The file, if there is one. Its absence is not a failure — a location on the command line needs
-    * none — unless `TXD_CONFIG` names it: then it was meant to be there.
+  /** The file, if there is one. Its absence is not a failure – a location on the command line needs
+    * none – unless `TXD_CONFIG` names it: then it was meant to be there.
     */
   def load(env: Map[String, String]): Either[Failure, Option[CatalogsFile]] =
     val path = location(env)
@@ -87,7 +87,7 @@ object CatalogsFile:
     *
     * YAML is read as its node tree (`Compose`), not as Java objects: a value stays the text that
     * was written, and each node knows its line. What is accepted on top of plain YAML is little:
-    * two keys at the top, and under each catalog any keys at all — a nested map is joined into
+    * two keys at the top, and under each catalog any keys at all – a nested map is joined into
     * dotted keys, so `s3: {endpoint: …}` and `s3.endpoint: …` are the same property.
     *
     * `ValidatedNel` rather than `Either` because every problem is independent of the others: a
@@ -173,7 +173,7 @@ object CatalogsFile:
         case _ => Nil
     }
 
-  /** A map's entries in order — each key as text with its node, and the value's node — or what is
+  /** A map's entries in order – each key as text with its node, and the value's node – or what is
     * wrong with them: a key that is not text, or a merge key.
     */
   private def entries(node: MappingNode, where: String): ValidatedNel[String, List[(String, Node, Node)]] =
@@ -209,7 +209,7 @@ object CatalogsFile:
   private val Reference = """\$\{(env|file):([^}]*)\}""".r
 
   /** `ref` with its references read: `${env:NAME}` from the environment, `${file:path}` from a file,
-    * its trailing line break dropped — a key written by `echo` has one. Every reference that
+    * its trailing line break dropped – a key written by `echo` has one. Every reference that
     * cannot be read is reported, and none of their values is: they are secrets.
     */
   def expand(ref: CatalogRef, env: Map[String, String]): Either[Failure, CatalogRef] =

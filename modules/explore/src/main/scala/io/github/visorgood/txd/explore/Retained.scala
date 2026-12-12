@@ -14,7 +14,7 @@ import io.github.visorgood.txd.Source
   *
   * Two budgets, by what an answer cost to get. A walk through files leaves many cheap answers,
   * and they must not push out a storage listing or a partition index that took a minute. What an
-  * answer cost is measured — the loader times each fetch — not declared: nothing in a source
+  * answer cost is measured – the loader times each fetch – not declared: nothing in a source
   * says what it costs, and the same source is cheap on a laptop and slow over S3.
   *
   * What a selected or open node reads is never dropped: the panel on screen and every child in

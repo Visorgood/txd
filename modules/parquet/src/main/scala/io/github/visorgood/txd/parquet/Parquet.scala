@@ -22,10 +22,10 @@ import scala.util.Using
 
 /** The boundary with parquet-hadoop (R15), as the iceberg module's reads and `Decode` are with Iceberg.
   *
-  * Reads a Parquet file's footer — schema, row groups, column chunks and their statistics — into
+  * Reads a Parquet file's footer – schema, row groups, column chunks and their statistics – into
   * the values below. Only the footer: no page is read, so no codec is ever exercised. The file is
-  * read through the tool's [[Storage]], which the table format hands over — for an Iceberg table,
-  * the table's own `FileIO` — so whatever can read the table's metadata can read this; nothing
+  * read through the tool's [[Storage]], which the table format hands over – for an Iceberg table,
+  * the table's own `FileIO` – so whatever can read the table's metadata can read this; nothing
   * here knows about Hadoop paths, object stores or table formats.
   */
 object Parquet:
@@ -91,8 +91,8 @@ object Parquet:
     }
 
   /** A column's bounds across the file, from its chunks' statistics: merged by Parquet, by type,
-    * since the strings would not compare. Only when every chunk has some — a row group without
-    * them may hold values outside what the others say — and some value is not null.
+    * since the strings would not compare. Only when every chunk has some – a row group without
+    * them may hold values outside what the others say – and some value is not null.
     */
   private[parquet] def fileBounds(
       primitive: PrimitiveType,
@@ -108,8 +108,8 @@ object Parquet:
       .filter(_.hasNonNullValue)
       .map(merged => (merged.minAsString, merged.maxAsString))
 
-  /** One column chunk's page index (R15): where each page is and which rows it holds, and — when
-    * the writer wrote a column index too — each page's null count and bounds.
+  /** One column chunk's page index (R15): where each page is and which rows it holds, and – when
+    * the writer wrote a column index too – each page's null count and bounds.
     *
     * Two small reads at the locations the footer gives, and no page: the index sits between the
     * last row group and the footer, written there so a reader can skip pages without opening
@@ -187,7 +187,7 @@ object Parquet:
   /** The footer's own size, which parquet-hadoop parses but does not report.
     *
     * A Parquet file ends with the footer, then its length as four little-endian bytes, then the
-    * magic `PAR1` — `PARE` when the footer is encrypted. A wide table with many row groups can
+    * magic `PAR1` – `PARE` when the footer is encrypted. A wide table with many row groups can
     * carry a footer of megabytes, and every reader fetches it before anything else.
     */
   private def footerLength(storage: Storage, path: String, length: Long): Either[String, Long] =
@@ -239,7 +239,7 @@ object Parquet:
       valueCount = chunk.getValueCount,
       nullCount = statistics.filter(_.isNumNullsSet).map(_.getNumNulls),
       // The stringifier is Parquet's own and follows the logical type: a timestamp, a decimal
-      // with its scale, a UTF-8 string — or hex for bytes without one.
+      // with its scale, a UTF-8 string – or hex for bytes without one.
       min = statistics.filter(_.hasNonNullValue).map(_.minAsString),
       max = statistics.filter(_.hasNonNullValue).map(_.maxAsString),
       compressedSize = chunk.getTotalSize,
@@ -265,7 +265,7 @@ object Parquet:
     *
     * Parquet's `DelegatingSeekableInputStream` supplies every `read` and `readFully` on top of a
     * plain stream; only the position has to be delegated. The length is known already, so asking
-    * the store again — a HEAD request on S3 — is saved.
+    * the store again – a HEAD request on S3 – is saved.
     */
   private final class ParquetInput(storage: Storage, path: String, length: Long) extends InputFile:
     def getLength: Long = length
@@ -362,8 +362,8 @@ final case class ColumnChunkMeta(
     primitive: PrimitiveType
 ):
 
-  /** Data pages written both with the dictionary and without it: the dictionary filled up — it
-    * has a size limit — and the writer went on in plain encoding for the rest of the chunk.
+  /** Data pages written both with the dictionary and without it: the dictionary filled up – it
+    * has a size limit – and the writer went on in plain encoding for the rest of the chunk.
     * Unknown when the writer kept no encoding stats.
     */
   def dictionaryFallback: Option[Boolean] =
@@ -377,7 +377,7 @@ object ColumnChunkMeta:
   def isDictionary(encoding: String): Boolean = encoding == "PLAIN_DICTIONARY" || encoding == "RLE_DICTIONARY"
 
 /** One column chunk's page index. Either half may be missing: a writer can leave out the column
-  * index — the bounds — and keep the offset index, and older writers leave out both.
+  * index – the bounds – and keep the offset index, and older writers leave out both.
   */
 final case class PageIndex(
     hasOffsets: Boolean,

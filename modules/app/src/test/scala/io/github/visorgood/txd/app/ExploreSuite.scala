@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
-/** The real loop — fibers, queue, cancellation — over every real module, driven by a scripted
+/** The real loop – fibers, queue, cancellation – over every real module, driven by a scripted
   * screen instead of a person.
   *
   * The script waits for what a person would wait for: each step fires only once the state it
@@ -39,8 +39,8 @@ class ExploreSuite extends CatsEffectSuite:
 
   /** A screen that presses keys by script and keeps every state it was asked to draw. */
   private final class ScriptedScreen(keys: Queue[IO, Msg], script: Ref[IO, List[Step]]) extends Screen:
-    // A redraw every 20 ms as well, so a condition that turns true between messages — a thread
-    // being interrupted, say — is still seen without waiting for the next key or load.
+    // A redraw every 20 ms as well, so a condition that turns true between messages – a thread
+    // being interrupted, say – is still seen without waiting for the next key or load.
     def messages: Stream[IO, Msg] =
       Stream.fromQueueUnterminated(keys).merge(Stream.awakeEvery[IO](20.millis).as(Msg.Redraw))
     def draw(state: Explorer): IO[Unit] =
@@ -158,8 +158,8 @@ class ExploreSuite extends CatsEffectSuite:
         files <- state.loads.loaded(IcebergSource.Partition(opened, deKey))
         row <- files.files.find(_.name == "de.parquet")
       yield opened -> row
-    // Everything the file needs — its partition, its metrics, and what its format reads first,
-    // for Parquet its footer — has answered.
+    // Everything the file needs – its partition, its metrics, and what its format reads first,
+    // for Parquet its footer – has answered.
     def footerOf(state: Explorer) =
       de(state).exists { (opened, row) =>
         val needs = IcebergNode.ContentFile(opened, deKey, row.path).needs(state.loads)
@@ -237,11 +237,11 @@ class ExploreSuite extends CatsEffectSuite:
     def opening(state: Explorer) =
       state.loads(Opened(session(state), TableName.parse(clicksName))).contains(Loadable.Loading)
     val script = toClicks ++ List(
-      // Down again once `clicks` has begun to open — past the wait every load starts with — and
+      // Down again once `clicks` has begun to open – past the wait every load starts with – and
       // while it still is: the load is cancelled, `impressions` starts.
       Step(state => onTable(clicksName)(state) && opening(state) && started.get, Key.Down),
-      // Quit only once the interrupt has happened. Leaving would interrupt the load anyway — the
-      // supervisor cancels what is left — so waiting for it here is what proves it was `Cancel`.
+      // Quit only once the interrupt has happened. Leaving would interrupt the load anyway – the
+      // supervisor cancels what is left – so waiting for it here is what proves it was `Cancel`.
       Step(state => described(impressionsName)(state) && interrupted.get, Key.Quit)
     )
     explore(slow, script*).map { last =>
@@ -262,7 +262,7 @@ class ExploreSuite extends CatsEffectSuite:
       val script = toClicks :+ Step(state => onTable(clicksName)(state) && opening(state) && started.get, Key.Quit)
       for
         last <- explore(deaf, script*)
-        // The read, abandoned, ends once the catalog is closed — after `explore` has returned.
+        // The read, abandoned, ends once the catalog is closed – after `explore` has returned.
         _ <- IO.blocking(while !ended.get do Thread.sleep(10)).timeout(5.seconds)
       yield assert(!last.running)
   }

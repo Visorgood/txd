@@ -18,8 +18,8 @@ object ParquetFormat extends FileFormat:
   * key the explorer finds again from one frame to the next.
   *
   * What the table knows of the file, `hints`, is not part of that: in a second parameter list,
-  * which a case class leaves out of `equals` and `hashCode`. It is derived — every column with
-  * its counts and bounds, thousands in a wide table — and the file is part of every key below
+  * which a case class leaves out of `equals` and `hashCode`. It is derived – every column with
+  * its counts and bounds, thousands in a wide table – and the file is part of every key below
   * it: each look-up in the loads, each check whether a row group is open, would walk it.
   */
 final case class ParquetFile(storage: Storage, path: String, session: Session)(val hints: FileHints) extends File:

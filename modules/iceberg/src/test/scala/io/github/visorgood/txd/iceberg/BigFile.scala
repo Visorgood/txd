@@ -23,7 +23,7 @@ import scala.util.Using
   * sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigFile /tmp/widefile 256 8 2000"
   * }}}
   * writes `big.file` under the directory: one file of about that many MiB, in row groups of that
-  * many MiB, of `long` columns — eleven unless said — whose values do not compress, written by
+  * many MiB, of `long` columns – eleven unless said – whose values do not compress, written by
   * Iceberg's Parquet writer with its defaults otherwise: zstd, a page index, 1 MiB pages. The
   * table keeps metrics for every column, not only the first hundred, so a wide file is as wide
   * to the tool as it can be.

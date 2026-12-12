@@ -12,7 +12,7 @@ import java.time.{Instant, ZoneOffset}
   * handles any `Failure` handles a `Failure.TableNotFound` too, and the enum's cases have their
   * own types, so without this every call site would need an ascription.
   *
-  * Kept separate from the domain values so that a second output format — `--json` — becomes
+  * Kept separate from the domain values so that a second output format – `--json` – becomes
   * another interpreter of the same value, not a second set of functions.
   */
 trait Render[-A]:
@@ -25,7 +25,7 @@ object Render:
   /** Says how much `--limit` cut off, when it cut anything. */
   def limitNote(total: Int, limit: Int): Option[String] =
     Option.when(limit > 0 && total > limit)(
-      s"showing $limit of $total — raise --limit to see the rest"
+      s"showing $limit of $total – raise --limit to see the rest"
     )
 
   extension [A](value: A)(using render: Render[A]) def lines: List[String] = render.lines(value)
@@ -52,8 +52,8 @@ object Render:
   private[txd] def at(epochMs: Long): String = timestamp.format(Instant.ofEpochMilli(epochMs))
 
   private[txd] def count(value: Long): String =
-    // By hand, not `%,d`: the JDK's formatter takes the grouping from the locale — a dot in
-    // German — and is slow enough to show in a grid of a hundred thousand rows.
+    // By hand, not `%,d`: the JDK's formatter takes the grouping from the locale – a dot in
+    // German – and is slow enough to show in a grid of a hundred thousand rows.
     // The sign is taken off the text, not the number: `Long.MinValue.abs` is still negative.
     val digits = value.toString.stripPrefix("-")
     val grouped = digits.reverse.grouped(3).mkString(" ").reverse
@@ -67,7 +67,7 @@ object Render:
 
   /** Binary units, because that is what Iceberg's own size properties are counted in: the largest
     * that leaves at least one of it. Chosen by shifting, not by a logarithm, which is inexact at
-    * the boundaries; and one up where the tenth would round to 1024 — 1023.97 KiB is 1.0 MiB.
+    * the boundaries; and one up where the tenth would round to 1024 – 1023.97 KiB is 1.0 MiB.
     */
   private[txd] def bytes(value: Long): String =
     val units = Vector("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
@@ -97,7 +97,7 @@ object Render:
     def lines(entries: List[CatalogEntry]): List[String] =
       columns(entries.map(entry => List(entry.fullName, entry.kind)))
 
-  /** What went wrong, then what to do about it: two lines, as a rule — a configuration gets one per
+  /** What went wrong, then what to do about it: two lines, as a rule – a configuration gets one per
     * problem in it, so all of them are fixed in one go.
     */
   given failure: Render[Failure] = new Render[Failure]:

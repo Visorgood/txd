@@ -8,15 +8,15 @@ package io.github.visorgood.txd
 /** A catalog, as configured: the properties its client is opened with, and the name it has in
   * the catalogs file, when it came from there.
   *
-  * The shape every Iceberg client already takes — Spark's `spark.sql.catalog.<name>.*`,
-  * PyIceberg's `.pyiceberg.yaml` — and the one the catalogs file holds. Four keys mean something
+  * The shape every Iceberg client already takes – Spark's `spark.sql.catalog.<name>.*`,
+  * PyIceberg's `.pyiceberg.yaml` – and the one the catalogs file holds. Four keys mean something
   * to the tool: `type` names the connector, `uri` where a server is, `warehouse` which warehouse,
   * or which directory, and `access` how the catalog is asked for the table's files. Everything
   * else goes to the connector's client untouched: a token, an endpoint, a Nessie branch, a Glue
   * region. A map rather than fields, so a catalog with settings of its own needs no change here.
   *
   * The name is not a property: no client is told it. It is how a person calls the catalog, and
-  * how a suggested command reaches it again — `-c prod` carries its credentials, a URI does not.
+  * how a suggested command reaches it again – `-c prod` carries its credentials, a URI does not.
   */
 final case class CatalogRef(properties: Map[String, String], name: Option[String] = None):
 
@@ -74,8 +74,8 @@ object CatalogRef:
 
 /** A namespace: a path of levels, from the catalog's root.
   *
-  * Levels, not a dotted string: a level may itself hold a dot — Iceberg's REST protocol joins
-  * levels with the byte `0x1F`, not a dot — and catalogs differ in how deep they go: Hive and Glue
+  * Levels, not a dotted string: a level may itself hold a dot – Iceberg's REST protocol joins
+  * levels with the byte `0x1F`, not a dot – and catalogs differ in how deep they go: Hive and Glue
   * one level, Unity two, Iceberg any number, a table by path none.
   */
 final case class Namespace(levels: List[String]):
@@ -128,7 +128,7 @@ enum CatalogEntry:
     case NamespaceEntry(_) => "namespace"
     case TableEntry(_) => "table"
 
-/** A kind of catalog — a directory of tables, a REST server, … — and the factory for a
+/** A kind of catalog – a directory of tables, a REST server, … – and the factory for a
   * connection to one. JDBC's shape: a driver accepts a URL and connects to it.
   */
 trait CatalogConnector:

@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Keycloak for the test stand: a realm `iceberg` whose tokens live five minutes, a client scope
-# `lakekeeper` that puts Lakekeeper in a token's audience, and two machine clients — `txd` and
-# `pyiceberg` — that get tokens with client credentials. No token exchange: txd is to renew its
+# `lakekeeper` that puts Lakekeeper in a token's audience, and two machine clients – `txd` and
+# `pyiceberg` – that get tokens with client credentials. No token exchange: txd is to renew its
 # token without it, as against a Keycloak nobody configured for it.
 #
 # Run by compose.yaml's `keycloak-setup` once Keycloak answers; safe to run again, since it creates

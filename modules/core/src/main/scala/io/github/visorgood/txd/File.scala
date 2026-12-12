@@ -29,13 +29,13 @@ trait File:
   *
   *   - `columns`: what each column is called and typed in the table now. A file keeps the names
   *     and ids it was written with, and the table may have renamed a column since.
-  *   - `size`: the file's length, which the table's metadata records — so the store need not be
+  *   - `size`: the file's length, which the table's metadata records – so the store need not be
   *     asked for it.
-  *   - `properties`: anything else a format may need to read the file — encryption keys, say.
+  *   - `properties`: anything else a format may need to read the file – encryption keys, say.
   *   - `records`: how many rows the table says the file holds. With each column's counts and
   *     bounds, it is what a file format checks its own footer against: every table format keeps
-  *     such statistics per file — Iceberg in manifests, Delta in `add` actions, Hudi in its
-  *     metadata table — because planning prunes files by them.
+  *     such statistics per file – Iceberg in manifests, Delta in `add` actions, Hudi in its
+  *     metadata table – because planning prunes files by them.
   */
 final case class FileHints(
     columns: List[ColumnHint] = Nil,
@@ -58,7 +58,7 @@ final case class FileHints(
 object FileHints:
   val none: FileHints = FileHints()
 
-/** One column as the table knows it, with what a file may know it by — an id, a physical name —
+/** One column as the table knows it, with what a file may know it by – an id, a physical name –
   * and the statistics the table keeps for it in this file, each absent when the table keeps none.
   * Bounds are rendered by the table format, so they are shown beside the file's, not compared.
   */

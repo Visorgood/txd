@@ -79,7 +79,7 @@ class PanelsSuite extends munit.FunSuite:
   test("a file's columns show their metrics, and a dash where the metrics mode kept none") {
     val lines = text(files.fileTabs(path("us-late.parquet")), "Columns")
     val url = lines.find(_.trim.startsWith("4  url")).get
-    assertEquals(url.trim.split(" +").takeRight(2).toList, List("—", "—"), url)
+    assertEquals(url.trim.split(" +").takeRight(2).toList, List("–", "–"), url)
     val id = lines.find(_.trim.startsWith("1  id")).get
     assert(id.contains("2000") && id.contains("2299"), id)
   }
@@ -134,5 +134,5 @@ class PanelsSuite extends munit.FunSuite:
     val alone = PartitionFiles(eq.partition, Vector(eq))
     val named =
       text(IcebergPanels.file(files.index, alone, eq, None, Nil), "Applies to").find(_.contains("de.parquet")).get
-    assertEquals(named.trim.split(" +").toList, List("—", "—", "—", "de.parquet"))
+    assertEquals(named.trim.split(" +").toList, List("–", "–", "–", "de.parquet"))
   }

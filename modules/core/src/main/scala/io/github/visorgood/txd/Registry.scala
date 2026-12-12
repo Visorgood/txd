@@ -8,9 +8,9 @@ import scala.jdk.CollectionConverters.*
 /** Every implementation this build includes, one list per axis: what the composition root in
   * `app` builds.
   *
-  * Every axis is a strategy with one implementation per case, made by a factory method — a
+  * Every axis is a strategy with one implementation per case, made by a factory method – a
   * connector connects to a [[CatalogConnection]], a table format opens a [[TableReader]], a file
-  * format a [[File]], a provider a [[Storage]] — and looked up here. Nothing in `core` knows a
+  * format a [[File]], a provider a [[Storage]] – and looked up here. Nothing in `core` knows a
   * format, a catalog or a store by name: this module depends on no library that does.
   *
   * A value, passed down like any other. Nothing is discovered at runtime, so adding an
@@ -48,7 +48,7 @@ final case class Registry(
   * A class, not a case class: two sessions are the same only if they are the same object, which
   * is what lets loads and nodes hold one and still be compared as keys.
   *
-  * It owns the stores it opens, and closes them when it is closed — not the catalog, which was
+  * It owns the stores it opens, and closes them when it is closed – not the catalog, which was
   * opened before it and is closed after.
   */
 final class Session(val catalog: CatalogConnection, val registry: Registry) extends AutoCloseable:
@@ -78,7 +78,7 @@ final class Session(val catalog: CatalogConnection, val registry: Registry) exte
     }
 
   /** A store for a location, by its scheme, opened with the catalog's properties and the ones
-    * given — what the catalog vended for a table, its [[TableRef.properties]].
+    * given – what the catalog vended for a table, its [[TableRef.properties]].
     *
     * For a format whose library has no I/O of its own: Delta Kernel, Hudi, Paimon, a file read on
     * its own. Iceberg brings its `FileIO`, already holding whatever its catalog vended.

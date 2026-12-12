@@ -74,7 +74,7 @@ final case class Explorer(
 
   /** What the details pane shows for the selected node.
     *
-    * Built once for what it is drawn from — the node, and the answers of the loads it needs —
+    * Built once for what it is drawn from – the node, and the answers of the loads it needs –
     * not once per state: a key that only scrolls makes a new state, another load answering
     * makes new loads, and neither changes this panel. The last few are kept, so going back to a
     * node does not build its panel again.
@@ -117,7 +117,7 @@ final class PanelMemo:
   override def toString: String = "PanelMemo"
 
 /** What a panel is drawn from: a node, and how each load it reads stands. Two are the same when
-  * the node is, and every answer is the very same object — compared by identity, since an
+  * the node is, and every answer is the very same object – compared by identity, since an
   * answer can be a table's every partition.
   */
 private[explore] final case class PanelKey(node: Node, reads: List[Option[Loadable[Any]]]):
@@ -138,8 +138,8 @@ object Explorer:
     val empty = Explorer(root, Loads.empty, Set(root), root, None, 0, running = true)
     ensureLoaded(empty, empty.needs(root))
 
-  /** The next state, and the loads it asks for. After a key or an answer — what can change what
-    * is on screen — answers nothing there reads are dropped past their budget: see [[Retained]].
+  /** The next state, and the loads it asks for. After a key or an answer – what can change what
+    * is on screen – answers nothing there reads are dropped past their budget: see [[Retained]].
     */
   def update(state: Explorer, msg: Msg): (Explorer, List[Cmd]) =
     val (next, cmds) = step(state, msg)
@@ -289,8 +289,8 @@ object Explorer:
   /** Moves the selection, starting what the new node needs and cancelling what nothing needs.
     *
     * A load is still needed while the selected node draws from it or an open node lists its
-    * children from it. A source that is not cancellable — a listing, which also builds the tree
-    * — is left to finish.
+    * children from it. A source that is not cancellable – a listing, which also builds the tree
+    * – is left to finish.
     */
   private def select(state: Explorer, node: Node): (Explorer, List[Cmd]) =
     if node == state.selected then (state, Nil)
@@ -305,7 +305,7 @@ object Explorer:
   /** Forgets the failures among `sources`, so that asking for them again reads them again.
     *
     * Called when the user goes to a node, not when another load answers: a failure may have
-    * been a moment's — a timeout, a 503 — and going back to it is the retry. Asked again on
+    * been a moment's – a timeout, a 503 – and going back to it is the retry. Asked again on
     * every answer, a source that keeps failing would be read in a loop.
     */
   private def retrying(state: Explorer, sources: List[Source[?]]): Explorer =
@@ -313,8 +313,8 @@ object Explorer:
     if failed.isEmpty then state
     else state.copy(loads = failed.foldLeft(state.loads)(_.removed(_)), retained = state.retained.removed(failed))
 
-  /** Reads again what the selected node reads, answered or failed — on a table, the table itself,
-    * as its catalog has it now — and closes what was open below it, which may not be there any
+  /** Reads again what the selected node reads, answered or failed – on a table, the table itself,
+    * as its catalog has it now – and closes what was open below it, which may not be there any
     * more. A load still on its way is left to answer.
     */
   private def reload(state: Explorer): (Explorer, List[Cmd]) =
@@ -342,7 +342,7 @@ object Explorer:
     else state.children(node).foldLeft(Set(node))((open, child) => open ++ openBelow(state, child))
 
   /** The scroll kept within the panel: an answer, or a node opened, can shorten the panel under
-    * it — a tab that read a hundred lines now says it is loading. Found by a random walk
+    * it – a tab that read a hundred lines now says it is loading. Found by a random walk
     * (`ExplorerProperties`): the frame clamped it as it drew, but the next ↑ moved nothing.
     */
   private def within(state: Explorer): Explorer =

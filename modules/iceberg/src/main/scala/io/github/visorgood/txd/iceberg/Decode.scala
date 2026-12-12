@@ -126,7 +126,7 @@ private[iceberg] object Decode:
   def partition(context: TableContext, spec: PartitionSpec, tuple: StructLike): (PartitionKey, List[PartitionValue]) =
     key(spec, tuple) -> values(context, spec, tuple)
 
-  /** A partition's key: its spec, and its values copied out of the struct — a reader reuses the
+  /** A partition's key: its spec, and its values copied out of the struct – a reader reuses the
     * one it hands out for the next file, strings as Avro's mutable `Utf8` included.
     */
   def key(spec: PartitionSpec, tuple: StructLike): PartitionKey =
@@ -248,7 +248,7 @@ private[iceberg] object Decode:
       schema.identifierFieldNames.asScala.toList.sorted
     )
 
-  /** A spec as values, its source columns named by `nameOf` — every schema's names, so a column
+  /** A spec as values, its source columns named by `nameOf` – every schema's names, so a column
     * dropped since is still named.
     */
   def spec(spec: PartitionSpec, nameOf: Int => String): TableSpec =
@@ -295,8 +295,8 @@ private[iceberg] object Decode:
 
   /** A bound as Iceberg prints a value of its type: timestamps as timestamps, binary as base64.
     *
-    * Falls back to the size for a type whose bounds are not single values — a `variant`'s are a
-    * serialized map of its own — rather than failing the whole file over one cell.
+    * Falls back to the size for a type whose bounds are not single values – a `variant`'s are a
+    * serialized map of its own – rather than failing the whole file over one cell.
     */
   def human(fieldType: Type, buffer: ByteBuffer): String =
     Try(

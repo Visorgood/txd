@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicReference
   *
   * Memoization for drawing: a frame asks for the same panel, and the same laid-out tab, as the
   * frame before it until a key or a load changes it, and going back to a node asks for one it
-  * asked for a moment ago. `same` says when two keys are the same question — by identity, for a
+  * asked for a moment ago. `same` says when two keys are the same question – by identity, for a
   * value too big to compare.
   *
   * Shared by whichever thread asks, so the entries are swapped whole: two threads asking at once

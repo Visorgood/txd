@@ -10,7 +10,7 @@ package io.github.visorgood.txd
   * What a [[CatalogConnection]] resolves a name to, and what a [[TableFormat]] opens: the seam
   * between the two axes, as [[CatalogRef]] is the way into the first.
   *
-  * Either the table is somewhere — a name, a format, a location — and its format opens it from
+  * Either the table is somewhere – a name, a format, a location – and its format opens it from
   * there; or its catalog has already opened it, as an Iceberg catalog loads the table it
   * resolves, and the reference hands that over itself ([[preopened]]). No format has to ask which
   * kind of reference it was given.

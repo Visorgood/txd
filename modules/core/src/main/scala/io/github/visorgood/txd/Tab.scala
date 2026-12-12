@@ -5,9 +5,9 @@ package io.github.visorgood.txd
 
 /** What a panel shows, as values: tabs of sections of cells, each cell with a tone.
   *
-  * The contract by which a format says how its own things look — only Iceberg knows what a
+  * The contract by which a format says how its own things look – only Iceberg knows what a
   * snapshot is worth showing, only Parquet what a row group is. Values, not a UI: a tone says
-  * what a piece of text *is* — a heading, a type, a path, a bad sign — and the screen alone
+  * what a piece of text *is* – a heading, a type, a path, a bad sign – and the screen alone
   * decides which colour that is, so a panel can be checked as plain text. How a tab is laid out
   * at a given width is `explore`'s business, not this module's.
   */
@@ -47,7 +47,7 @@ object Fact:
 final case class Cell(text: String, tone: Tone = Tone.Plain)
 
 object Cell:
-  val Dash: Cell = Cell("—", Tone.Dim)
+  val Dash: Cell = Cell("–", Tone.Dim)
 
   def number(value: Long): Cell = Cell(Render.count(value), Tone.Number)
   def bytes(value: Long): Cell = Cell(Render.bytes(value), Tone.Number)
@@ -71,7 +71,7 @@ enum Align:
 
 /** Which end of a value to give up when its column has to shrink.
   *
-  * A path keeps its end — the file name is what tells files apart — and anything else keeps its
+  * A path keeps its end – the file name is what tells files apart – and anything else keeps its
   * start. A column that does not shrink is never cut: numbers and ids are useless half-shown.
   */
 enum Shrink:

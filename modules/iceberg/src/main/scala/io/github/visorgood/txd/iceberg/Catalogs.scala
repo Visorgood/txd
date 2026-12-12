@@ -72,8 +72,8 @@ object RestConnector extends IcebergConnector:
 /** How a REST catalog lets the client in: one of the managers Iceberg 1.12 has behind
   * `rest.auth.type`.
   *
-  * Chosen the way Iceberg itself chooses when `rest.auth.type` is not set — a `credential` or a
-  * `token` means OAuth2, nothing means none — so a configuration that works in Spark or PyIceberg
+  * Chosen the way Iceberg itself chooses when `rest.auth.type` is not set – a `credential` or a
+  * `token` means OAuth2, nothing means none – so a configuration that works in Spark or PyIceberg
   * works here unchanged. What a strategy adds is the type, said out loud, and the one default
   * Iceberg gets wrong for most servers ([[ClientCredentials]]). The rest of the work is Iceberg's:
   * a strategy only names what to send.
@@ -94,12 +94,12 @@ enum RestAuth(val name: String) extends CatalogAuth:
     */
   case BearerToken extends RestAuth(AuthProperties.AUTH_TYPE_OAUTH2)
 
-  /** OAuth2 client credentials — `credential` is `client_id:client_secret` — exchanged at
+  /** OAuth2 client credentials – `credential` is `client_id:client_secret` – exchanged at
     * `oauth2-server-uri` for a token, which Iceberg renews before it expires.
     *
     * Renewed by asking for a new one with the same credentials. Iceberg's default is token exchange
-    * (RFC 8693) instead, which most identity providers do not allow a client unless told to —
-    * Keycloak among them — and then the session dies with its first token, minutes in. So this
+    * (RFC 8693) instead, which most identity providers do not allow a client unless told to –
+    * Keycloak among them – and then the session dies with its first token, minutes in. So this
     * strategy turns exchange off; `-p token-exchange-enabled=true` turns it back on.
     */
   case ClientCredentials extends RestAuth(AuthProperties.AUTH_TYPE_OAUTH2)
@@ -148,8 +148,8 @@ object RestAuth:
   *
   * A catalog serves metadata; manifests and data files are read by the client, straight from
   * object storage, with credentials from somewhere. The REST spec lets the client ask the catalog
-  * to arrange that, through the `X-Iceberg-Access-Delegation` header — keys vended with each
-  * table, or every request signed by the catalog — or the client brings keys of its own and asks
+  * to arrange that, through the `X-Iceberg-Access-Delegation` header – keys vended with each
+  * table, or every request signed by the catalog – or the client brings keys of its own and asks
   * for nothing. Remote signing is not built yet (docs/architecture.md, decision 4).
   */
 enum RestAccess(val name: String) extends AccessDelegation:
@@ -160,7 +160,7 @@ enum RestAccess(val name: String) extends AccessDelegation:
     * Lakekeeper vends if the warehouse can mint keys and signs if not; other catalogs may vend
     * nothing. Asking makes the choice ours, and the same against every catalog.
     *
-    * Keys expire — Lakekeeper's after an hour, by default. Where the catalog sends, with the keys,
+    * Keys expire – Lakekeeper's after an hour, by default. Where the catalog sends, with the keys,
     * when they expire and the route that renews them (`s3.session-token-expires-at-ms`,
     * `client.refresh-credentials-endpoint`: Lakekeeper since 0.11, Polaris), Iceberg's S3 client
     * asks that route for new ones before they do, authenticated as the catalog is. Where it does
@@ -169,10 +169,10 @@ enum RestAccess(val name: String) extends AccessDelegation:
     */
   case VendedCredentials extends RestAccess("vended-credentials")
 
-  /** The client's own keys — the AWS SDK's default chain, or `s3.access-key-id` and the rest in the
-    * properties — and no header. For a catalog that vends nothing: Glue's REST endpoint without
-    * Lake Formation, Nessie, a Polaris catalog without vending. A catalog that vends unasked —
-    * Lakekeeper does — is not stopped by this: Iceberg uses the keys a table comes with first.
+  /** The client's own keys – the AWS SDK's default chain, or `s3.access-key-id` and the rest in the
+    * properties – and no header. For a catalog that vends nothing: Glue's REST endpoint without
+    * Lake Formation, Nessie, a Polaris catalog without vending. A catalog that vends unasked –
+    * Lakekeeper does – is not stopped by this: Iceberg uses the keys a table comes with first.
     */
   case ClientKeys extends RestAccess("client-keys")
 
@@ -200,8 +200,8 @@ final class IcebergConnection(val ref: CatalogRef, val client: Iceberg.Client) e
 
 /** An Iceberg table as its catalog loaded it, kept so that opening it does not ask again.
   *
-  * Only an Iceberg catalog makes one. A catalog that serves several formats — Unity, Glue, a
-  * path with no catalog — will hand over a metadata location instead, and [[IcebergFormat]] will
+  * Only an Iceberg catalog makes one. A catalog that serves several formats – Unity, Glue, a
+  * path with no catalog – will hand over a metadata location instead, and [[IcebergFormat]] will
   * load the table from that itself.
   */
 final case class IcebergTableRef(name: TableName, table: Table) extends TableRef:

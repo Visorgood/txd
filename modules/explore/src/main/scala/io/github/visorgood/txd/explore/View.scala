@@ -95,7 +95,7 @@ object View:
   /** Natural widths, then shrunk from the widest shrinkable column down until the grid fits.
     *
     * Taking from the widest first evens the shrinkable columns out rather than starving one,
-    * which keeps two long columns — a path and a value, say — both partly readable.
+    * which keeps two long columns – a path and a value, say – both partly readable.
     */
   private[txd] def columnWidths(columns: List[Column], rows: List[List[Cell]], width: Int): List[Int] =
     // One pass over the rows, not one per column: a grid can have a hundred thousand.
@@ -130,7 +130,7 @@ object View:
         case Shrink.KeepStart => text.take(width - 1) + "…"
         case Shrink.KeepEnd => "…" + text.takeRight(width - 1)
 
-  /** A line too wide for the pane gives up the end of its last run — or the start, for a path. */
+  /** A line too wide for the pane gives up the end of its last run – or the start, for a path. */
   private def fit(line: Line, width: Int): Line =
     val length = line.map(_.text.length).sum
     if length <= width || line.isEmpty then line

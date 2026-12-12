@@ -9,7 +9,7 @@ not invented ahead of time.
 
 ## Project
 
-`txd` — table exploration & diagnostics — is a CLI for inspecting, diagnosing and maintaining
+`txd` – table exploration & diagnostics – is a CLI for inspecting, diagnosing and maintaining
 Apache Iceberg tables.
 
 **Renamed from `iceberg-doctor` on 2026-12-11.** The ASF trademark policy does not allow Apache
@@ -17,44 +17,44 @@ product names inside a third-party product's name, so "Iceberg" cannot be in our
 descriptions only, as what the tool works with. Commits before that date use the old name, and
 the root package was `io.github.visorgood.icebergdoctor`.
 
-**Current status: a working read path, and a TUI over it.** Four commands are implemented —
-`ls` (`R1`/`R2`), `describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) — over `HadoopCatalog`
+**Current status: a working read path, and a TUI over it.** Four commands are implemented –
+`ls` (`R1`/`R2`), `describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) – over `HadoopCatalog`
 and REST catalogs, and no more are planned for now: **the read path grows in `explore`**
 (`docs/architecture.md`, decision 11). `explore` walks the same reads interactively and goes
 below `metadata.json`: the live files of the current snapshot with their metrics and the deletes
 that apply to them (`R6`), grouped into partitions (`R7`); each snapshot with the files it
 changed (`R12` for one commit); the manifests; what `metadata.json` keeps of the past; the
-location against the metadata — orphans and missing files (`R16`, a report); and a Parquet file's
+location against the metadata – orphans and missing files (`R16`, a report); and a Parquet file's
 footer down to the page index, checked against what the table records (`R15`). Every command takes
-a table by path instead of a catalog — its directory or a metadata file, local or in S3 (`R13`,
+a table by path instead of a catalog – its directory or a metadata file, local or in S3 (`R13`,
 decision 12). A table of a million files is explored without holding them: partitions are summed,
 a partition's files and a file's metrics are read when selected, and the TUI draws only what is
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
 (decision 7), so a format writes them once. Catalogs are named once in
 `~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
 REST catalog asks for. A release is a tag (`docs/releasing.md`). 366 tests.
-Everything else in `docs/roadmap.md` is still unbuilt — check before referring to a module.
+Everything else in `docs/roadmap.md` is still unbuilt – check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
 `modules/<name>/src/`: one per family of dependencies, and `explore` for the TUI's runtime.
 Dependencies point one way: `core` ← the implementations ← `app`, and `core` ← `explore` ← `app`.
-No implementation depends on another, nor on `explore` — except in its tests, which walk its tree
+No implementation depends on another, nor on `explore` – except in its tests, which walk its tree
 and read its panels as text.
 
 | Module | Package | What lives there |
 |---|---|---|
 | `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`; `Path.scala`, the catalog that is one table found by path (`PathConnector`, R13). `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
 | `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure, a line at a time on demand; `View.text`, a panel as the CLI prints it), `Last.scala` (the memo of the last few answers, which keeps a frame from rebuilding a panel). No TamboUI. |
-| `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs — over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces — the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors; `RestAuth` and `RestAccess`, the REST strategies, chosen from a reference's properties), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
+| `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs – over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces – the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors; `RestAuth` and `RestAccess`, the REST strategies, chosen from a reference's properties), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `aws` | `….txd.aws` | `AwsFailures.scala`; `S3Storage.scala`, the S3 `StorageProvider` over `S3FileIO`, for a table by path; the AWS SDK and iceberg-aws. |
 | `app` | `….txd.app` | `Main.scala` (resolves the catalog the command line names, then runs), `Cli.scala` (`Target`: a location or a name; `Invocation[C]`, mapped from a `Target` to a `CatalogRef`), `CatalogsFile.scala` (the catalogs file: YAML's node tree into catalogs, every problem at once, references read for the one used), `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
 
 **A production catalog: credentials, built (decision 4).** A catalog is named once in the
 catalogs file (`CatalogsFile`, in `app`) and its secrets are references there. In `iceberg`,
-`RestConnector` chooses two strategies from a reference's properties: `RestAuth` (`CatalogAuth`) —
-none, basic, a bearer token, OAuth2 client credentials, SigV4 — and `RestAccess`
-(`AccessDelegation`) — vended credentials, which Iceberg renews where the catalog says how, or the
+`RestConnector` chooses two strategies from a reference's properties: `RestAuth` (`CatalogAuth`) –
+none, basic, a bearer token, OAuth2 client credentials, SigV4 – and `RestAccess`
+(`AccessDelegation`) – vended credentials, which Iceberg renews where the catalog says how, or the
 client's own keys. Each names what it is missing before a request is sent. Still to come: remote
 signing, AWS SSO profiles, and what partial permissions look like. Without a catalog, a table is
 read by path (`R13`): `PathConnector` comes before `HadoopCatalog`, and S3 is then reached with
@@ -87,7 +87,7 @@ development machine and must not be selected.
 ```bash
 sbt compile            # compile every module
 sbt core/compile       # one module: core, explore, iceberg, parquet, aws, app
-sbt test               # run AFFECTED tests only — sbt 2 delegates this to testQuick
+sbt test               # run AFFECTED tests only – sbt 2 delegates this to testQuick
 sbt "testOnly *"       # run every test, in every module
 sbt "iceberg/testOnly *"  # every test of one module
 sbt "run ls /tmp/wh"   # run the application (the root delegates to app/run)
@@ -99,32 +99,32 @@ sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 1000
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigFile /tmp/bigfile 2048 16"  # one real 2 GiB Parquet file, 16 MiB row groups
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Lake /tmp/wh 20000"  # lake.pageviews into the warehouse: 20 000 real files, three months of history
 sbt "app/Test/runMain io.github.visorgood.txd.app.ScaleBench /tmp/big/big/events"  # what exploring it costs; any table
-sbt dependencyUpdates  # dependency versions vs the repositories — plugins are NOT covered
+sbt dependencyUpdates  # dependency versions vs the repositories – plugins are NOT covered
 sbt scalafmtAll        # format every module's sources (build.sbt is excluded on purpose)
-sbt scalafmtCheckAll   # fail instead of rewriting — for CI
+sbt scalafmtCheckAll   # fail instead of rewriting – for CI
 ```
 
 ## Design documents
 
-- `README.md` — the product page: what txd is, install, a quick start, screenshots
+- `README.md` – the product page: what txd is, install, a quick start, screenshots
   (`docs/images/`, rendered from `explore` running in tmux by `docs/images/render.py`). Kept short;
   detail goes to `docs/`.
-- `docs/usage.md` — the user's guide to what exists: naming a catalog, the catalogs file and
+- `docs/usage.md` – the user's guide to what exists: naming a catalog, the catalogs file and
   authentication, `explore`'s tree and keys, the commands, errors, limits.
-- `docs/roadmap.md` — personas, use cases (`R1`–`R18`, `W1`–`W10`), cross-cutting requirements,
+- `docs/roadmap.md` – personas, use cases (`R1`-`R18`, `W1`-`W10`), cross-cutting requirements,
   non-goals, the plan, and what is watched in the ecosystem.
-- `docs/model.md` — the conceptual model: entities, attributes, actions, and the seam between
+- `docs/model.md` – the conceptual model: entities, attributes, actions, and the seam between
   the catalog plane and the table plane.
-- `docs/diagnostics.md` — design of `diagnose` (`R9`).
-- `docs/cli.md` — the command surface planned for scripts, and its output shapes. Read commands
+- `docs/diagnostics.md` – design of `diagnose` (`R9`).
+- `docs/cli.md` – the command surface planned for scripts, and its output shapes. Read commands
   are named after Iceberg's metadata tables; write commands after Iceberg's operations.
-- `docs/tui.md` — `explore`: why a TUI, why TamboUI and only its immediate mode, the libraries
+- `docs/tui.md` – `explore`: why a TUI, why TamboUI and only its immediate mode, the libraries
   that were weighed, the rules the event loop keeps, how loads are keyed and panels are built.
-- `docs/releasing.md` — a release is a tag: what the workflow does, the version from git, the
+- `docs/releasing.md` – a release is a tag: what the workflow does, the version from git, the
   Homebrew formula and the tap, what to do when a release fails.
-- `dev/lakekeeper-aws/README.md` — a test stand on AWS: Lakekeeper behind Keycloak on one EC2
+- `dev/lakekeeper-aws/README.md` – a test stand on AWS: Lakekeeper behind Keycloak on one EC2
   instance, tables in S3 written by PyIceberg, and the checks to run on it with `txd`.
-- `docs/architecture.md` — the axes the tool varies along (catalog, table format, file format,
+- `docs/architecture.md` – the axes the tool varies along (catalog, table format, file format,
   storage, scale), the seams between them, and the decisions that shape them; read before
   adding a format, a store or a catalog.
 
@@ -141,7 +141,7 @@ Decided in principle, not yet implemented. Treat as direction, not as fact on di
   removed again on 2026-09-06: for listing a catalog it bought `Resource` over
   `scala.util.Using`, `traverse_` over `foreach` and an `IO.blocking` that guarded nothing,
   while making the code harder to read. Because learning is the point, applying a tool before
-  the problem it solves exists is worse than not applying it — the tool becomes ritual instead
+  the problem it solves exists is worse than not applying it – the tool becomes ritual instead
   of a decision. Concrete triggers to bring it back: `parTraverseN` with a `Semaphore` when
   `R6`/`R7` read hundreds of manifests against object storage; `Resource` when catalog, FileIO
   and an HTTP client have to nest; cancellation when a scan needs a timeout; `fs2` when a
@@ -157,7 +157,7 @@ Decided in principle, not yet implemented. Treat as direction, not as fact on di
 ### Design constraints
 
 **Generalised to every table format** (`docs/architecture.md`, decided 2026-12-11): each format
-is modelled, shown and named in its own terms — nothing is translated into another format's —
+is modelled, shown and named in its own terms – nothing is translated into another format's –
 and the axes (catalog, table format, file format, storage) are traits with one implementation per
 case, wired in `app`'s `Modules`. The skeleton landed the same day. The constraints below describe
 Iceberg, the one format implemented; read "Iceberg" in them as "the format at hand".
@@ -167,31 +167,31 @@ Iceberg, the one format implemented; read "Iceberg" in them as "the format at ha
   `metadata_log_entries`); write commands take the names of its stored procedures
   (`expire_snapshots`, `rewrite_data_files`, `rewrite_manifests`, `rollback_to_snapshot`,
   `fast_forward`). Canonical spelling is Iceberg's `snake_case`, with `kebab-case` accepted as an
-  alias. No friendlier synonyms — an alias has to be explained, translated in every remedy, and
+  alias. No friendlier synonyms – an alias has to be explained, translated in every remedy, and
   remembered as a second name. Only `catalogs`, `ls`, `describe`, `properties`, `commits`,
   `diagnose` and `diff` have no Iceberg counterpart; the last three are derived and say so.
-- **Do not build a vocabulary on top of Iceberg's.** Users work in Iceberg's own terms —
+- **Do not build a vocabulary on top of Iceberg's.** Users work in Iceberg's own terms –
   snapshots, manifests, data files, partition specs, sort orders, refs, and table properties by
   their real names. The tool navigates and measures; it does not rename or reinterpret. Before
   introducing any new noun, check whether Iceberg already has one. `docs/diagnostics.md` lists
   the three exceptions and the bar for a fourth.
 - **`diagnose` (`R9`) ships conformance checks only** in the first versions: does the table match
   the thresholds it declares in its own properties. Every threshold is either a table property or
-  Iceberg's documented default, and each finding says which. Policy and sanity checks — anything
-  where the threshold is the tool's or the user's opinion — are deferred. See
+  Iceberg's documented default, and each finding says which. Policy and sanity checks – anything
+  where the threshold is the tool's or the user's opinion – are deferred. See
   `docs/diagnostics.md`.
 
 Decided 2026-09-06 while reviewing which ecosystem technologies to adopt. All three cost nothing
 now and prevent a refactor later.
 
 - **`FileFormat` is an open set**, never a closed `parquet | orc | avro`. Iceberg 1.11.0 shipped
-  the File Format API, which makes formats pluggable — Vortex and Lance are queued behind it.
+  the File Format API, which makes formats pluggable – Vortex and Lance are queued behind it.
   Keep format-specific work (`R15`) in a module of its own, not a branch in the core: `FileFormat`
   is the trait, and `parquet` the first module behind it.
 - **Output format is a pluggable codec**, not a `--json` flag branching inside each command.
   NDJSON ships first; Parquet and Arrow IPC become leaves added later.
 - **Catalogs are modelled by capability, not assumed uniform.** The REST spec standardises the
-  wire protocol — namespaces, commits, credential vending — but not RBAC, masking, lineage or
+  wire protocol – namespaces, commits, credential vending – but not RBAC, masking, lineage or
   federation. Ask what a catalog supports (nested namespaces, views, credential vending,
   server-side scan planning); do not assume.
 
@@ -209,7 +209,7 @@ speed is not.** This changes what good help looks like here:
 - Do not reach for a library that hides a mechanism worth understanding. Hand-writing the
   wrapper, the parser or the renderer is often the point.
 - Prefer showing why a decision is made over asserting what to do.
-- Leave the mechanical steps — `git commit`, project scaffolding, IDE setup — to the author.
+- Leave the mechanical steps – `git commit`, project scaffolding, IDE setup – to the author.
   Prepare the change and hand over the command.
 
 ## Conventions
@@ -223,7 +223,7 @@ Not yet established. To be filled in as decisions are made:
   what it does: `CatalogConnection` (JDBC's `Driver.connect` → `Connection`), `TableReader`,
   `File`, `Storage`. An implementation is prefixed with its format or library:
   `IcebergConnection`, `IcebergTableRef`, `IcebergTable`, `ParquetFile`. `core` takes no name a
-  wrapped library uses for something else — Iceberg's `Table` and `Catalog` stay Iceberg's — but
+  wrapped library uses for something else – Iceberg's `Table` and `Catalog` stay Iceberg's – but
   does take a library's name for the same thing: `SeekableInputStream`, `FileInfo` and
   `ContentFile` are Iceberg's.
 - Test framework – **`munit` 1.3.6**, plain `FunSuite` and `FunFixture`; `munit-cats-effect`
@@ -231,8 +231,8 @@ Not yet established. To be filled in as decisions are made:
 - Tests live in the module that owns what they test. `core`'s tests define `Toy`: a catalog, a
   table format and a file format with no library behind them, and `explore`'s test the explorer
   on those seams alone. `iceberg`'s build the fixture warehouse (`Warehouse`) and serve it over HTTP
-  (`RestCatalog`); `parquet`'s write their own file with parquet-hadoop. What needs two modules —
-  Iceberg's files read as Parquet, the whole CLI, `explore` end to end, S3 — is tested in `app`,
+  (`RestCatalog`); `parquet`'s write their own file with parquet-hadoop. What needs two modules –
+  Iceberg's files read as Parquet, the whole CLI, `explore` end to end, S3 – is tested in `app`,
   which sees every module's tests through `test->test`.
 - Code style / formatting – **`scalafmt`**, configured in `.scalafmt.conf`: `maxColumn = 120`,
   `align.preset = none`, scaladoc never re-wrapped, and `.sbt` files excluded so `build.sbt`
@@ -253,8 +253,8 @@ Not yet established. To be filled in as decisions are made:
   contents of `NOTICE`; a file without one carries no attribution when copied on its own. Keep
   the year at 2026, the year of first publication; do not bump it per edit.
 
-When referring to functionality, use the use-case IDs from `docs/roadmap.md` (`R1`–`R18` for read path,
-`W1`–`W10` for write path). They are stable identifiers and are used in issues and design notes.
+When referring to functionality, use the use-case IDs from `docs/roadmap.md` (`R1`-`R18` for read path,
+`W1`-`W10` for write path). They are stable identifiers and are used in issues and design notes.
 
 ## Gotchas
 
@@ -266,12 +266,12 @@ Things that have already cost time, or will.
   `ManifestEvaluator`, entries matched with a `PartitionSet`, read in the table's worker pool with
   `invokeAll`, so an interrupt cancels the rest), `PartitionReads.metrics` (one file, from its
   manifest). Tests that
-  want every file at once use `Gathered`, in iceberg's tests — the tool itself never does.
+  want every file at once use `Gathered`, in iceberg's tests – the tool itself never does.
   `ManifestReader.select` takes `data_file` field names; leaving the metrics out is what makes a
   read cheap. A reader reuses the partition struct it hands out: copy values out of it
   (`PartitionTuple`), `Utf8` included. A partition is keyed by spec id and those values
   (`PartitionKey`), never by `partitionToPath`: a path spells a null and the string `"null"` alike.
-- **A file node's identity is its storage, path and session — never its hints.**
+- **A file node's identity is its storage, path and session – never its hints.**
   `ParquetFile(storage, path, session)(hints)`: a case class leaves a second parameter list out
   of `equals` and `hashCode`. With the hints in, a node under a file of 2 000 columns hashed every
   column's metrics on each key press (275 ms, against 2.4 ms), and a footer read for the table
@@ -282,13 +282,13 @@ Things that have already cost time, or will.
   a label that reads a load of its own loses that detail once the load is dropped.
 - **A panel is kept for what it reads**, by identity: the node, and how each source in its
   `needs` and `feeds` stands (`PanelKey`). A node whose title or tabs read a source it does not
-  name there shows a stale panel — the one rule that keeps the memo right. The memo
+  name there shows a stale panel – the one rule that keeps the memo right. The memo
   (`PanelMemo`) is carried in the state and shared by its copies; it compares by identity, so
   two states of one exploration are equal when their other fields are. The tabs a screen lays out
   are kept by the screen (`Tui.Kept`), not by a global.
 - **Every cancellable load waits `Explore.Settle` (120 ms) before it reads.** A test that wants a
   load to be cancelled mid-read has to wait until the read has started, not only until the load
-  is `Loading` — `ExploreSuite`'s slow catalog says when it has.
+  is `Loading` – `ExploreSuite`'s slow catalog says when it has.
 - **Hadoop's local file system starts a process per file it lists** (`ls -ld`, for permissions,
   without Hadoop's native library): 77 s to list `lake.pageviews` through `HadoopFileIO`, 3 s
   through `java.nio`. So `IcebergTable.storage` reads local paths with `LocalStorage` whatever
@@ -298,7 +298,7 @@ Things that have already cost time, or will.
   `toUpperCase`**: under Turkish, `PUFFIN` lowers to `puffın`, and deletion vectors have no
   reader. Every conversion names `Locale.ROOT`; `LocaleSuite` reads the sources for one that
   does not.
-- **Whoever opens a `Storage` closes it.** A store may hold a client — S3's has a connection
+- **Whoever opens a `Storage` closes it.** A store may hold a client – S3's has a connection
   pool. `Session.storage` opens one per provider and properties and closes them with the
   session; a connector that opens one to look at a location closes it after. A table's own
   `FileIO` belongs to its catalog: `FileIOStorage` never closes it.
@@ -323,7 +323,7 @@ Things that have already cost time, or will.
   Recipes found online that reference the old path are for sbt 1.
 - **`sbt test` does not run every test.** In sbt 2 it delegates to `testQuick`, which runs only
   what changed since the last run, and its record lives in the shared cache under
-  `~/Library/Caches/sbt/v2/` — so it survives `clean`. A suite that is already green is simply
+  `~/Library/Caches/sbt/v2/` – so it survives `clean`. A suite that is already green is simply
   skipped, which reads as "the tests disappeared". Use `sbt "testOnly *"` for a full run.
 - **Most sbt documentation online is for sbt 1.** Simple settings are identical, but custom task
   definitions differ. Check which major version a source is describing before following it.
@@ -333,14 +333,14 @@ Things that have already cost time, or will.
   apply.
 - **`sbt-tpolecat` and `sbt-native-image` do have sbt 2 releases** (0.5.7 and 0.5.0, checked
   2026-10-24). Neither is adopted: `scalacOptions` are still written by hand and nothing builds
-  a native image yet. This entry previously claimed they were unavailable — verify before
+  a native image yet. This entry previously claimed they were unavailable – verify before
   repeating a "no sbt 2 release" claim about any plugin.
 - **`reload plugins` poisons the sbt server, and does not audit plugins anyway.** `sbt-updates`
   reports library dependencies only; the sbt 1 recipe `reload plugins; dependencyUpdates` fails
-  under sbt 2 — the key is undefined there even with the plugin added to
+  under sbt 2 – the key is undefined there even with the plugin added to
   `project/project/plugins.sbt`. Worse, each `reload plugins` descends one more meta level and
   the running server keeps that state, so later commands silently target
-  `txd-build-build-build` — no sources, default Scala version. Symptoms: `testOnly *`
+  `txd-build-build-build` – no sources, default Scala version. Symptoms: `testOnly *`
   says "No tests match", `about` names the wrong project. Fix: kill the sbt server process and
   `rm -rf project/project`. Plugin versions must be checked by hand against Maven Central.
 - **`Partition` is not an entity in the Iceberg spec.** Partitions are derived by grouping live
@@ -352,7 +352,7 @@ Things that have already cost time, or will.
 - **Nothing in the metadata has to be parsed by hand.** `TableMetadata`, `ManifestFile`,
   `DataFile` / `DeleteFile` and `PuffinReader` (all in `iceberg-core`) expose every field of
   `metadata.json`, manifest lists, manifests and Puffin files. The `metadata → manifest-lists →
-  manifests → data` depth axis is a **cost model** — how much I/O the API is asked to do — not a
+  manifests → data` depth axis is a **cost model** – how much I/O the API is asked to do – not a
   parsing plan.
 - **`total-records` is not the number of live rows.** It sums the record counts of data
   files, so under merge-on-read every deleted row is still in it, and counted again in
@@ -364,7 +364,7 @@ Things that have already cost time, or will.
   is live at a snapshot. Use the metadata tables instead:
   `MetadataTableUtils.createMetadataTableInstance(table, MetadataTableType.ENTRIES)` is public and
   is the same mechanism behind Spark's `tbl.entries`. `FILES`, `MANIFESTS`, `PARTITIONS`,
-  `HISTORY`, `SNAPSHOTS` and `REFS` are available the same way — which is also why the read
+  `HISTORY`, `SNAPSHOTS` and `REFS` are available the same way – which is also why the read
   commands are named after those tables. Scanning them with `IcebergGenerics` needs the
   `iceberg-data` module; `DataTask.rows()` works with `iceberg-core` alone.
   For the *current* snapshot's files the status is not needed: `ManifestReader`'s iterator
@@ -373,13 +373,13 @@ Things that have already cost time, or will.
   files and reads the delete manifests directly, since planning omits a delete file that applies
   to nothing.
 - **A REST catalog sends table metadata inline.** `loadTable` returns the whole
-  `TableMetadata` in its response, so every command that reads only `metadata.json` — `describe`,
-  `snapshots`, `refs` — needs no storage access over REST. The test server `RestCatalog` proves
+  `TableMetadata` in its response, so every command that reads only `metadata.json` – `describe`,
+  `snapshots`, `refs` – needs no storage access over REST. The test server `RestCatalog` proves
   it: it hands the client `NoStorage`, a FileIO that throws on any file, and `RestSuite` checks
   that reading a manifest list does throw. `explore`'s files and footers are the first reads that
   need a real FileIO; `ExploreSuite` checks that over `RestCatalog` they fail with that error in
   the panel. `RestCatalog.serve` with `Storage.Vended` instead imposes no FileIO and sends a
-  table `config` — vended keys for `S3Server` — which is how `StorageSuite` reads over S3. `RestCatalog` serves only
+  table `config` – vended keys for `S3Server` – which is how `StorageSuite` reads over S3. `RestCatalog` serves only
   the routes the CLI calls and answers 501 to the rest, so a new command that needs a new route
   fails there until the route is added.
 - **sbt 2's thin client joins quoted commands into one.** `sbt "run ls …" "run describe …"`
@@ -405,7 +405,7 @@ Things that have already cost time, or will.
   (`ParquetFileWriter`, 1.17.1): the dictionary already answers membership exactly. A column
   with a bloom filter enabled can therefore show none. And without an expected NDV
   (`write.parquet.bloom-filter-ndv.column.<name>`), a filter is allocated at
-  `write.parquet.bloom-filter-max-bytes` — 1 MiB by default — per column, per row group: on
+  `write.parquet.bloom-filter-max-bytes` – 1 MiB by default – per column, per row group: on
   small files that is most of the file. The fixture sets the NDV for that reason.
 - **The fixture writes real Parquet only for `staging.pageviews`.** `iceberg-data` and
   `iceberg-parquet` are test dependencies for that alone; the main code reads footers with
@@ -416,11 +416,11 @@ Things that have already cost time, or will.
   rollback and two Puffin statistics files (for `metadata`); `staging.events_v3` has a column
   with a v3 default.
 - **A manifest's entries are read twice**: through Iceberg's reader for the live files, and as
-  plain Avro for every entry's status — `ManifestReader.entries()` is package-private. A null
+  plain Avro for every entry's status – `ManifestReader.entries()` is package-private. A null
   snapshot id or sequence number in an entry is inherited from the manifest, as the spec says.
 - **`iceberg-aws` brings no AWS SDK at all**, and `S3FileIO` needs more of it than S3. The SDK
   is compile-only in its pom, so each module is named in `build.sbt`: `s3`, and also `kms` and
-  `sts` although neither service is called — `AwsProperties`, which every `S3FileIO` builds,
+  `sts` although neither service is called – `AwsProperties`, which every `S3FileIO` builds,
   holds a KMS enum as a static default and converts assume-role tags to STS model objects in its
   constructor. Without them the first `s3://` read fails with `NoClassDefFoundError`. The HTTP
   client is the SDK's Apache 5 client (`apache5-client`), which is what Iceberg 1.12 configures
@@ -428,13 +428,13 @@ Things that have already cost time, or will.
 - **Iceberg's Java REST client asks for no access delegation unless told to.** A catalog property
   named `header.<Name>` becomes an HTTP header on every request, which is how
   `RestAccess.VendedCredentials` (in `Catalogs.scala`) sends `X-Iceberg-Access-Delegation: vended-credentials`.
-  Lakekeeper 0.14.1 decides for a client that sends nothing — vended credentials when the
-  warehouse has STS enabled, remote signing otherwise — and falls back the same way when the
+  Lakekeeper 0.14.1 decides for a client that sends nothing – vended credentials when the
+  warehouse has STS enabled, remote signing otherwise – and falls back the same way when the
   method asked for is disabled (`generate_table_config` in its `service/storage/s3.rs`). The keys
   arrive in the table's `config` and reach `S3FileIO` through the table's FileIO properties.
 - **Iceberg renews an OAuth2 token by token exchange unless told otherwise**
   (`token-exchange-enabled`, default true), and most identity providers refuse a client that
-  exchange — Keycloak among them, unless the client is set up for it. The renewal fails, its five
+  exchange – Keycloak among them, unless the client is set up for it. The renewal fails, its five
   retries end long before a token of minutes does, and the session dies with its first token.
   `RestAuth.ClientCredentials` sets it to false, so renewal asks again with the credentials; a
   token that has already expired is fetched that way in any case. `AuthSuite` shows the grant
@@ -451,21 +451,21 @@ Things that have already cost time, or will.
   without tags builds `0.0.0+…`; CI checks out with `fetch-depth: 0` for that reason. Run from
   classes, `Main.version` is `unknown`.
 - **The AWS SDK comes without Netty**, its asynchronous HTTP client: excluded on each SDK
-  dependency in `build.sbt`, not with `excludeDependencies` on the project, which `app` — resolving
-  the modules' dependencies again — would not see. S3FileIO reads with the synchronous Apache 5
+  dependency in `build.sbt`, not with `excludeDependencies` on the project, which `app` – resolving
+  the modules' dependencies again – would not see. S3FileIO reads with the synchronous Apache 5
   client; something that builds an `S3AsyncClient` would fail with `NoClassDefFoundError`.
 - **`StorageSuite` runs S3 without S3.** `S3Server` is a JDK `HttpServer` answering the `HEAD`
-  and ranged `GET` that `S3FileIO` reads with, from what Iceberg's `InMemoryFileIO` holds — one
+  and ranged `GET` that `S3FileIO` reads with, from what Iceberg's `InMemoryFileIO` holds – one
   static map for the whole JVM, so a table written into an `InMemoryCatalog` under `s3://` is
   served as written. It checks the access key and session token of each request, not the
   signature. It answers `ListObjectsV2` too, for `PathSuite`'s table by path: `InMemoryFileIO`
-  cannot list, so its private map is read by reflection — a test fixture's shortcut, which breaks
+  cannot list, so its private map is read by reflection – a test fixture's shortcut, which breaks
   if Iceberg renames the field.
 - **A table by path picks its metadata file by number** (`IcebergPath`): `version-hint.text` if
   there is one (Hadoop tables only), else the highest `vN.` or `NNNNN-` prefix, then the newest.
   A failed commit can leave a higher-numbered file no catalog points at; naming the metadata file
   is the way around it. `LocalStorage` hides Hadoop's `.<name>.crc` checksums, as Hadoop's own
-  listing does — without that, every metadata file's checksum is an orphan three days later.
+  listing does – without that, every metadata file's checksum is an orphan three days later.
 - **TamboUI's Panama backend is compiled for Java 22** (class version 66) and fails to load on
   JDK 21. Everything else in TamboUI targets Java 8. Use `tamboui-jline3-backend`.
 - **`iceberg-arrow` constrains the JDK.** It pulls in Arrow's Netty and unsafe allocators, which
@@ -479,19 +479,19 @@ Things that have already cost time, or will.
 
 Checked when scoping, worth knowing before claiming novelty:
 
-- [TableSleuth](https://github.com/jamesbconner/TableSleuth) — the closest neighbour, and worth
+- [TableSleuth](https://github.com/jamesbconner/TableSleuth) – the closest neighbour, and worth
   reading before claiming anything here is new. Python (PyIceberg 0.11, DuckDB, PyArrow),
   read-only forensics across Parquet, Iceberg and Delta, delivered as a Textual TUI *and* a
-  FastAPI/Next.js web UI. Catalogs: SQLite, Glue, S3 Tables — **no REST**. No maintenance
+  FastAPI/Next.js web UI. Catalogs: SQLite, Glue, S3 Tables – **no REST**. No maintenance
   operations: it recommends, it does not execute.
-  Its Iceberg analysis is ahead of ours on substance — MOR delete-file inspection with read
+  Its Iceberg analysis is ahead of ours on substance – MOR delete-file inspection with read
   amplification, performance attribution across snapshots, and compaction advice with
   thresholds of its own. That last part is the deliberate fork in the road: `docs/diagnostics.md`
   takes the opposite stance, conformance only, every threshold from the table or from Iceberg.
   **Dormant.** Last code push and last release both 2026-02-24 (v0.6.1); repository created
   2025-11-15, so roughly three months of work and then silence. 9 stars, 2 forks, 7 open issues
-  with no replies (checked 2026-10-25). Not a moving target — but nine stars for a tool that
+  with no replies (checked 2026-10-25). Not a moving target – but nine stars for a tool that
   covers three formats with a TUI and a web UI is also a reading on how big this niche is.
-- `apache/iceberg-go` — official Go CLI. Has expire-snapshots, orphan cleanup, rollback. No
+- `apache/iceberg-go` – official Go CLI. Has expire-snapshots, orphan cleanup, rollback. No
   compaction, no rewrite-manifests.
-- PyIceberg CLI — read-mostly, no maintenance operations.
+- PyIceberg CLI – read-mostly, no maintenance operations.

@@ -7,8 +7,8 @@ import io.github.visorgood.txd.Loadable
 import org.apache.iceberg.Table
 import org.apache.iceberg.catalog.{Catalog, TableIdentifier}
 
-/** A whole table's files, read the way `explore` reads them — the index, then each partition's
-  * files, then the metrics of each manifest's files — and gathered, for a test to look at all of
+/** A whole table's files, read the way `explore` reads them – the index, then each partition's
+  * files, then the metrics of each manifest's files – and gathered, for a test to look at all of
   * them at once. What the tool itself never holds (decision 6).
   */
 final case class Gathered(

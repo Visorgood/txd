@@ -9,7 +9,7 @@ import scala.jdk.CollectionConverters.*
 /** Reads fanned out over a pool of threads: Iceberg's own, unless a table says otherwise.
   *
   * Plain Java concurrency, in a module with no effect library: each read is a blocking Java call,
-  * and an `invokeAll` that is interrupted cancels every task still running — which is how a load
+  * and an `invokeAll` that is interrupted cancels every task still running – which is how a load
   * moved away from stops. Never called from inside a task: a fixed pool whose tasks wait on tasks
   * of their own runs out of threads.
   */

@@ -13,7 +13,7 @@ import scala.util.Using
 /** Every panel reads only what its node names: the rule the panel memo rests on, checked on
   * every node of the fixture warehouse, from catalog to column chunk.
   *
-  * A panel is kept for what it is drawn from — its node, and how each source in its `needs` and
+  * A panel is kept for what it is drawn from – its node, and how each source in its `needs` and
   * `feeds` stands (AGENTS.md). A node whose tabs read anything else would show a stale panel,
   * and nothing in the types stops it. So: build each node's tabs from every answer the walk has,
   * then from its named sources only, and require the same tabs.

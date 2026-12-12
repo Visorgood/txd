@@ -11,7 +11,7 @@ import java.util.Locale
 
 /** What a Parquet file's panels hold: its footer, as tabs, sections and cells.
   *
-  * Parquet's vocabulary throughout — the names of fields in its footer — and no judgement: a bar
+  * Parquet's vocabulary throughout – the names of fields in its footer – and no judgement: a bar
   * shows how big something is next to its neighbours, never whether that is too big.
   */
 object ParquetPanels:
@@ -106,7 +106,7 @@ object ParquetPanels:
     * the size, and each column's counts and bounds.
     *
     * Counts are compared, since both sides count the same values. Bounds are only set side by
-    * side: each side renders its own, and a table's bounds need only contain every value — a
+    * side: each side renders its own, and a table's bounds need only contain every value – a
     * table format may keep them truncated, a string's to its first characters.
     */
   private def check(footer: ParquetFooter, hints: FileHints): List[Section] =
@@ -287,7 +287,7 @@ object ParquetPanels:
         if chunk.dataPages.exists(_.exists((e, _) => ColumnChunkMeta.isDictionary(e))) then Cell("every data page")
         else Cell.dim("not used")
 
-  /** The encodings of the data pages — what decides how values are read — when the writer said. */
+  /** The encodings of the data pages – what decides how values are read – when the writer said. */
   private def dataEncodings(chunk: ColumnChunkMeta): String =
     chunk.dataPages.filter(_.nonEmpty).fold(chunk.encodings.mkString(", "))(_.map(_._1).distinct.mkString(", "))
 

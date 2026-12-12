@@ -46,7 +46,7 @@ every new terminal: the steps below use these three.
 ## The bucket and its identities
 
 The bucket, a policy that may read and write it, an IAM user Lakekeeper signs in as, and a role
-the user assumes to make each table's keys — as in
+the user assumes to make each table's keys – as in
 [Lakekeeper's guide](https://docs.lakekeeper.io/docs/nightly/storage-s3/#aws-with-an-access-key).
 
 ```bash
@@ -182,7 +182,7 @@ pip install "pyiceberg[pyarrow,pyiceberg-core]"
 python3 make_tables.py
 ```
 
-It prints each day as it commits it, and ends with each table's snapshot count — 31 and 5 — and
+It prints each day as it commits it, and ends with each table's snapshot count – 31 and 5 – and
 its location in the bucket. Run again, it drops both tables and writes them anew.
 
 ## Checks
@@ -209,7 +209,7 @@ export PATH="$PWD/../../target/out/jvm/scala-3.10.1/txd/universal/stage/bin:$PAT
 | `txd ls -c stand -p scope=catalog` | `cannot use catalog stand`, `invalid_scope`, and the advice to set `scope` |
 | Ctrl-C in the tunnel's terminal, then `txd ls -c stand` | `cannot reach the catalog: http://localhost:8181/catalog`, the refused address under it |
 
-When something is not as expected: the command, its output, and the server's side of it —
+When something is not as expected: the command, its output, and the server's side of it –
 `ssh -i ~/.ssh/txd-stand.pem ubuntu@"$IP" docker compose logs --tail 50 lakekeeper` (or `keycloak`).
 
 ## Tear it down

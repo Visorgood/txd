@@ -1,7 +1,7 @@
 # CLI: the commands planned for scripts
 
-**What works today** — `explore`, `ls`, `describe`, `snapshots` and `refs`, the catalogs file,
-pointing a command at a catalog or a table — **is in [usage.md](usage.md).** This page is the
+**What works today** – `explore`, `ls`, `describe`, `snapshots` and `refs`, the catalogs file,
+pointing a command at a catalog or a table – **is in [usage.md](usage.md).** This page is the
 command surface planned for when a script needs more than `explore` shows: the design, kept for
 then, not a description of the tool now. The reads below are walked in `explore` instead
 ([architecture.md](architecture.md), decision 11, and [tui.md](tui.md)). Output samples show
@@ -46,7 +46,7 @@ diagnose   <table>                conformance checks                    R9
 
 ## Addressing a table
 
-As today: a location or `-c <name>` — see [usage.md](usage.md#pointing-it-at-a-catalog).
+As today: a location or `-c <name>` – see [usage.md](usage.md#pointing-it-at-a-catalog).
 
 ## Options
 
@@ -73,7 +73,7 @@ interface.
 
 ### `ls`
 
-One level at a time, like `ls` itself — no recursion. Names are printed in full so that any row
+One level at a time, like `ls` itself – no recursion. Names are printed in full so that any row
 can be pasted straight into another command, and so that a truncated listing stays unambiguous.
 
 ```
@@ -90,7 +90,7 @@ prod.events.clicks_daily     view
 $ txd ls prod.events -n 2
 prod.events.archive   namespace
 prod.events.clicks    table
-showing 2 of 4 — raise --limit to see the rest
+showing 2 of 4 – raise --limit to see the rest
 ```
 
 Namespaces sort above tables, then alphabetically. The order is ours, not the catalog's: a
@@ -99,7 +99,7 @@ between runs.
 
 ### `describe`
 
-`describe`, `snapshots` and `refs` print the panels `explore` shows — for the table, and for its
+`describe`, `snapshots` and `refs` print the panels `explore` shows – for the table, and for its
 `snapshots` and `refs` nodes: the title, then the sections of every tab in turn
 ([architecture.md](architecture.md), decision 7). A format's panels are written once, and a table
 whose format has no `snapshots` says so and points at `describe`.
@@ -153,13 +153,13 @@ PROPERTIES
   write.target-file-size-bytes        536870912
 ```
 
-`--section schema` narrows it to one block; `--depth` will add what deeper reads find — manifests
-and their sizes — as a section of its own.
+`--section schema` narrows it to one block; `--depth` will add what deeper reads find – manifests
+and their sizes – as a section of its own.
 
 Under merge-on-read, `records` still counts the rows a delete removed: Iceberg's `total-records`
 sums the data files, and the removed rows are counted again in `total-position-deletes`. The
 snapshot block therefore shows `position deletes` and `equality deletes` right under `records`,
-and never subtracts them — in a v2 table two position-delete files may delete the same row. For a
+and never subtracts them – in a v2 table two position-delete files may delete the same row. For a
 v3 table the `TABLE` block adds `next-row-id`, the counter row lineage numbers new rows from.
 
 ### `snapshots`
@@ -171,9 +171,9 @@ prod.events.clicks · snapshots
 SNAPSHOTS  1204, newest first
   SNAPSHOT ID    PARENT         COMMITTED             OPERATION  REFS  SEQ  DATA FILES     RECORDS  DELETE FILES  DELETES             ENGINE
   8231847263847  8231847263801  2026-09-06 08:14:22Z  overwrite  main  412         +12  +1 204 882  +3 dv, +1 eq  +4 120 pos, +17 eq  spark 4.1.3
-  8231847263801  8231847263755  2026-09-06 07:14:19Z  delete           411           —           —  +5 dv         +9 310 pos          spark 4.1.3
-  8231847263755  8231847263702  2026-09-06 06:14:20Z  append           410         +11  +1 198 043  —             —                   spark 4.1.3
-showing 3 of 1204 — raise --limit to see the rest
+  8231847263801  8231847263755  2026-09-06 07:14:19Z  delete           411           –           –  +5 dv         +9 310 pos          spark 4.1.3
+  8231847263755  8231847263702  2026-09-06 06:14:20Z  append           410         +11  +1 198 043  –             –                   spark 4.1.3
+showing 3 of 1204 – raise --limit to see the rest
 ```
 
 Every count is the commit's own delta from its summary, not a running total. Deletes are split
@@ -190,9 +190,9 @@ prod.events.clicks · refs
 
 REFS
   NAME            TYPE    SNAPSHOT ID    MIN SNAPSHOTS  MAX SNAPSHOT AGE  MAX REF AGE
-  main            branch  8231847263847              —                 —            —
+  main            branch  8231847263847              –                 –            –
   backfill        branch  8231847001122              5               30d          90d
-  weekly-2026-08  tag     8230118273641              —                 —         365d
+  weekly-2026-08  tag     8230118273641              –                 –         365d
 ```
 
 ### `files`
@@ -243,7 +243,7 @@ PER DAY     2026-09-06  ██████████████████�
 OPERATION   append 312 (93%) · overwrite 22 (7%) · delete 2
 ENGINE      spark-3.5 334 · trino-441 2
 PER COMMIT  +11 files · +1.2M rows · +142 MB          (p50)
-HOUR        68% of commits land 06:00–09:00 UTC
+HOUR        68% of commits land 06:00-09:00 UTC
 ```
 
 ### `diagnose`

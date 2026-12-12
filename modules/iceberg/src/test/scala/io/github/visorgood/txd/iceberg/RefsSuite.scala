@@ -10,7 +10,7 @@ import org.apache.iceberg.hadoop.HadoopCatalog
 
 import java.nio.file.Path
 
-/** Tests `MetadataReads.refs` and the panel `refs` prints — R5. */
+/** Tests `MetadataReads.refs` and the panel `refs` prints – R5. */
 class RefsSuite extends munit.FunSuite:
 
   private case class Fixture(dir: Path, catalog: HadoopCatalog)
@@ -45,7 +45,7 @@ class RefsSuite extends munit.FunSuite:
   test("retention the ref does not set renders as a dash, not as a resolved value") {
     // Showing the table's fallback here would hide which of the two a reader is looking at.
     val rendered = List(ref("main")).lines
-    assertEquals(rendered.last.count(_ == '—'), 3, rendered.mkString("\n"))
+    assertEquals(rendered.last.count(_ == '–'), 3, rendered.mkString("\n"))
   }
 
   test("ages render as the coarsest whole unit") {

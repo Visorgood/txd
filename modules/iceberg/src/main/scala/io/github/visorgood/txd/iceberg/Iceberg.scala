@@ -17,7 +17,7 @@ import scala.jdk.CollectionConverters.*
   * The reads of a table are elsewhere, one object each, over the table a catalog loaded:
   * [[MetadataReads]], [[ManifestReads]], [[PartitionReads]], [[StorageReads]], [[PuffinReads]];
   * [[Decode]] turns Iceberg's values into the model's. Functions here take the narrowest
-  * interface they use, so the Hadoop and REST catalogs share everything — only the two
+  * interface they use, so the Hadoop and REST catalogs share everything – only the two
   * constructors differ, and which one runs is the connector's choice (`Catalogs.scala`).
   */
 object Iceberg:
@@ -33,12 +33,12 @@ object Iceberg:
     * `describe`, `snapshots` and `refs` never open `metadata.json`, let alone a manifest.
     *
     * Files and footers do read storage. Each table gets its own FileIO, built from the catalog's
-    * properties plus the `config` the catalog sent with that table — where vended keys arrive.
+    * properties plus the `config` the catalog sent with that table – where vended keys arrive.
     * That FileIO is `ResolvingFileIO` unless the catalog names another, and it picks by scheme
     * when the first file is read: `S3FileIO` from iceberg-aws for `s3://`.
     *
-    * `properties` are Iceberg's own catalog properties — `uri`, `warehouse`, `token`, `header.*`
-    * — as the reference carries them, with whatever the connector's strategies add.
+    * `properties` are Iceberg's own catalog properties – `uri`, `warehouse`, `token`, `header.*`
+    * – as the reference carries them, with whatever the connector's strategies add.
     */
   def rest(properties: Map[String, String]): RESTCatalog =
     val catalog = new RESTCatalog()
@@ -65,7 +65,7 @@ object Iceberg:
 
   // ---------------------------------------------------------------- R1: ls
 
-  /** What sits directly inside `ns` — one level only, like `ls` itself.
+  /** What sits directly inside `ns` – one level only, like `ls` itself.
     *
     * Sorted because the catalog returns filesystem order, so which rows `--limit` keeps would
     * otherwise vary between runs.
@@ -77,8 +77,8 @@ object Iceberg:
       .toList
       .map(child => CatalogEntry.NamespaceEntry(io.github.visorgood.txd.Namespace(child.levels.toList)))
 
-    // Neither catalog has tables at the root. HadoopCatalog rejects listTables there — in its
-    // layout a table lives inside a namespace directory — and the REST client refuses an empty
+    // Neither catalog has tables at the root. HadoopCatalog rejects listTables there – in its
+    // layout a table lives inside a namespace directory – and the REST client refuses an empty
     // namespace before sending anything, since the spec has no route for one.
     val tables =
       if ns.isEmpty then Nil
