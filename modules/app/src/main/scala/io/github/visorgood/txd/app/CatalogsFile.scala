@@ -27,7 +27,7 @@ import scala.util.matching.Regex
   *   lakekeeper:
   *     uri: http://localhost:8181/catalog
   *     warehouse: demo
-  *     credential: ${env:LAKEKEEPER_CREDENTIAL}
+  *     credential: \${env:LAKEKEEPER_CREDENTIAL}
   *     oauth2-server-uri: http://localhost:30080/realms/iceberg/protocol/openid-connect/token
   *     scope: lakekeeper
   * }}}

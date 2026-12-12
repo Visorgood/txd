@@ -25,7 +25,7 @@ import scala.util.control.NonFatal
 
 /** The boundary with TamboUI, as `Parquet.scala` is the boundary with parquet-hadoop.
   *
-  * Two jobs: turn terminal input into [[Msg]] values, and turn an [[Explorer]] into a frame.
+  * Two jobs: turn terminal input into `Msg` values, and turn an `Explorer` into a frame.
   * Nothing else imports `dev.tamboui`, so when its API moves – it is 0.x and says it will – the
   * change stops here. Only the immediate-mode layer is used: TamboUI draws widgets into a buffer
   * and diffs it onto the terminal; the event loop, the state and the threads are ours.

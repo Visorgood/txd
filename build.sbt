@@ -86,9 +86,9 @@ lazy val aws = (project in file("modules/aws"))
       // S3FileIO reads with the synchronous one (Apache 5, Iceberg's default); only the analytics
       // accelerator and the CRT client are asynchronous, and neither is in the build. Excluded on
       // the dependency, not the project, so that `app`, which resolves these again, excludes it too.
-      ("software.amazon.awssdk" % "s3"  % awsSdkVersion).exclude("software.amazon.awssdk", "netty-nio-client"),
-      ("software.amazon.awssdk" % "kms" % awsSdkVersion).exclude("software.amazon.awssdk", "netty-nio-client"),
-      ("software.amazon.awssdk" % "sts" % awsSdkVersion).exclude("software.amazon.awssdk", "netty-nio-client")
+      ("software.amazon.awssdk" % "s3"  % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client"),
+      ("software.amazon.awssdk" % "kms" % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client"),
+      ("software.amazon.awssdk" % "sts" % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client")
     )
   )
 
@@ -162,6 +162,9 @@ lazy val root = (project in file("."))
 
 /** What every module shares: the compiler flags and the test framework. */
 lazy val common = Seq(
+  // No API docs: nothing is published as a library, and packaging the archive would otherwise run
+  // scaladoc over every module, on every `stage`.
+  Compile / packageDoc / publishArtifact := false,
   libraryDependencies ++= Seq(
     "org.scalameta"      %% "munit"                  % "1.3.6"  % Test,
     // Property tests: ScalaCheck generators and `forAll`, as munit suites.

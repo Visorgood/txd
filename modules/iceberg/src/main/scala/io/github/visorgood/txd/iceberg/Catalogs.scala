@@ -75,7 +75,7 @@ object RestConnector extends IcebergConnector:
   * Chosen the way Iceberg itself chooses when `rest.auth.type` is not set – a `credential` or a
   * `token` means OAuth2, nothing means none – so a configuration that works in Spark or PyIceberg
   * works here unchanged. What a strategy adds is the type, said out loud, and the one default
-  * Iceberg gets wrong for most servers ([[ClientCredentials]]). The rest of the work is Iceberg's:
+  * Iceberg gets wrong for most servers ([[RestAuth.ClientCredentials]]). The rest of the work is Iceberg's:
   * a strategy only names what to send.
   *
   * Google's manager is in iceberg-gcp, which this build does not have; SigV4's is in iceberg-aws,
