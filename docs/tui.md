@@ -134,12 +134,14 @@ one that `feeds` its children.
 | `Listing` | `core` | `listNamespaces`, `listTables` | one catalog call each |
 | `Opened` | `core` | `loadTable`, then the table's format opens it | `metadata.json` only — inline over REST |
 | `Description`, `History`, `Refs` | `iceberg` | the opened table, in memory | none |
-| `Files` | `iceberg` | scan planning with column stats, plus the delete manifests | every manifest of the current snapshot |
+| `Partitions` | `iceberg` | scan planning without column stats, summed per partition, plus the delete matching | every manifest of the current snapshot, once |
+| `Partition` | `iceberg` | one partition's live files, without column stats | the manifests of its spec whose bounds include it |
+| `FileMetrics` | `iceberg` | one file's column metrics | the one manifest that lists it |
 | `Snapshot` | `iceberg` | one snapshot's manifest list, and the manifests it wrote | the manifest list, and its own manifests |
 | `Manifests` | `iceberg` | the current manifest list | one file |
 | `ManifestEntries` | `iceberg` | one manifest | one file |
 | `Metadata` | `iceberg` | the opened table's `TableMetadata` | none |
-| `StorageScan` | `iceberg` | the table's location listed, against every manifest of every snapshot | a full listing and every manifest: run only on the `storage` node, and cancelled when you move on |
+| `StorageScan` | `iceberg` | the table's location listed, against every manifest of every snapshot | a full listing and every manifest, read in the worker pool: run only on the `storage` node, and cancelled when you move on |
 | `FooterSource` | `parquet` | the last bytes of one Parquet file | a length and two reads, through the table's `FileIO` |
 | `PageIndexSource` | `parquet` | one column chunk's column and offset index | two small reads near the footer |
 
@@ -167,11 +169,17 @@ Rules the loop keeps:
 - **An answer can reveal more needs.** A table is opened first; only then does its format say
   what its panel reads. So when a load lands, `update` asks for whatever the selected node and
   the open nodes now need — the same rule as when the selection moves.
-- **Everything runs under a `Supervisor`.** Leaving `explore` cancels whatever is still in flight
-  before the catalog it reads from is closed.
-- **Cancellation interrupts the thread** (`IO.interruptible`). A local file read stops; a socket
-  read inside Iceberg's HTTP client ignores the interrupt and finishes, and the cancelled fiber
-  drops its answer.
+- **Everything runs under a `Supervisor`.** Leaving `explore` cancels whatever is still in flight;
+  then the terminal is given back, and only then are the session's stores and the catalog closed.
+- **Cancellation interrupts the thread** (`IO.interruptible`), and does not wait for it. A local
+  file read stops; a socket read inside Iceberg's HTTP client may ignore the interrupt, and
+  Cats Effect would wait for it to return — on quitting, with the terminal still in raw mode. So
+  each fetch runs on a fiber of its own whose cancel is started, not awaited: the answer is
+  dropped, and closing the catalog ends the read.
+- **A failure is retried by going back to it.** A failed answer stays, so the tree marks it, until
+  the user selects or opens its node again; then it is asked for again. Not when another load
+  answers: a source that keeps failing would be read in a loop. `r` reads again what the selected
+  node reads, answered or not.
 
 ## Tests
 
@@ -237,6 +245,7 @@ bright frame, and the status line lists its keys.
 | Page Up, Page Down | scroll the panel |
 | `/` and text | go to the first row on screen whose name holds it, whatever the case; Enter keeps it, Esc goes back |
 | `n`, `N` | the next and the previous row the last search finds, round the end |
+| `r` | read again what the selected node reads, and close what is open below it; on a table, open it again as its catalog has it now |
 | `q`, Esc, Ctrl-C | quit; while a search is typed, `q` is a letter and Esc gives the search up |
 
 | In the panel | Does |
@@ -246,6 +255,7 @@ bright frame, and the status line lists its keys.
 | ← → `h` `l`, `[` `]` | previous and next tab |
 | Tab, Esc | the tree takes the arrows back; the selection is where it was |
 | `/`, `n`, `N` | search the tree, which takes the arrows |
+| `r` | reload, as in the tree |
 | `q`, Ctrl-C | quit |
 
 A trackpad or wheel scrolls whichever pane has the arrows: Terminal and iTerm2 send it as ↑ and

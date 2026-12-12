@@ -41,6 +41,9 @@ final case class S3Storage(io: S3FileIO) extends Storage:
       def position: Long = stream.getPos
       def seek(position: Long): Unit = stream.seek(position)
 
+  /** The SDK client and its connection pool, which this store opened. */
+  override def close(): Unit = io.close()
+
   /** Lazy: the listing is paged through as the iterator is drawn on. */
   def list(prefix: String): Iterator[FileInfo] =
     io.listPrefix(prefix).iterator.asScala.map { info =>

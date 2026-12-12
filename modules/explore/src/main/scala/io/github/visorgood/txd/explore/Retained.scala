@@ -34,6 +34,11 @@ final case class Retained(
       if tookMs >= Retained.SlowMs then slow + source else slow - source
     )
 
+  /** These are no longer answered: dropped to be read again. */
+  def removed(sources: Iterable[Source[?]]): Retained =
+    val gone = sources.toSet
+    if gone.isEmpty then this else Retained(order.filterNot(gone), slow -- gone)
+
   /** The `wanted` sources are read now. Answers to them become the most recently read, and of
     * the rest the oldest past each budget are dropped: returned, to be removed from the loads.
     */

@@ -29,7 +29,7 @@ a table by path instead of a catalog — its directory or a metadata file, local
 decision 12). A table of a million files is explored without holding them: partitions are summed,
 a partition's files and a file's metrics are read when selected, and the TUI draws only what is
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
-(decision 7), so a format writes them once. 303 tests.
+(decision 7), so a format writes them once. 316 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -42,7 +42,7 @@ and read its panels as text.
 |---|---|---|
 | `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`; `Path.scala`, the catalog that is one table found by path (`PathConnector`, R13). `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
 | `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure, a line at a time on demand; `View.text`, a panel as the CLI prints it), `Last.scala` (the memo of the last few answers, which keeps a frame from rebuilding a panel). No TamboUI. |
-| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the only place that calls the Iceberg Java API. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
+| `iceberg` | `….txd.iceberg` | `Iceberg.scala`, the reads: the calls into the Iceberg Java API that read a table's metadata, manifests and files. Panels and the model use Iceberg's immutable metadata types (`Schema`, `PartitionSpec`, `TypeUtil`) directly; `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces — the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors, vended credentials), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `aws` | `….txd.aws` | `AwsFailures.scala`; `S3Storage.scala`, the S3 `StorageProvider` over `S3FileIO`, for a table by path; the AWS SDK and iceberg-aws. |
 | `app` | `….txd.app` | `Main.scala`, `Cli.scala`, `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
@@ -277,7 +277,18 @@ Things that have already cost time, or will.
   through `java.nio`. So `IcebergTable.storage` reads local paths with `LocalStorage` whatever
   FileIO the catalog gave the table (`LocalFirst`).
 - **The JDK's `%,d` and `%.1f` follow the locale**: a dot for thousands and a comma for decimals
-  in German. `Render.count` and `Render.tenths` format by hand.
+  in German. `Render.count` and `Render.tenths` format by hand. **So do `toLowerCase` and
+  `toUpperCase`**: under Turkish, `PUFFIN` lowers to `puffın`, and deletion vectors have no
+  reader. Every conversion names `Locale.ROOT`; `LocaleSuite` reads the sources for one that
+  does not.
+- **Whoever opens a `Storage` closes it.** A store may hold a client — S3's has a connection
+  pool. `Session.storage` opens one per provider and properties and closes them with the
+  session; a connector that opens one to look at a location closes it after. A table's own
+  `FileIO` belongs to its catalog: `FileIOStorage` never closes it.
+- **Quitting does not wait for a read.** Cancelling `IO.interruptible` waits for the blocking call
+  to return, and a socket read may ignore the interrupt; each fetch runs on a fiber of its own
+  whose cancel is started, not awaited (`Explore.abandonable`). `ExploreSuite`'s deaf catalog
+  ignores interrupts until it is closed.
 
 - **sbt 2 changed the output layout.** Compiled classes land in
   `target/out/jvm/scala-<version>/<project>/classes/`, not sbt 1's `target/scala-<version>/classes/`.

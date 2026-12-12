@@ -3,7 +3,7 @@
 
 package io.github.visorgood.txd.iceberg
 
-import io.github.visorgood.txd.{FileInfo, SeekableInputStream, Storage}
+import io.github.visorgood.txd.{Failure, FailureException, FileInfo, SeekableInputStream, Storage}
 import org.apache.iceberg.io.{FileIO, InputFile, OutputFile, SupportsPrefixOperations}
 
 import java.time.Instant
@@ -42,7 +42,11 @@ final case class FileIOStorage(io: FileIO) extends Storage:
           Option.when(info.createdAtMillis > 0)(Instant.ofEpochMilli(info.createdAtMillis))
         )
       }
-    case other => throw UnsupportedOperationException(s"${other.getClass.getSimpleName} cannot list $prefix")
+    // Listing is a capability, and not every FileIO has it: a store this build cannot list.
+    case other =>
+      throw FailureException(
+        Failure.Unsupported("listing with", other.getClass.getSimpleName, List("a FileIO that lists by prefix"))
+      )
 
 /** Local files through `local`, every other through `rest`: a path's scheme decides, so a table
   * whose files are spread over stores is still read whole.

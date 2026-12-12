@@ -5,6 +5,8 @@ package io.github.visorgood.txd.iceberg
 
 import org.apache.iceberg.{PartitionSpec, Schema, SortOrder}
 
+import java.util.Locale
+
 // Iceberg's own model (docs/architecture.md, decision 1): the values its reads produce, in its
 // own vocabulary. Nothing outside this module sees them.
 
@@ -336,8 +338,8 @@ final case class ManifestRow(
     path: String,
     length: Long,
     specId: Int,
-    /** `data` or `deletes`: a manifest lists one kind of file. */
-    content: String,
+    /** A manifest lists one kind of file. */
+    content: ManifestRow.Content,
     sequenceNumber: Long,
     minSequenceNumber: Long,
     /** The snapshot that wrote the manifest. */
@@ -355,7 +357,14 @@ final case class ManifestRow(
     encrypted: Boolean
 ):
   def name: String = path.substring(path.lastIndexOf('/') + 1)
-  def isDelete: Boolean = content == "deletes"
+  def isDelete: Boolean = content == ManifestRow.Content.Deletes
+
+object ManifestRow:
+  enum Content:
+    case Data, Deletes
+    def label: String = this match
+      case Data => "data"
+      case Deletes => "deletes"
 
 /** A partition field's range across one manifest's files. */
 final case class FieldSummary(
@@ -373,19 +382,33 @@ final case class FieldSummary(
   * manifest is rewritten. A live entry carries the file as the table reads it.
   */
 final case class ManifestEntryRow(
-    /** `added`, `existing` or `deleted`. */
-    status: String,
+    status: ManifestEntryRow.Status,
     /** The snapshot that added the file — for a tombstone, the one that deleted it. */
     snapshotId: Option[Long],
     dataSequenceNumber: Option[Long],
     fileSequenceNumber: Option[Long],
     path: String,
-    content: String,
+    content: Content,
     records: Option[Long],
     size: Option[Long],
     file: Option[FileRow]
 ):
   def name: String = path.substring(path.lastIndexOf('/') + 1)
+
+object ManifestEntryRow:
+  /** What the snapshot that wrote the manifest did to the file. `Live` for an encrypted manifest,
+    * which only Iceberg's reader opens, and which says no more than that the file is live;
+    * `Unknown` for a status code the spec does not have.
+    */
+  enum Status:
+    case Existing, Added, Deleted, Live
+    case Unknown(code: Option[Long])
+    def label: String = this match
+      case Existing => "existing"
+      case Added => "added"
+      case Deleted => "deleted"
+      case Live => "live"
+      case Unknown(code) => s"status ${code.fold("?")(_.toString)}"
 
 /** A snapshot's manifest list. */
 final case class ManifestList(snapshotId: Long, location: Option[String], manifests: Vector[ManifestRow])
@@ -427,15 +450,31 @@ final case class MetadataHistory(
 
   /** Both kinds of statistics file, Puffin first, each as a file of its format. */
   def statisticsFiles: List[StatisticsFileRef] =
-    statistics.map(file => StatisticsFileRef("statistics", "puffin", file.path, file.size, file.snapshotId)) :::
+    statistics.map(file =>
+      StatisticsFileRef(StatisticsFileRef.Kind.Statistics, "puffin", file.path, file.size, file.snapshotId)
+    ) :::
       partitionStatistics.map { file =>
         // The metadata does not say the format; Iceberg names the file with its extension.
-        val format = file.path.substring(file.path.lastIndexOf('.') + 1).toLowerCase
-        StatisticsFileRef("partition statistics", format, file.path, file.size, file.snapshotId)
+        val format = file.path.substring(file.path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)
+        StatisticsFileRef(StatisticsFileRef.Kind.PartitionStatistics, format, file.path, file.size, file.snapshotId)
       }
 
 /** A statistics file of either kind, by what opens it. */
-final case class StatisticsFileRef(kind: String, format: String, path: String, size: Long, snapshotId: Long)
+final case class StatisticsFileRef(
+    kind: StatisticsFileRef.Kind,
+    format: String,
+    path: String,
+    size: Long,
+    snapshotId: Long
+)
+
+object StatisticsFileRef:
+  /** Puffin sketches for a snapshot, or a partition statistics table. */
+  enum Kind:
+    case Statistics, PartitionStatistics
+    def label: String = this match
+      case Statistics => "statistics"
+      case PartitionStatistics => "partition statistics"
 
 final case class MetadataLogRow(timestampMs: Long, file: String)
 
@@ -445,7 +484,19 @@ final case class MetadataLogRow(timestampMs: Long, file: String)
   * `jump` when neither does — a cherry-pick or a snapshot set by hand — and `unknown` when either
   * has been expired, so the line between them cannot be followed.
   */
-final case class SnapshotLogRow(timestampMs: Long, snapshotId: Long, move: String)
+final case class SnapshotLogRow(timestampMs: Long, snapshotId: Long, move: SnapshotLogRow.Move)
+
+object SnapshotLogRow:
+  enum Move:
+    /** The log's first entry: nothing before it to move from. */
+    case First
+    case Commit, Rollback, Jump, Unknown
+    def label: String = this match
+      case First => "first"
+      case Commit => "commit"
+      case Rollback => "rollback"
+      case Jump => "jump"
+      case Unknown => "unknown"
 
 final case class SchemaVersion(schemaId: Int, isCurrent: Boolean, fieldCount: Int, changes: List[String])
 

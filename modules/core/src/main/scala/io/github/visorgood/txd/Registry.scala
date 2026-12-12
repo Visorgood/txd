@@ -3,6 +3,8 @@
 
 package io.github.visorgood.txd
 
+import scala.jdk.CollectionConverters.*
+
 /** Every implementation this build includes, one list per axis: what the composition root in
   * `app` builds.
   *
@@ -45,8 +47,14 @@ final case class Registry(
   *
   * A class, not a case class: two sessions are the same only if they are the same object, which
   * is what lets loads and nodes hold one and still be compared as keys.
+  *
+  * It owns the stores it opens, and closes them when it is closed — not the catalog, which was
+  * opened before it and is closed after.
   */
-final class Session(val catalog: CatalogConnection, val registry: Registry):
+final class Session(val catalog: CatalogConnection, val registry: Registry) extends AutoCloseable:
+
+  /** One store per provider and properties: a table opened again reads through the same client. */
+  private val stores = java.util.concurrent.ConcurrentHashMap[(StorageProvider, Map[String, String]), Storage]()
 
   def ref: CatalogRef = catalog.ref
 
@@ -65,15 +73,24 @@ final class Session(val catalog: CatalogConnection, val registry: Registry):
     *
     * For a format whose library has no I/O of its own: Delta Kernel, Hudi, Paimon, a file read on
     * its own. Iceberg brings its `FileIO`, already holding whatever its catalog vended.
+    *
+    * Opened once for each provider and properties, and kept until the session is closed.
     */
   def storage(location: String, properties: Map[String, String] = Map.empty): Storage =
     val scheme = Storage.scheme(location)
-    registry
+    val provider = registry
       .storageFor(scheme)
       .getOrElse(
         throw FailureException(Failure.Unsupported("storage for", s"$scheme://", registry.storages.flatMap(_.schemes)))
       )
-      .open(ref.properties ++ properties)
+    val merged = ref.properties ++ properties
+    stores.computeIfAbsent((provider, merged), _ => provider.open(merged))
+
+  /** Closes every store this session opened. */
+  def close(): Unit =
+    val opened = stores.values.asScala.toList
+    stores.clear()
+    opened.foreach(_.close())
 
   /** What went wrong, in the words the CLI would use for the same failure. */
   def failure(error: Throwable, subject: String): List[String] =

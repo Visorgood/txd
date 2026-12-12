@@ -86,7 +86,7 @@ object Explore:
     private def load[A](source: Source[A]): IO[Unit] =
       val settled = if source.cancellable then IO.sleep(Settle) else IO.unit
       // Timed from the fetch, not the settling: what it cost decides how long it is kept.
-      val answer = settled *> IO.interruptible(source.fetch()).attempt.timed
+      val answer = settled *> abandonable(IO.interruptible(source.fetch())).attempt.timed
       val offer = answer.flatMap((took, result) =>
         results.offer(Msg.Loaded(source, result.left.map(source.failure), took.toMillis))
       )
@@ -97,6 +97,19 @@ object Explore:
         fiber <- supervisor.supervise(offer.guarantee(inFlight.update(forget(source, token))))
         _ <- inFlight.update(_.updated(source, token -> fiber))
       yield ()
+
+    /** `io` on a fiber of its own, whose cancellation is started, not awaited.
+      *
+      * Cancelling `IO.interruptible` interrupts the thread and then waits for the call to
+      * return, and a socket read may not notice the interrupt. Leaving `explore` cancels every
+      * load still running, so quitting during such a read would wait — the terminal still in raw
+      * mode — until the socket gave up. Here the thread is interrupted all the same, and whatever
+      * the read answers later is dropped; closing the catalog, which comes next, ends it.
+      */
+    private def abandonable[A](io: IO[A]): IO[A] =
+      IO.uncancelable { poll =>
+        io.start.flatMap(fiber => poll(fiber.joinWithNever).onCancel(fiber.cancel.start.void))
+      }
 
     private def forget(source: Source[?], token: Unique.Token)(
         running: Map[Source[?], (Unique.Token, Fiber[IO, Throwable, Unit])]

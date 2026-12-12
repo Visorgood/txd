@@ -8,6 +8,7 @@ import io.github.visorgood.txd.Panels.{Shown, bars, gridOr, left, num, opt, righ
 import io.github.visorgood.txd.Section.{Facts, Grid}
 import org.apache.iceberg.types.{TypeUtil, Types}
 
+import java.util.Locale
 import scala.jdk.CollectionConverters.*
 
 /** What each Iceberg node's panel holds: the domain values, arranged as tabs, sections and cells.
@@ -150,8 +151,8 @@ object IcebergPanels:
             val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
             List(
               Cell(term, Tone.Name),
-              Cell(field.direction.toString.toLowerCase),
-              Cell(field.nullOrder.toString.toLowerCase)
+              Cell(field.direction.toString.toLowerCase(Locale.ROOT)),
+              Cell(field.nullOrder.toString.toLowerCase(Locale.ROOT))
             )
           }
         )
@@ -178,7 +179,10 @@ object IcebergPanels:
     val row = List(
       Cell(field.fieldId.toString, Tone.Number),
       Cell("  " * depth + field.name, Tone.Name),
-      Cell(if fieldType.isPrimitiveType then fieldType.toString else fieldType.typeId.toString.toLowerCase, Tone.Type),
+      Cell(
+        if fieldType.isPrimitiveType then fieldType.toString else fieldType.typeId.toString.toLowerCase(Locale.ROOT),
+        Tone.Type
+      ),
       if field.isRequired then Cell("required") else Cell.dim("optional")
     ) ::: (if defaults then List(default(field.initialDefault), default(field.writeDefault)) else Nil) :::
       List(Cell.dim(Option(field.doc).getOrElse("")))
@@ -195,7 +199,7 @@ object IcebergPanels:
       .map { field =>
         val source = description.schema.findColumnName(field.sourceId)
         val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
-        s"$term ${field.direction.toString.toLowerCase}"
+        s"$term ${field.direction.toString.toLowerCase(Locale.ROOT)}"
       }
       .mkString(", ")
 
@@ -282,7 +286,7 @@ object IcebergPanels:
     val cells = rows.map { row =>
       List(
         Cell(row.name, Tone.Accent),
-        Cell.dim(row.kind.toString.toLowerCase),
+        Cell.dim(row.kind.toString.toLowerCase(Locale.ROOT)),
         Cell(row.snapshotId.toString),
         // Unset means the table's history.expire.* property applies instead.
         row.minSnapshotsToKeep.fold(Cell.Dash)(n => Cell(n.toString, Tone.Number)),

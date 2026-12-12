@@ -8,7 +8,9 @@ procedures one at a time, every time. `txd` turns those recurring questions into
 commands: navigate a catalog, inspect a table's logical and physical shape, find out why it is
 slow or expensive, and fix it.
 
-**Status:** early design. Nothing is implemented yet. This document defines what the tool is
+**Status:** in development. `ls`, `describe`, `snapshots`, `refs` and `explore`, a terminal UI
+that walks a table down to its column chunks, work against Hadoop and REST catalogs and against a
+table found by its path, locally or in S3. The rest of this document defines what the tool is
 meant to do, so that design decisions can be checked against it.
 
 ---
@@ -136,7 +138,7 @@ arrive only once the reporting that justifies them is trusted.
 **v0.4 — engine-backed maintenance.** `W7`, `W8`. Requires an execution capability; the design has
 to allow the tool to run without one.
 
-**Later.** `W9`, `W10`, catalog-wide diagnosis across many tables at once, a TUI, a container image
+**Later.** `W9`, `W10`, catalog-wide diagnosis across many tables at once, a container image
 so the tool drops into Airflow and Dagster as a step, and OpenTelemetry export from `diagnose` so
 `PE` can run it as a fleet health exporter rather than a command.
 

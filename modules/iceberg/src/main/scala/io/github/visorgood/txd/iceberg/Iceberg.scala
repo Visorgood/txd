@@ -43,6 +43,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.nio.{ByteBuffer, ByteOrder}
 import java.time.{Duration, Instant}
+import java.util.Locale
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
 import scala.util.{Try, Using}
@@ -264,12 +265,14 @@ object Iceberg:
     */
   def snapshot(table: Table, snapshotId: Long): SnapshotDetail =
     val snapshot = Option(table.snapshot(snapshotId))
-      .getOrElse(throw IllegalArgumentException(s"no snapshot $snapshotId: it has been expired"))
+      .getOrElse(
+        throw FailureException(Failure.Corrupt(table.name, s"no snapshot $snapshotId in its metadata: expired"))
+      )
     val columns = ColumnIndex(table)
     val changes = SnapshotChanges.builderFor(table).snapshot(snapshot).build()
     // Without metrics: the changes are listed, not checked, and a compaction changes every file.
     def rows(files: java.lang.Iterable[? <: ContentFile[?]]) =
-      files.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false))
+      files.asScala.toVector.map(fileRow(table, columns, _))
     SnapshotDetail(
       row = snapshotRow(snapshot, refsBySnapshot(table)),
       schemaId = Option(snapshot.schemaId).map(_.intValue),
@@ -307,7 +310,8 @@ object Iceberg:
       path = manifest.path,
       length = manifest.length,
       specId = manifest.partitionSpecId,
-      content = if manifest.content == ManifestContent.DELETES then "deletes" else "data",
+      content =
+        if manifest.content == ManifestContent.DELETES then ManifestRow.Content.Deletes else ManifestRow.Content.Data,
       sequenceNumber = manifest.sequenceNumber,
       minSequenceNumber = manifest.minSequenceNumber,
       addedSnapshotId = Option(manifest.snapshotId).map(_.longValue),
@@ -371,28 +375,28 @@ object Iceberg:
     val manifest = Option(table.currentSnapshot).toList
       .flatMap(_.allManifests(table.io).asScala)
       .find(_.path == path)
-      .getOrElse(throw IllegalArgumentException(s"no manifest $path in the current snapshot"))
+      .getOrElse(throw FailureException(Failure.Corrupt(table.name, s"no manifest $path in its current snapshot")))
     // Both reads leave the column metrics out: decoding them is most of a manifest's cost, and
     // the entries are listed, not checked.
     val live =
       if manifest.content == ManifestContent.DELETES then
         Using.resource(ManifestFiles.readDeleteManifest(manifest, table.io, table.specs).select(Light))(
-          _.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false))
+          _.asScala.toVector.map(fileRow(table, columns, _))
         )
       else
         Using.resource(ManifestFiles.read(manifest, table.io, table.specs).select(Light))(
-          _.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false))
+          _.asScala.toVector.map(fileRow(table, columns, _))
         )
     // An encrypted manifest is not plain Avro: its live files are all there is to show.
     if manifest.keyMetadata != null then
       live.map { row =>
         ManifestEntryRow(
-          status = "live",
+          status = ManifestEntryRow.Status.Live,
           snapshotId = None,
           dataSequenceNumber = row.dataSequenceNumber,
           fileSequenceNumber = row.fileSequenceNumber,
           path = row.path,
-          content = row.content.label,
+          content = row.content,
           records = Some(row.recordCount),
           size = Some(row.fileSizeInBytes),
           file = Some(row)
@@ -407,18 +411,18 @@ object Iceberg:
           stream.iterator.asScala.toVector.map { entry =>
             val file = entry.get("data_file").asInstanceOf[GenericRecord]
             val status = long(entry, "status") match
-              case Some(0) => "existing"
-              case Some(1) => "added"
-              case Some(2) => "deleted"
-              case other => s"status ${other.fold("?")(_.toString)}"
-            val added = status == "added"
+              case Some(0) => ManifestEntryRow.Status.Existing
+              case Some(1) => ManifestEntryRow.Status.Added
+              case Some(2) => ManifestEntryRow.Status.Deleted
+              case other => ManifestEntryRow.Status.Unknown(other)
+            val added = status == ManifestEntryRow.Status.Added
             val filePath = file.get("file_path").toString
             val content = long(file, "content") match
               case Some(1) =>
-                if file.get("file_format").toString.equalsIgnoreCase("puffin") then Content.DeletionVector.label
-                else Content.PositionDeletes.label
-              case Some(2) => Content.EqualityDeletes.label
-              case _ => Content.Data.label
+                if file.get("file_format").toString.equalsIgnoreCase("puffin") then Content.DeletionVector
+                else Content.PositionDeletes
+              case Some(2) => Content.EqualityDeletes
+              case _ => Content.Data
             ManifestEntryRow(
               status = status,
               snapshotId = long(entry, "snapshot_id").orElse(Option(manifest.snapshotId).map(_.longValue)),
@@ -429,7 +433,7 @@ object Iceberg:
               content = content,
               records = long(file, "record_count"),
               size = long(file, "file_size_in_bytes"),
-              file = if status == "deleted" then None else byPath.get(filePath)
+              file = if status == ManifestEntryRow.Status.Deleted then None else byPath.get(filePath)
             )
           }
       }
@@ -456,15 +460,16 @@ object Iceberg:
     def exists(id: Long) = table.snapshot(id) != null
     val moves = log.zipWithIndex.map { (entry, i) =>
       val move =
-        if i == 0 then "first"
+        import SnapshotLogRow.Move
+        if i == 0 then Move.First
         else
           val before = log(i - 1).snapshotId
           val after = entry.snapshotId
-          if !exists(before) || !exists(after) then "unknown"
+          if !exists(before) || !exists(after) then Move.Unknown
           // `isAncestorOf(table, a, b)`: whether b is an ancestor of a.
-          else if SnapshotUtil.isAncestorOf(table, after, before) then "commit"
-          else if SnapshotUtil.isAncestorOf(table, before, after) then "rollback"
-          else "jump"
+          else if SnapshotUtil.isAncestorOf(table, after, before) then Move.Commit
+          else if SnapshotUtil.isAncestorOf(table, before, after) then Move.Rollback
+          else Move.Jump
       SnapshotLogRow(entry.timestampMillis, entry.snapshotId, move)
     }
     val schemas = metadata.schemas.asScala.toList.sortBy(_.schemaId)
@@ -550,7 +555,7 @@ object Iceberg:
         .map { field =>
           val source = columns.name(field.sourceId)
           val term = if field.transform.isIdentity then source else s"${field.transform.toString}($source)"
-          s"$term ${field.direction.toString.toLowerCase} ${field.nullOrder.toString.toLowerCase.replace('_', ' ')}"
+          s"$term ${field.direction.toString.toLowerCase(Locale.ROOT)} ${field.nullOrder.toString.toLowerCase(Locale.ROOT).replace('_', ' ')}"
         }
         .mkString(", ")
 
@@ -635,15 +640,19 @@ object Iceberg:
     ReachableFileUtil.manifestListLocations(table).asScala.foreach(name("manifest list"))
     metadata.partitionStatisticsFiles.asScala.map(_.path).foreach(name("partition statistics"))
     ReachableFileUtil.statisticsFilesLocations(table).asScala.foreach(name("statistics"))
-    val manifests = table.snapshots.asScala.toVector.flatMap(_.allManifests(io).asScala).distinctBy(_.path)
+    // Every manifest list, then every manifest, read in the worker pool: a table with a long
+    // history has hundreds of each, and they were read one after another. Named in order after.
+    val manifests =
+      inWorkerPool(table.snapshots.asScala.toVector)(_.allManifests(io).asScala.toVector).flatten.distinctBy(_.path)
     manifests.foreach(manifest => name("manifest")(manifest.path))
-    manifests.foreach { manifest =>
+    val listedBy = inWorkerPool(manifests) { manifest =>
       if manifest.content == ManifestContent.DELETES then
-        Using.resource(ManifestFiles.readDeleteManifest(manifest, io, table.specs))(
-          _.asScala.foreach(file => name("deletes")(file.location))
+        Using.resource(ManifestFiles.readDeleteManifest(manifest, io, table.specs).select(Light))(
+          _.asScala.toVector.map(file => "deletes" -> file.location)
         )
-      else Using.resource(ManifestFiles.readPaths(manifest, io, table.specs))(_.asScala.foreach(name("data")))
+      else Using.resource(ManifestFiles.readPaths(manifest, io, table.specs))(_.asScala.toVector.map("data" -> _))
     }
+    listedBy.foreach(_.foreach((kind, path) => name(kind)(path)))
     val root = StorageLocation(table.location)
     val prefix = root.path.stripSuffix("/") + "/"
     val listed = storage
@@ -697,7 +706,7 @@ object Iceberg:
         if location.startsWith("file:") then ("file", location.stripPrefix("file:").replaceFirst("^//", ""))
         else
           val at = location.indexOf("://")
-          if at > 0 then (location.take(at).toLowerCase, location.drop(at + 1))
+          if at > 0 then (location.take(at).toLowerCase(Locale.ROOT), location.drop(at + 1))
           else ("file", location)
       val (authority, path) =
         if scheme == "file" then ("", rest)
@@ -820,7 +829,7 @@ object Iceberg:
       val wanted = candidates(table, snapshot, spec, key.tuple)
       inWorkerPool(wanted) { manifest =>
         Using.resource(reader(table, manifest, spec, key.tuple).select(Light))(
-          _.iterator.asScala.toVector.map(fileRow(table, columns, _, withMetrics = false, Some(manifest.path)))
+          _.iterator.asScala.toVector.map(fileRow(table, columns, _, Some(manifest.path)))
         )
       }.flatten
     }
@@ -899,11 +908,13 @@ object Iceberg:
     else
       spec.fields.asScala.map(field => s"${field.transform.toString}(${columns.name(field.sourceId)})").mkString(", ")
 
+  /** A file as a manifest lists it, without its column metrics: those are read on their own, for
+    * the one file selected (`fileMetrics`).
+    */
   private def fileRow(
       table: Table,
       columns: ColumnIndex,
       file: ContentFile[?],
-      withMetrics: Boolean = true,
       manifest: Option[String] = None
   ): FileRow =
     val spec = table.specs.get(file.specId)
@@ -921,12 +932,12 @@ object Iceberg:
         case other => throw IllegalStateException(s"not a content file: ${other.name}")
       ,
       path = file.location,
-      format = file.format.toString.toLowerCase,
+      format = file.format.toString.toLowerCase(Locale.ROOT),
       partition = key,
       partitionValues = values,
       recordCount = file.recordCount,
       fileSizeInBytes = file.fileSizeInBytes,
-      columns = if withMetrics then metricsOf(file, columns) else Nil,
+      columns = Nil,
       encrypted = file.keyMetadata != null,
       splitOffsets = Option(file.splitOffsets).map(_.asScala.toList.map(_.longValue)).getOrElse(Nil),
       equalityIds = Option(file.equalityFieldIds).map(_.asScala.toList.map(_.intValue)).getOrElse(Nil),

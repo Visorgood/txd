@@ -315,7 +315,7 @@ object IcebergNode:
 
     def label(loads: Loads): String = path.substring(path.lastIndexOf('/') + 1)
     def title(loads: Loads): String = s"${table.name} · ${label(loads)}"
-    override def hint(loads: Loads): Option[String] = row(loads).filter(_.isDelete).map(_.content)
+    override def hint(loads: Loads): Option[String] = row(loads).filter(_.isDelete).map(_.content.label)
     override def tone(loads: Loads): Tone = if row(loads).exists(_.isDelete) then Tone.Bad else Tone.Path
     def needs(loads: Loads): List[Source[?]] = List(list, entries)
 
@@ -362,7 +362,7 @@ object IcebergNode:
     override def hint(loads: Loads): Option[String] =
       found(loads)
         .map { (history, file) =>
-          (List(file.kind).filter(_ != "statistics") :::
+          (List(file.kind).filter(_ != StatisticsFileRef.Kind.Statistics).map(_.label) :::
             List("not current").filterNot(_ => history.currentSnapshotId.contains(file.snapshotId))).mkString(" · ")
         }
         .filter(_.nonEmpty)

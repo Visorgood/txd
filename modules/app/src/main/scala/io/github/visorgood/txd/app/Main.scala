@@ -66,9 +66,10 @@ object Main:
       case _ => throw FailureException(Failure.TableNotNamed(session.ref)))
 
   private def print(target: CatalogRef)(lines: Session => List[String]): Unit =
-    Using.resource(Modules.registry.connect(target))(catalog =>
-      lines(Session(catalog, Modules.registry)).foreach(println)
-    )
+    Using.Manager { use =>
+      val catalog = use(Modules.registry.connect(target))
+      lines(use(Session(catalog, Modules.registry))).foreach(println)
+    }.get
 
   /** Every load `node` needs, run here, one after another, until it needs nothing more — a table
     * opens first, and only then says what its panel reads. Whatever a load throws is thrown on,
@@ -85,13 +86,16 @@ object Main:
   /** `explore`, on whatever screen it is given.
     *
     * The catalog opens before the screen does, so a wrong warehouse or an unreachable catalog is
-    * reported on the ordinary terminal rather than flashed on an alternate screen.
+    * reported on the ordinary terminal rather than flashed on an alternate screen. Released the
+    * other way round: the terminal is given back first, then the session's stores and the
+    * catalog are closed — which ends any read still waiting on them.
     */
   private[txd] def explore(target: CatalogRef, screen: Resource[IO, Screen]): IO[Explorer] =
     Resource
       .fromAutoCloseable(IO.blocking(Modules.registry.connect(target)))
-      .flatMap(catalog => screen.map(catalog -> _))
-      .use((catalog, screen) => Explore.loop(CatalogRoot(Session(catalog, Modules.registry)), screen))
+      .flatMap(catalog => Resource.fromAutoCloseable(IO(Session(catalog, Modules.registry))))
+      .flatMap(session => screen.map(session -> _))
+      .use((session, screen) => Explore.loop(CatalogRoot(session), screen))
 
   /** What went wrong, against what the command was pointed at. */
   private[txd] def failure(error: Throwable, invocation: Invocation): Failure =

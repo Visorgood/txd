@@ -5,6 +5,9 @@ package io.github.visorgood.txd.parquet
 
 import io.github.visorgood.txd.{Failure, FailureException, FileInfo, LocalStorage, SeekableInputStream, Storage}
 
+import org.apache.parquet.column.statistics.Statistics
+import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName
+
 import java.nio.file.{Files, NoSuchFileException, Path}
 import java.nio.{ByteBuffer, ByteOrder}
 import java.util.Comparator
@@ -116,4 +119,23 @@ class ParquetSuite extends munit.FunSuite:
     val known = Parquet.footer(counting, path.toString, Some(Files.size(path)))
     assertEquals(asked, 0)
     assertEquals(known, footer)
+  }
+
+  test("a size the table records wrong is not taken for a file that is not Parquet: the store says where it ends") {
+    val actual = Files.size(path)
+    for recorded <- List(actual - 100, actual + 100) do
+      val read = Parquet.footer(LocalStorage, path.toString, Some(recorded))
+      assertEquals(read.fileSize, actual, s"recorded ${recorded.toString}")
+      assertEquals(read.rowCount, footer.rowCount)
+  }
+
+  test("a column's bounds across the file need every row group's: one without statistics leaves them unknown") {
+    val int64 = org.apache.parquet.schema.Types.required(PrimitiveTypeName.INT64).named("n")
+    def chunk(values: Long*) =
+      val stats = Statistics.createStats(int64)
+      values.foreach(value => stats.updateStats(value))
+      stats
+    assertEquals(Parquet.fileBounds(int64, List(chunk(1, 5), chunk(3, 9))), Some(("1", "9")))
+    assertEquals(Parquet.fileBounds(int64, List(chunk(1, 5), null)), None)
+    assertEquals(Parquet.fileBounds(int64, Nil), None)
   }

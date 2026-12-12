@@ -7,6 +7,8 @@ import io.github.visorgood.txd.*
 import io.github.visorgood.txd.Panels.{bars, gridOr, left, num, opt, ratio, right, share, single, text}
 import io.github.visorgood.txd.Section.{Facts, Grid}
 
+import java.util.Locale
+
 /** What a Parquet file's panels hold: its footer, as tabs, sections and cells.
   *
   * Parquet's vocabulary throughout — the names of fields in its footer — and no judgement: a bar
@@ -236,7 +238,7 @@ object ParquetPanels:
             List(
               Cell(chunk.path, Tone.Name),
               Cell(chunk.logicalType.getOrElse(chunk.physicalType), Tone.Type),
-              Cell.dim(chunk.codec.toLowerCase),
+              Cell.dim(chunk.codec.toLowerCase(Locale.ROOT)),
               Cell(dataEncodings(chunk), if chunk.dictionaryFallback.contains(true) then Tone.Warn else Tone.Plain),
               num(chunk.valueCount),
               Cell.bytes(chunk.compressedSize),
@@ -383,7 +385,7 @@ object ParquetPanels:
           "STORAGE",
           "",
           List(
-            Fact("codec", Cell(chunk.codec.toLowerCase)),
+            Fact("codec", Cell(chunk.codec.toLowerCase(Locale.ROOT))),
             Fact("compressed", Cell.bytes(chunk.compressedSize)),
             Fact("uncompressed", Cell.bytes(chunk.uncompressedSize)),
             Fact("ratio", ratio(chunk.uncompressedSize, chunk.compressedSize)),

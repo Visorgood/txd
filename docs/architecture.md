@@ -4,7 +4,7 @@ How `txd` is put together so that it can inspect any open table format, in any s
 through any catalog, at any size — while the first release is still one combination of each:
 Iceberg, a REST catalog (Lakekeeper), Parquet, S3.
 
-**Status, 2026-12-11.** Decisions 1, 2, 3, 7, 9, 10 and 11 are decided; 4, 5, 6 and 8 are
+**Status, 2026-12-12.** Decisions 1, 2, 3, 6, 7, 9, 10, 11 and 12 are decided; 4, 5 and 8 are
 proposed and wait for the author. Each decision records the options, the outcome and the reason. Library facts were checked
 on that date against Maven Central and the libraries' sources, and say so.
 
@@ -270,8 +270,10 @@ connector, `uri` and `warehouse` are the common ones, and the rest — a Unity w
 account, a Nessie branch — pass to the connector as they are. Names are structured: a `Namespace`
 is a list of levels, and a `TableName` a namespace and a name (decision 10).
 
-The path connector is dashed: it was planned for the skeleton phase and moves to step 4, with the
-`StorageProvider`s it is the first to need.
+The path connector is built (step 4, decision 12), with the `StorageProvider`s it was the first to
+need. It takes a metadata file, a location in an object store this build reads, or a local
+directory a format finds a table in; any other location — `hdfs://`, `abfss://` — is the
+directory catalog's, since Hadoop's file systems reach those.
 
 ### Table format
 
@@ -730,7 +732,7 @@ columns, manifests that each span every partition, two cores; `ScaleBench` print
   kept for that file only: per manifest, the next file would be free but every file's metrics
   would stay — tens of thousands in a manifest of a big partition.
 - **Drawing builds only what is on screen.** The panel is built once per node and loads (`Last`,
-  a one-entry memo); a tab is laid out a line at a time, the grid's column widths measured once;
+  sixteen deep); a tab is laid out a line at a time, the grid's column widths measured once;
   the tree builds the rows in view. A grid of partitions, files or a storage report's files stops
   at a thousand rows (`Panels.Shown`), which the panel says: the tree is where every partition and
   file is walked.
@@ -749,7 +751,9 @@ columns, manifests that each span every partition, two cores; `ScaleBench` print
 - **Listed, not checked.** A manifest's entries and a snapshot's changes are read without column
   metrics, and their grids stop at a thousand rows too. A manifest of 82 000 entries: 3.5 s and
   311 MiB kept with the metrics, 0.7 s and 74 MiB without. A storage report counts what it lists
-  and keeps only the files it reports on.
+  and keeps only the files it reports on. It reads every manifest list and manifest in the
+  worker pool, which is as wide as the machine has cores: with 20 ms added to each file opened,
+  as an object store would, `lake.pageviews` took 8.1 s one after another, 4.2 s on two cores.
 - **A file is where it is.** A Parquet or Puffin file's node and loads are equal by storage, path
   and session; what the table knows of the file (`FileHints`) is left out of equality. With it
   in, every key press under a file of 2 000 columns compared and hashed every column's metrics:
@@ -949,7 +953,7 @@ directory is `NoTable`.
 The skeleton phase changes structure, not behaviour. The 177 tests were the proof: every one of
 them still asserts what it asserted, moved to the module that owns what it tests, and 20 more
 cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, decision 11 to 260,
-decision 12 to 273, and decision 6, with the fixes a review found, to 303.
+decision 12 to 273, and decision 6, with the fixes a review found, to 316.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The

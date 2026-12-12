@@ -5,6 +5,8 @@ package io.github.visorgood.txd.explore
 
 import io.github.visorgood.txd.*
 
+import java.util.Locale
+
 /** The state of `explore` and the one function that changes it.
   *
   * Pure on purpose: nothing here reads a catalog, a file, a key or a clock. A key press or a
@@ -176,6 +178,7 @@ object Explorer:
           case Some(meant) => pressed(state, meant)
           case None if letter == '/' => (state.copy(search = Some(Search("", state.selected))), Nil)
           case None if letter == '[' || letter == ']' => (switchTab(state, if letter == ']' then 1 else -1), Nil)
+          case None if letter == 'r' => reload(state)
           case None if letter == 'n' || letter == 'N' =>
             state.query
               .flatMap(found(state, _, at, if letter == 'n' then 1 else -1))
@@ -195,17 +198,21 @@ object Explorer:
         val node = state.selected
         if !state.isExpandable(node) then (state, Nil)
         else if !state.expanded(node) then
-          ensureLoaded(state.copy(expanded = state.expanded + node), state.feeds(node).toList)
+          val opening = retrying(state.copy(expanded = state.expanded + node), state.feeds(node).toList)
+          ensureLoaded(opening, opening.feeds(node).toList)
         else state.children(node).headOption.fold((state, Nil))(select(state, _))
       case Key.Left =>
         val node = state.selected
-        if state.expanded(node) && node != state.root then (state.copy(expanded = state.expanded - node), Nil)
+        if state.expanded(node) && node != state.root then
+          (state.copy(expanded = state.expanded -- openBelow(state, node)), Nil)
         else
           // The parent is the nearest row above that sits one level shallower.
           val depth = rows(at).depth
           rows.take(at).findLast(_.depth == depth - 1).fold((state, Nil))(row => select(state, row.node))
 
-  /** The letters that move, as in vi and less; `/`, `n` and `N` search; `[` and `]` switch tabs. */
+  /** The letters that move, as in vi and less; `/`, `n` and `N` search; `[` and `]` switch tabs;
+    * `r` reloads.
+    */
   private val letters = Map('q' -> Key.Quit, 'k' -> Key.Up, 'j' -> Key.Down, 'h' -> Key.Left, 'l' -> Key.Right)
 
   /** With the panel in focus the arrows scroll it and switch its tabs; Tab and Esc give the
@@ -220,6 +227,7 @@ object Explorer:
     case Key.Char(letter) =>
       letters.get(letter) match
         case Some(meant) => inPanel(state, meant)
+        case None if letter == 'r' => reload(state)
         case None if "/nN[]".contains(letter) => pressed(state.copy(focus = Focus.Tree), key)
         case None => (state, Nil)
     case Key.Enter | Key.Backspace => (state, Nil)
@@ -264,11 +272,11 @@ object Explorer:
     */
   private def found(state: Explorer, text: String, at: Int, step: Int, inclusive: Boolean = false): Option[Node] =
     val rows = state.rows
-    val wanted = text.toLowerCase
+    val wanted = text.toLowerCase(Locale.ROOT)
     val first = if inclusive then 0 else 1
     (first until first + rows.size).iterator
       .map(offset => rows(Math.floorMod(at + step * offset, rows.size)).node)
-      .find(node => state.label(node).toLowerCase.contains(wanted))
+      .find(node => state.label(node).toLowerCase(Locale.ROOT).contains(wanted))
 
   private def switchTab(state: Explorer, step: Int): Explorer =
     val tabs = state.panel.tabs
@@ -289,9 +297,48 @@ object Explorer:
       val moved = state.copy(selected = node, scroll = 0)
       val wanted = (moved.needs(node) ++ moved.expanded.toList.flatMap(moved.feeds)).toSet
       val abandoned = moved.loads.inFlight.filter(source => source.cancellable && !wanted(source))
-      val pruned = moved.copy(loads = abandoned.foldLeft(moved.loads)(_.removed(_)))
+      val pruned = retrying(moved.copy(loads = abandoned.foldLeft(moved.loads)(_.removed(_))), moved.needs(node))
       val (loaded, cmds) = ensureLoaded(pruned, pruned.needs(node))
       (loaded, abandoned.toList.sortBy(_.toString).map(Cmd.Cancel(_)) ::: cmds)
+
+  /** Forgets the failures among `sources`, so that asking for them again reads them again.
+    *
+    * Called when the user goes to a node, not when another load answers: a failure may have
+    * been a moment's — a timeout, a 503 — and going back to it is the retry. Asked again on
+    * every answer, a source that keeps failing would be read in a loop.
+    */
+  private def retrying(state: Explorer, sources: List[Source[?]]): Explorer =
+    val failed = sources.filter(source => state.loads(source).exists(_.isInstanceOf[Loadable.Failed[?]]))
+    if failed.isEmpty then state
+    else state.copy(loads = failed.foldLeft(state.loads)(_.removed(_)), retained = state.retained.removed(failed))
+
+  /** Reads again what the selected node reads, answered or failed — on a table, the table itself,
+    * as its catalog has it now — and closes what was open below it, which may not be there any
+    * more. A load still on its way is left to answer.
+    */
+  private def reload(state: Explorer): (Explorer, List[Cmd]) =
+    val node = state.selected
+    val below = openBelow(state, node)
+    // What an open node above lists its children from is that node's to reload: dropped here, the
+    // selection would leave the tree until it answered.
+    val above = (state.expanded -- below).flatMap(state.feeds)
+    val answered = (state.needs(node) ++ state.feeds(node)).distinct.filter(source =>
+      !above(source) && state.loads(source).exists(_ != Loadable.Loading)
+    )
+    val next = state.copy(
+      loads = answered.foldLeft(state.loads)(_.removed(_)),
+      retained = state.retained.removed(answered),
+      expanded = state.expanded -- (below - node),
+      scroll = 0
+    )
+    ensureLoaded(next, next.needs(node) ++ Option.when(next.expanded(node))(next.feeds(node)).flatten)
+
+  /** The open nodes at and below `node`: what closing it closes. A node hidden under a closed
+    * one is not kept open, so what it reads can be forgotten (see [[Retained]]).
+    */
+  private def openBelow(state: Explorer, node: Node): Set[Node] =
+    if !state.expanded(node) then Set.empty
+    else state.children(node).foldLeft(Set(node))((open, child) => open ++ openBelow(state, child))
 
   /** Drops the answers that no selected or open node reads, past [[Retained]]'s budgets. */
   private def forget(state: Explorer): Explorer =

@@ -53,6 +53,12 @@ class PathSuite extends munit.FunSuite:
     }
   }
 
+  test("a location in a store this build cannot read is a directory catalog's: Hadoop's file systems reach it") {
+    for location <- List("hdfs://namenode:8020/warehouse", "abfss://lake@account.dfs.core.windows.net/warehouse") do
+      assertEquals(Modules.registry.connectorFor(CatalogRef.at(location)).map(_.name), Some("hadoop"), location)
+    assertEquals(Modules.registry.connectorFor(CatalogRef.at("s3://bucket/warehouse")).map(_.name), Some("path"))
+  }
+
   test("described by its directory, a table prints what its catalog prints, under the directory's name") {
     val name = TableName.parse(Warehouse.configured.toString)
     for part <- List(None, Some("snapshots"), Some("refs")) do

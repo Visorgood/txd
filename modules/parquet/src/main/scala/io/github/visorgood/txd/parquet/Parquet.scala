@@ -15,6 +15,7 @@ import org.apache.parquet.schema.PrimitiveType
 import java.io.{BufferedInputStream, ByteArrayInputStream, InputStream}
 import java.nio.charset.StandardCharsets
 import java.nio.{ByteBuffer, ByteOrder}
+import java.util.Locale
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 import scala.util.Using
@@ -29,12 +30,25 @@ import scala.util.Using
   */
 object Parquet:
 
-  /** `size` is the file's length when the table already knows it, which saves asking the store. */
+  /** `size` is the file's length as the table records it, which saves asking the store.
+    *
+    * When it is right, the file's magic is where it says the file ends. When it is not, the
+    * store is asked, and the footer read where the file really ends: the footer's `fileSize` is
+    * then the store's, and the table's check sees the two differ instead of a file that seems not
+    * to be Parquet.
+    */
   def footer(storage: Storage, path: String, size: Option[Long] = None): ParquetFooter =
-    val length = size.getOrElse(storage.length(path))
     // Read first, and checked here: parquet-hadoop reports a file that is not Parquet as a bare
     // RuntimeException, which would be indistinguishable from any other.
-    val footerSize = footerLength(storage, path, length)
+    val recorded = size.map(length => length -> footerLength(storage, path, length))
+    val (length, footerSize) = recorded match
+      case Some((length, Right(footerSize))) => (length, footerSize)
+      case _ =>
+        val stored = storage.length(path)
+        val found = recorded match
+          case Some((length, wrong)) if length == stored => wrong
+          case _ => footerLength(storage, path, stored)
+        found.fold(detail => throw FailureException(Failure.Corrupt(path, detail)), stored -> _)
     Using.resource(ParquetFileReader.open(ParquetInput(storage, path, length))) { reader =>
       val metadata = reader.getFooter
       val file = metadata.getFileMetaData
@@ -47,7 +61,7 @@ object Parquet:
         fileSize = length,
         footerLength = footerSize,
         createdBy = Option(file.getCreatedBy),
-        encryption = file.getEncryptionType.toString.toLowerCase.replace('_', ' '),
+        encryption = file.getEncryptionType.toString.toLowerCase(Locale.ROOT).replace('_', ' '),
         keyValueMetadata = file.getKeyValueMetaData.asScala.toList.sortBy(_._1),
         columns = file.getSchema.getColumns.asScala.toList.map { descriptor =>
           val primitive = descriptor.getPrimitiveType
@@ -55,27 +69,44 @@ object Parquet:
           val chunks = chunksOf.getOrElse(path, Nil)
           // The file's own statistics for the column: its chunks' merged, as a reader with no
           // table would see them. Merged by Parquet, by type: the strings would not compare.
-          val merged = Statistics.createStats(primitive)
-          chunks.flatMap(chunk => Option(chunk.getStatistics).filterNot(_.isEmpty)).foreach(merged.mergeStatistics)
+          val bounds = fileBounds(primitive, chunks.map(_.getStatistics))
           ParquetColumn(
             path = path,
             fieldId = Option(primitive.getId).map(_.intValue),
             physicalType = physical(primitive.getPrimitiveTypeName.toString, primitive.getTypeLength),
             logicalType = Option(primitive.getLogicalTypeAnnotation).map(_.toString),
-            repetition = primitive.getRepetition.toString.toLowerCase,
+            repetition = primitive.getRepetition.toString.toLowerCase(Locale.ROOT),
             maxDefinitionLevel = descriptor.getMaxDefinitionLevel,
             maxRepetitionLevel = descriptor.getMaxRepetitionLevel,
             valueCount = chunks.map(_.getValueCount).sum,
             nullCount = Option.when(chunks.forall(chunk => Option(chunk.getStatistics).exists(_.isNumNullsSet)))(
               chunks.map(_.getStatistics.getNumNulls).sum
             ),
-            min = Option.when(merged.hasNonNullValue)(merged.minAsString),
-            max = Option.when(merged.hasNonNullValue)(merged.maxAsString)
+            min = bounds.map(_._1),
+            max = bounds.map(_._2)
           )
         },
         rowGroups = metadata.getBlocks.asScala.toVector.zipWithIndex.map(rowGroup)
       )
     }
+
+  /** A column's bounds across the file, from its chunks' statistics: merged by Parquet, by type,
+    * since the strings would not compare. Only when every chunk has some — a row group without
+    * them may hold values outside what the others say — and some value is not null.
+    */
+  private[parquet] def fileBounds(
+      primitive: PrimitiveType,
+      chunks: List[Statistics[?] | Null]
+  ): Option[(String, String)] =
+    val stats = chunks.flatMap(chunk => Option(chunk).filterNot(_.isEmpty))
+    Option
+      .when(stats.nonEmpty && stats.size == chunks.size) {
+        val merged = Statistics.createStats(primitive)
+        stats.foreach(merged.mergeStatistics)
+        merged
+      }
+      .filter(_.hasNonNullValue)
+      .map(merged => (merged.minAsString, merged.maxAsString))
 
   /** One column chunk's page index (R15): where each page is and which rows it holds, and — when
     * the writer wrote a column index too — each page's null count and bounds.
@@ -133,7 +164,7 @@ object Parquet:
     PageIndex(
       hasOffsets = offsets.isDefined,
       hasValues = values.isDefined,
-      boundaryOrder = values.map(_.getBoundaryOrder.toString.toLowerCase),
+      boundaryOrder = values.map(_.getBoundaryOrder.toString.toLowerCase(Locale.ROOT)),
       pages = pages
     )
 
@@ -159,17 +190,22 @@ object Parquet:
     * magic `PAR1` — `PARE` when the footer is encrypted. A wide table with many row groups can
     * carry a footer of megabytes, and every reader fetches it before anything else.
     */
-  private def footerLength(storage: Storage, path: String, length: Long): Long =
-    def corrupt(detail: String) = FailureException(Failure.Corrupt(path, detail))
-    if length < 12 then throw corrupt(s"${length.toString} bytes: too short for a Parquet file")
-    Using.resource(storage.open(path)) { stream =>
-      stream.seek(length - 8)
-      val tail = stream.readNBytes(8)
-      val magic = new String(tail, 4, 4, StandardCharsets.US_ASCII)
-      if magic != "PAR1" && magic != "PARE" then
-        throw corrupt(s"not a Parquet file: it ends in ${magic.map(c => if c.isControl then '.' else c)}, not PAR1")
-      ByteBuffer.wrap(tail, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt & 0xffffffffL
-    }
+  private def footerLength(storage: Storage, path: String, length: Long): Either[String, Long] =
+    if length < 12 then Left(s"${length.toString} bytes: too short for a Parquet file")
+    else
+      Using.resource(storage.open(path)) { stream =>
+        val tail =
+          try
+            stream.seek(length - 8)
+            stream.readNBytes(8)
+          catch case _: java.io.EOFException => Array.emptyByteArray
+        if tail.length < 8 then Left(s"shorter than ${length.toString} bytes")
+        else
+          val magic = new String(tail, 4, 4, StandardCharsets.US_ASCII)
+          if magic != "PAR1" && magic != "PARE" then
+            Left(s"not a Parquet file: it ends in ${magic.map(c => if c.isControl then '.' else c)}, not PAR1")
+          else Right(ByteBuffer.wrap(tail, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt & 0xffffffffL)
+      }
 
   private def rowGroup(block: BlockMetaData, ordinal: Int): RowGroupMeta =
     RowGroupMeta(

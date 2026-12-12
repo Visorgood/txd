@@ -45,10 +45,10 @@ class MetadataSuite extends munit.FunSuite:
     val list = Iceberg.manifests(pageviews).get
     assertEquals(list.snapshotId, pageviews.currentSnapshot.snapshotId)
     assertEquals(
-      list.manifests.map(m => (m.content, m.specId)).sorted,
+      list.manifests.map(m => (m.content.label, m.specId)).sorted,
       Vector(("data", 0), ("data", 1), ("deletes", 0), ("deletes", 1))
     )
-    val late = list.manifests.find(m => m.content == "data" && m.specId == 1).get
+    val late = list.manifests.find(m => m.content == ManifestRow.Content.Data && m.specId == 1).get
     assertEquals(
       late.partitions.map(p => (p.field, p.lower, p.upper)),
       List(("country", Some("US"), Some("US")), ("event_ts_day", Some("2026-09-07"), Some("2026-09-07")))
@@ -57,9 +57,13 @@ class MetadataSuite extends munit.FunSuite:
   }
 
   test("a manifest's entries are its files, each with what the snapshot that wrote it did to it") {
-    val first = Iceberg.manifests(pageviews).get.manifests.find(m => m.content == "data" && m.specId == 0).get
+    val first =
+      Iceberg.manifests(pageviews).get.manifests.find(m => m.content == ManifestRow.Content.Data && m.specId == 0).get
     val entries = Iceberg.manifestEntries(pageviews, first.path)
-    assertEquals(entries.map(e => (e.name, e.status)).sorted, Vector(("de.parquet", "added"), ("us.parquet", "added")))
+    assertEquals(
+      entries.map(e => (e.name, e.status.label)).sorted,
+      Vector(("de.parquet", "added"), ("us.parquet", "added"))
+    )
     // Added by the first commit: the snapshot and sequence number are inherited from the manifest.
     assertEquals(entries.map(_.snapshotId).distinct, Vector(first.addedSnapshotId))
     assertEquals(entries.map(_.dataSequenceNumber).distinct, Vector(Some(first.sequenceNumber)))
@@ -68,8 +72,13 @@ class MetadataSuite extends munit.FunSuite:
     assert(entries.forall(e => e.records.isDefined && e.size.isDefined && e.file.exists(_.columns.isEmpty)), entries)
     val added = Iceberg.snapshot(pageviews, first.addedSnapshotId.get).addedData
     assert(added.nonEmpty && added.forall(_.columns.isEmpty), added)
-    val deletes = Iceberg.manifests(pageviews).get.manifests.find(m => m.content == "deletes" && m.specId == 0).get
-    assertEquals(Iceberg.manifestEntries(pageviews, deletes.path).map(_.content), Vector("equality deletes"))
+    val deletes = Iceberg
+      .manifests(pageviews)
+      .get
+      .manifests
+      .find(m => m.content == ManifestRow.Content.Deletes && m.specId == 0)
+      .get
+    assertEquals(Iceberg.manifestEntries(pageviews, deletes.path).map(_.content), Vector(Content.EqualityDeletes))
   }
 
   test("an overwrite rewrites the manifest it deletes from: the file it deleted is a tombstone, the other existing") {
@@ -81,10 +90,10 @@ class MetadataSuite extends munit.FunSuite:
       .getOrElse(fail("no manifest with a deleted entry"))
     val entries = Iceberg.manifestEntries(evolved, rewritten.path)
     assertEquals(
-      entries.map(e => (e.name, e.status)).sorted,
+      entries.map(e => (e.name, e.status.label)).sorted,
       Vector(("before-kept.parquet", "existing"), ("before.parquet", "deleted"))
     )
-    val tombstone = entries.find(_.status == "deleted").get
+    val tombstone = entries.find(_.status == ManifestEntryRow.Status.Deleted).get
     assertEquals(tombstone.file, None)
     assertEquals(
       tombstone.snapshotId,
@@ -94,9 +103,10 @@ class MetadataSuite extends munit.FunSuite:
     assertEquals(tombstone.records, Some(100L))
   }
 
-  test("a manifest the current snapshot does not list is an error that names it") {
-    val error = intercept[IllegalArgumentException](Iceberg.manifestEntries(pageviews, "/nowhere-m0.avro"))
-    assert(error.getMessage.contains("/nowhere-m0.avro"), error.getMessage)
+  test("a manifest the current snapshot does not list is the tool's own check, stated, and names it") {
+    intercept[FailureException](Iceberg.manifestEntries(pageviews, "/nowhere-m0.avro")).failure match
+      case Failure.Corrupt(_, detail) => assert(detail.contains("/nowhere-m0.avro"), detail)
+      case other => fail(other.toString)
   }
 
   // -- a snapshot in full ------------------------------------------------------
@@ -117,9 +127,10 @@ class MetadataSuite extends munit.FunSuite:
     assertEquals(detail.manifests.size, 4)
   }
 
-  test("a snapshot that is not there says it may have been expired") {
-    val error = intercept[IllegalArgumentException](Iceberg.snapshot(pageviews, 42L))
-    assert(error.getMessage.contains("expired"), error.getMessage)
+  test("a snapshot that is not there says it has been expired, as the tool's own check") {
+    intercept[FailureException](Iceberg.snapshot(pageviews, 42L)).failure match
+      case Failure.Corrupt(_, detail) => assert(detail.contains("expired"), detail)
+      case other => fail(other.toString)
   }
 
   // -- metadata.json -----------------------------------------------------------
@@ -145,8 +156,8 @@ class MetadataSuite extends munit.FunSuite:
   }
 
   test("the snapshot log tells a rollback from a commit") {
-    assertEquals(Iceberg.history(evolved).snapshotLog.map(_.move), List("first", "commit", "commit", "rollback"))
-    assertEquals(Iceberg.history(pageviews).snapshotLog.map(_.move).distinct, List("first", "commit"))
+    assertEquals(Iceberg.history(evolved).snapshotLog.map(_.move.label), List("first", "commit", "commit", "rollback"))
+    assertEquals(Iceberg.history(pageviews).snapshotLog.map(_.move.label).distinct, List("first", "commit"))
   }
 
   test("statistics files are listed with their blobs, and which snapshot they are for") {
@@ -195,11 +206,11 @@ class MetadataSuite extends munit.FunSuite:
 
   test("both kinds of statistics file are listed by the format that opens them") {
     assertEquals(
-      Iceberg.history(evolved).statisticsFiles.map(f => (f.kind, f.format)).distinct,
+      Iceberg.history(evolved).statisticsFiles.map(f => (f.kind.label, f.format)).distinct,
       List(("statistics", "puffin"))
     )
     assertEquals(
-      Iceberg.history(pageviews).statisticsFiles.map(f => (f.kind, f.format)),
+      Iceberg.history(pageviews).statisticsFiles.map(f => (f.kind.label, f.format)),
       List(("partition statistics", "parquet"))
     )
   }
@@ -267,7 +278,17 @@ class MetadataSuite extends munit.FunSuite:
   }
 
   test("a manifest of more entries than a panel shows lists the first, and says of how many") {
-    val entry = ManifestEntryRow("added", None, None, None, "/t/data/f.parquet", "data", Some(1L), Some(1L), None)
+    val entry = ManifestEntryRow(
+      ManifestEntryRow.Status.Added,
+      None,
+      None,
+      None,
+      "/t/data/f.parquet",
+      Content.Data,
+      Some(1L),
+      Some(1L),
+      None
+    )
     val rows = Vector.tabulate(Panels.Shown + 5)(i => entry.copy(path = f"/t/data/f$i%05d.parquet"))
     val lines = text(List(Tab("Entries", MetadataPanels.entries(rows))), "Entries")
     assertEquals(lines.count(_.contains(".parquet")), Panels.Shown)

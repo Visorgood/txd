@@ -250,6 +250,49 @@ class ExploreSuite extends CatsEffectSuite:
     }
   }
 
+  warehouse.test("quitting mid-read does not wait for a read that ignores interrupts: closing the catalog ends it") {
+    dir =>
+      val started, ended = new AtomicBoolean(false)
+      val deaf = Resource.fromAutoCloseable(
+        IO.blocking(IcebergConnection(local(dir), DeafCatalog.open(dir, clicksName, started, ended)))
+      )
+      def opening(state: Explorer) =
+        state.loads(Opened(session(state), TableName.parse(clicksName))).contains(Loadable.Loading)
+      // Before, leaving waited for the read, and the read for the catalog to close: the test timed out.
+      val script = toClicks :+ Step(state => onTable(clicksName)(state) && opening(state) && started.get, Key.Quit)
+      for
+        last <- explore(deaf, script*)
+        // The read, abandoned, ends once the catalog is closed — after `explore` has returned.
+        _ <- IO.blocking(while !ended.get do Thread.sleep(10)).timeout(5.seconds)
+      yield assert(!last.running)
+  }
+
+  /** A HadoopCatalog whose load of one table ignores interrupts and ends only once it is closed:
+    * a socket read, as far as the loop can tell.
+    */
+  private final class DeafCatalog(slowTable: String, started: AtomicBoolean, ended: AtomicBoolean)
+      extends HadoopCatalog:
+    private val closed = new AtomicBoolean(false)
+    override def loadTable(id: TableIdentifier): Table =
+      if id.toString == slowTable then
+        started.set(true)
+        while !closed.get do
+          try Thread.sleep(10)
+          catch case _: InterruptedException => ()
+        ended.set(true)
+        throw java.net.SocketException("closed")
+      super.loadTable(id)
+    override def close(): Unit =
+      closed.set(true)
+      super.close()
+
+  private object DeafCatalog:
+    def open(dir: Path, slowTable: String, started: AtomicBoolean, ended: AtomicBoolean): DeafCatalog =
+      val catalog = DeafCatalog(slowTable, started, ended)
+      catalog.setConf(new Configuration())
+      catalog.initialize("deaf", Map("warehouse" -> dir.toString).asJava)
+      catalog
+
   /** A HadoopCatalog that never finishes loading one table unless the thread is interrupted. */
   private final class SlowCatalog(slowTable: String, started: AtomicBoolean, interrupted: AtomicBoolean)
       extends HadoopCatalog:

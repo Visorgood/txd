@@ -178,6 +178,23 @@ class ExplorerSuite extends munit.FunSuite:
     assertEquals(state.status(clicks), Some(Loadable.Failed(failure)))
   }
 
+  test("a table that could not be opened is opened again when the selection comes back to it") {
+    val failure = List("error: cannot reach the catalog")
+    val (failed, _) = run(atEvents, Msg.Pressed(Key.Down), Msg.Loaded(opened(clicksName), Left(failure)))
+    val (away, _) = run(failed, Msg.Pressed(Key.Down))
+    assertEquals(away.loads(opened(clicksName)), Some(Loadable.Failed(failure)), "kept while away: the tree marks it")
+    val (back, cmds) = run(away, Msg.Pressed(Key.Up))
+    assertEquals(cmds, List(Cmd.Cancel(opened("prod.events.impressions")), Cmd.Load(opened(clicksName))))
+    assertEquals(back.loads(opened(clicksName)), Some(Loadable.Loading))
+  }
+
+  test("another load answering does not retry a failure: one that keeps failing would be read in a loop") {
+    val failure = List("error: cannot reach the catalog")
+    val (failed, _) = run(atEvents, Msg.Pressed(Key.Down), Msg.Loaded(opened(clicksName), Left(failure)))
+    val (_, cmds) = run(failed, Msg.Loaded(Listing(session, Namespace.parse("staging")), Right(Nil)))
+    assertEquals(cmds, Nil)
+  }
+
   test("moving off a table still opening cancels that load and forgets it") {
     val (state, cmds) = run(atEvents, press(Key.Down, Key.Down)*)
     assertEquals(
@@ -505,4 +522,38 @@ class ExplorerSuite extends munit.FunSuite:
     val (readAgain, dropped) = answered.read(Set(sources.head))
     assertEquals(dropped, Set.empty)
     assertEquals(readAgain.read(Set.empty)._2, Set[Source[?]](sources(1)))
+  }
+
+  // -- reloading ----------------------------------------------------------------
+
+  test("r reads again what the selected node reads, but not what the open node above lists it from") {
+    val (reloaded, cmds) = run(onFile, Msg.Pressed(Key.Char('r')))
+    assertEquals(cmds, List(Cmd.Load(blocks.index)))
+    assertEquals(reloaded.loads(blocks.index), Some(Loadable.Loading))
+    assertEquals(reloaded.loads(Toy.Files(clicksTable)).map(_ != Loadable.Loading), Some(true))
+    assertEquals(reloaded.selected, file("a.blk"))
+  }
+
+  test("r on a table opens it again, and closes what was open below it") {
+    val (onTable, _) = select(clicks, atFiles)
+    assert(onTable.expanded(files))
+    val (reloaded, cmds) = run(onTable, Msg.Pressed(Key.Char('r')))
+    assert(cmds.contains(Cmd.Load(opened(clicksName))), cmds)
+    assert(reloaded.expanded(clicks) && !reloaded.expanded(files), reloaded.expanded)
+  }
+
+  test("r retries a failure, with the panel in focus too; a load on its way is left to answer") {
+    val failure = List("error: cannot read from storage")
+    val (onBlocks, _) = select(file("a.blk"), atFiles)
+    val (broken, _) = run(onBlocks, Msg.Loaded(blocks.index, Left(failure)), Msg.Pressed(Key.NextTab))
+    val (retried, cmds) = run(broken, Msg.Pressed(Key.Char('r')))
+    assertEquals(cmds, List(Cmd.Load(blocks.index)))
+    assertEquals(retried.focus, Focus.Panel)
+    assertEquals(run(retried, Msg.Pressed(Key.Char('r')))._2, Nil)
+  }
+
+  test("closing a node closes what is open below it, so what those read can be forgotten") {
+    val (onTable, _) = select(clicks, atFiles)
+    val (closed, _) = run(onTable, Msg.Pressed(Key.Left))
+    assert(!closed.expanded(clicks) && !closed.expanded(files), closed.expanded)
   }

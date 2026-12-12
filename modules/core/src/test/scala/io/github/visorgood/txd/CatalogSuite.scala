@@ -91,3 +91,23 @@ class CatalogSuite extends munit.FunSuite:
     )
     assertEquals(classify(java.io.IOException("disk on fire")), Failure.StorageUnreadable("disk on fire"))
   }
+
+  test("a session opens one store per provider and properties, and closes them when it is closed") {
+    var opened, closed = 0
+    object Counted extends StorageProvider:
+      val schemes: Set[String] = Set("mem")
+      def open(properties: Map[String, String]): Storage =
+        opened += 1
+        new Storage:
+          def length(path: String): Long = 0
+          def open(path: String): SeekableInputStream = throw UnsupportedOperationException()
+          def list(prefix: String): Iterator[FileInfo] = Iterator.empty
+          override def close(): Unit = closed += 1
+    val session = Session(Toy.Connection(Map.empty), Registry(Nil, Nil, Nil, List(Counted), Nil))
+    val first = session.storage("mem://a/t1")
+    assert(session.storage("mem://b/t2") eq first, "a second table on the same store reads through the same client")
+    assert(!(session.storage("mem://a/t1", Map("token" -> "vended")) eq first), "other properties, another client")
+    assertEquals((opened, closed), (2, 0))
+    session.close()
+    assertEquals(closed, 2)
+  }

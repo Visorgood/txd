@@ -151,8 +151,18 @@ object Tui:
     list.select(Integer.valueOf(selected - first))
     frame.renderStatefulWidget(treeWidget(state, shown, treeWidth), panes.get(0), list)
     val fits = renderPanel(frame, state, panes.get(1))
-    frame.renderWidget(statusWidget(state), screen.get(1))
+    // The marker has a place of its own at the right, so a narrow terminal cuts the keys, not it.
+    val status = Layout.horizontal().constraints(Constraint.fill(), Constraint.length(Busy.length)).split(screen.get(1))
+    frame.renderWidget(statusWidget(state), status.get(0))
+    val busy = if state.isLoading then Busy else ""
+    frame.renderWidget(
+      Paragraph.builder().text(Text.from(Line.from(Span.styled(busy, Style.EMPTY.fg(Color.YELLOW))))).build(),
+      status.get(1)
+    )
     fits
+
+  /** Said at the right of the status line while anything is loading. */
+  private val Busy = " loading…"
 
   /** The frame as plain text, one string per row: what a test compares against. */
   private[txd] def snapshot(state: Explorer, width: Int, height: Int): List[String] =
@@ -269,11 +279,9 @@ object Tui:
         )
       case None =>
         val help = state.focus match
-          case Focus.Tree => " ↑↓ move  → open  ← back  Tab panel  [ ] view  / find  q quit"
-          case Focus.Panel => " ↑↓ PgUp PgDn scroll  ← → view  Tab tree  q quit"
-        val keys = Span.styled(help, Style.EMPTY.dim())
-        val busy = Span.styled(if state.isLoading then "   loading…" else "", Style.EMPTY.fg(Color.YELLOW))
-        Line.from(keys, busy)
+          case Focus.Tree => " ↑↓ move  → open  ← back  Tab panel  [ ] view  / find  r reload  q quit"
+          case Focus.Panel => " ↑↓ PgUp PgDn scroll  ← → view  Tab tree  r reload  q quit"
+        Line.from(Span.styled(help, Style.EMPTY.dim()))
     Paragraph.builder().text(Text.from(line)).build()
 
   /** A pane's frame: the one the arrows move in is drawn bright, the other dim. */

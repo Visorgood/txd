@@ -71,7 +71,7 @@ class TuiSuite extends munit.FunSuite:
         "│  ▸ orders         ││  prod    namespace                  │",
         "│                   ││  orders  table                      │",
         "╰───────────────────╯╰─────────────────────────────────────╯",
-        " ↑↓ move  → open  ← back  Tab panel  [ ] view  / find  q qui"
+        " ↑↓ move  → open  ← back  Tab panel  [ ] view  / fi"
       )
     )
   }

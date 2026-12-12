@@ -12,8 +12,12 @@ import java.time.Instant
   *
   * Kept small on purpose — what a footer, a log or a manifest reader needs, and no more. Each
   * library's own I/O interface is an adapter over this one.
+  *
+  * Closeable, because a store may hold a client — S3's keeps a pool of connections — and nothing
+  * to close by default. Whoever opened a store closes it: a [[Session]] the stores it opened, a
+  * connector the one it opened to look at a location.
   */
-trait Storage:
+trait Storage extends AutoCloseable:
   def length(path: String): Long
   def open(path: String): SeekableInputStream
 
@@ -21,6 +25,8 @@ trait Storage:
     * millions: whoever lists takes as many as it needs.
     */
   def list(prefix: String): Iterator[FileInfo]
+
+  def close(): Unit = ()
 
 object Storage:
   /** The scheme of a location — `s3`, `gs`, `hdfs` — or `file` for a plain path. */

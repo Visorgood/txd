@@ -15,30 +15,38 @@ package io.github.visorgood.txd
 final case class PathConnector(formats: List[TableFormat], storages: List[StorageProvider]) extends CatalogConnector:
   val name = "path"
 
-  /** A metadata file, any location in object storage — where a directory catalog cannot go — or
-    * a local directory a format finds its metadata in.
+  /** A metadata file; any location in an object store this build reads, where a directory
+    * catalog cannot go; or a local directory a format finds its metadata in. Any other location —
+    * `hdfs://`, `abfss://` — is a directory catalog's: Hadoop's file systems reach those.
     */
   def accepts(ref: CatalogRef): Boolean =
     ref.uri.isEmpty && ref.warehouse.exists { location =>
-      PathConnector.isMetadataFile(location) || Storage.scheme(location) != "file" ||
-      storageFor(ref, location).exists(storage => formats.exists(_.detect(storage, location)))
+      val scheme = Storage.scheme(location)
+      PathConnector.isMetadataFile(location) ||
+      (scheme != "file" && storages.exists(_.schemes.contains(scheme))) ||
+      (scheme == "file" && detected(ref, location).isDefined)
     }
 
   def connect(ref: CatalogRef): CatalogConnection =
     val location = PathConnector.absolute(ref.warehouse.getOrElse(ref.location))
     val root = PathConnector.root(location)
-    val storage = storageFor(ref, location).getOrElse(
+    if !storages.exists(_.schemes.contains(Storage.scheme(location))) then
       throw FailureException(
         Failure.Unsupported("storage for", s"${Storage.scheme(location)}://", storages.flatMap(_.schemes))
       )
-    )
-    val format = formats
-      .find(_.detect(storage, location))
+    val format = detected(ref, location)
       .getOrElse(throw FailureException(Failure.NoTable(location, formats.map(_.name))))
     PathConnection(ref, TableName(Namespace.root, PathConnector.lastSegment(root)), format.name, location)
 
-  private def storageFor(ref: CatalogRef, location: String): Option[Storage] =
-    storages.find(_.schemes.contains(Storage.scheme(location))).map(_.open(ref.properties))
+  /** The format that finds a table at the location, looked for through a store opened for the
+    * purpose and closed after: the table, once opened, reads through its session's.
+    */
+  private def detected(ref: CatalogRef, location: String): Option[TableFormat] =
+    storages
+      .find(_.schemes.contains(Storage.scheme(location)))
+      .flatMap(provider =>
+        scala.util.Using.resource(provider.open(ref.properties))(storage => formats.find(_.detect(storage, location)))
+      )
 
 object PathConnector:
   /** A metadata file names one version of a table, so a reader opens exactly that version. */

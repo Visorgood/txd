@@ -7,6 +7,8 @@ import io.github.visorgood.txd.*
 import io.github.visorgood.txd.Panels.{bars, gridOr, left, num, opt, right, single, text}
 import io.github.visorgood.txd.Section.{Facts, Grid}
 
+import java.util.Locale
+
 /** The panels of Iceberg's metadata layer: a snapshot in full, manifests, what `metadata.json`
   * keeps of the table's past, and the table's storage against its metadata.
   *
@@ -113,7 +115,7 @@ object MetadataPanels:
         yield added + existing
         List(
           Cell(manifest.name, Tone.Path),
-          Cell(manifest.content, if manifest.isDelete then Tone.Bad else Tone.Plain),
+          Cell(manifest.content.label, if manifest.isDelete then Tone.Bad else Tone.Plain),
           Cell(manifest.specId.toString, Tone.Number),
           num(manifest.sequenceNumber),
           Cell.bytes(manifest.length),
@@ -154,7 +156,7 @@ object MetadataPanels:
   def manifest(row: ManifestRow, entries: List[Section]): List[Tab] =
     val facts = Facts(
       "MANIFEST",
-      row.content,
+      row.content.label,
       List(
         Fact("name", Cell(row.name, Tone.Path)),
         Fact("partition spec", Cell(row.specId.toString, Tone.Number)),
@@ -211,16 +213,17 @@ object MetadataPanels:
 
   /** Every entry, tombstones included: what the snapshot that wrote the manifest did to each file. */
   def entries(rows: Vector[ManifestEntryRow]): List[Section] =
+    import ManifestEntryRow.Status
     val counts = rows
-      .groupBy(_.status)
+      .groupBy(_.status.label)
       .toList
       .sortBy(_._1)
       .map((status, in) => s"${Render.count(in.size.toLong)} $status")
       .mkString(", ")
-    def status(value: String) = value match
-      case "added" => Cell(value, Tone.Good)
-      case "deleted" => Cell(value, Tone.Bad)
-      case _ => Cell(value)
+    def status(value: Status) = value match
+      case Status.Added => Cell(value.label, Tone.Good)
+      case Status.Deleted => Cell(value.label, Tone.Bad)
+      case _ => Cell(value.label)
     List(
       gridOr("empty")(
         "ENTRIES",
@@ -239,8 +242,8 @@ object MetadataPanels:
         rows.iterator.take(Panels.Shown).toList.map { entry =>
           List(
             status(entry.status),
-            Cell(entry.name, if entry.status == "deleted" then Tone.Dim else Tone.Path),
-            Cell(entry.content, if entry.content == Content.Data.label then Tone.Plain else Tone.Bad),
+            Cell(entry.name, if entry.status == Status.Deleted then Tone.Dim else Tone.Path),
+            IcebergPanels.content(entry.content),
             entry.file.fold(Cell.Dash)(partition),
             opt(entry.records),
             entry.size.fold(Cell.Dash)(Cell.bytes),
@@ -256,10 +259,10 @@ object MetadataPanels:
 
   val MetadataTabs: List[String] = List("Log", "Schemas", "Specs", "Statistics")
 
-  private def move(kind: String): Cell = kind match
-    case "commit" => Cell(kind)
-    case "rollback" | "jump" => Cell(kind, Tone.Warn)
-    case _ => Cell.dim(kind)
+  private def move(kind: SnapshotLogRow.Move): Cell = kind match
+    case SnapshotLogRow.Move.Commit => Cell(kind.label)
+    case SnapshotLogRow.Move.Rollback | SnapshotLogRow.Move.Jump => Cell(kind.label, Tone.Warn)
+    case _ => Cell.dim(kind.label)
 
   def metadata(history: MetadataHistory): List[Tab] =
     val current = Facts(
@@ -374,7 +377,7 @@ object MetadataPanels:
         val puffin = history.statistics.find(_.path == path)
         val facts = Facts(
           "FILE",
-          file.kind,
+          file.kind.label,
           List(
             Fact("name", Cell(name(file.path), Tone.Path)),
             Fact("format", Cell(file.format)),
@@ -512,7 +515,7 @@ object MetadataPanels:
           List(stored("ORPHANS", s"older than $threshold", report.orphans)),
           List(missing),
           List(
-            stored(s"YOUNGER THAN ${threshold.toUpperCase}", "named by nothing yet", report.recent),
+            stored(s"YOUNGER THAN ${threshold.toUpperCase(Locale.ROOT)}", "named by nothing yet", report.recent),
             outside,
             mismatched
           )
