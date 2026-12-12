@@ -1070,7 +1070,7 @@ them still asserts what it asserted, moved to the module that owns what it tests
 cover the seams — 197 in all. Decisions 7 and 10 brought it to 223, decision 11 to 260,
 decision 12 to 273, decision 6, with the fixes a review found, to 316, and the second review
 — of the Scala — with its properties, to 339, and the catalogs file with authentication and
-access (decision 4) to 364.
+access (decision 4), then `--version`, to 366.
 
 1. ✅ **Axis traits and the navigation protocol** in the existing module: `CatalogConnector`,
    `TableRef`, `TableFormat`, `FileFormat`, `Storage`, and the node/load/panel protocol. The

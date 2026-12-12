@@ -23,6 +23,11 @@ enum Target:
     */
   case Named(name: Option[String], overrides: Map[String, String])
 
+/** What the command line asks for: a command to run, or the version. */
+enum Request:
+  case Run(invocation: Invocation[Target])
+  case Version
+
 /** A parsed command line. Kept separate from running it so parsing can be tested on its own.
   *
   * Generic in what it names the catalog by: the command line gives a [[Target]], and a command runs
@@ -187,7 +192,10 @@ object Cli:
     DeclineCommand(
       name = Txd.ProgramName,
       header = "Inspect, diagnose and maintain lakehouse tables. Apache Iceberg, so far."
-    )(ls orElse describe orElse snapshots orElse refs orElse explore)
+    )(
+      Opts.flag("version", "Print the version.").as(Request.Version) orElse
+        (ls orElse describe orElse snapshots orElse refs orElse explore).map(Request.Run(_))
+    )
 
-  def parse(args: List[String]): Either[Help, Invocation[Target]] =
+  def parse(args: List[String]): Either[Help, Request] =
     command.parse(args, sys.env)

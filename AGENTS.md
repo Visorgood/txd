@@ -31,7 +31,7 @@ a partition's files and a file's metrics are read when selected, and the TUI dra
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
 (decision 7), so a format writes them once. Catalogs are named once in
 `~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
-REST catalog asks for. 364 tests.
+REST catalog asks for. A release is a tag (`docs/releasing.md`). 366 tests.
 Everything else in `README.md` is still unbuilt — check before referring to a module.
 
 **The source is six sbt modules** (`docs/architecture.md`, decision 9), under
@@ -91,6 +91,7 @@ sbt "testOnly *"       # run every test, in every module
 sbt "iceberg/testOnly *"  # every test of one module
 sbt "run ls /tmp/wh"   # run the application (the root delegates to app/run)
 sbt stage              # the launcher: target/out/jvm/scala-3.10.1/txd/universal/stage/bin/txd
+sbt app/Universal/packageBin  # the release archive: target/out/jvm/scala-3.10.1/txd/universal/txd-<version>.zip
 sbt app/console        # REPL with the whole application on the classpath
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"  # the fixture warehouse, on disk
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 1000000 5000 1000"  # a million files, metadata only
@@ -111,6 +112,8 @@ sbt scalafmtCheckAll   # fail instead of rewriting — for CI
   Iceberg's metadata tables; write commands after Iceberg's operations.
 - `docs/tui.md` — `explore`: why a TUI, why TamboUI and only its immediate mode, the libraries
   that were weighed, the rules the event loop keeps, how loads are keyed and panels are built.
+- `docs/releasing.md` — a release is a tag: what the workflow does, the version from git, the
+  Homebrew formula and the tap, what to do when a release fails.
 - `docs/architecture.md` — the axes the tool varies along (catalog, table format, file format,
   storage, scale), the seams between them, and the decisions that shape them; read before
   adding a format, a store or a catalog.
@@ -226,7 +229,8 @@ Not yet established. To be filled in as decisions are made:
   keeps its hand-aligned dependency columns. Run `sbt scalafmtAll` before committing.
 - Compiler flags – written by hand in `build.sbt`, not delegated to `sbt-tpolecat`. Since
   Scala 3.10 a single `-Wall` enables every `-W` setting the compiler has, which was most of
-  what the plugin bought. No `-Werror` yet: add it to CI only, when there is a CI.
+  what the plugin bought. `-Werror` is always on, so CI (`.github/workflows/ci.yml`) fails on a
+  warning as a local build does.
 - Error modelling – libraries throw, and each module's `FailureTranslation` turns what its
   library throws into a `Failure`, once, at the edge. A check of the tool's own throws
   `FailureException` with the `Failure` already stated.
@@ -431,6 +435,15 @@ Things that have already cost time, or will.
   lost. The node tree keeps the text as written and each node's position; a
   duplicate key, which the composer lets through and a map would silently resolve, is checked by
   hand.
+- **The version comes from git, and `txd --version` from the jar's manifest.** sbt-dynver sets it
+  from the last `v*` tag (`0.1.0`, or `0.1.0+3-1a2b3c4d` after it, a date appended when files are
+  uncommitted), so it is never edited by hand and a release is a tag (`docs/releasing.md`). A clone
+  without tags builds `0.0.0+…`; CI checks out with `fetch-depth: 0` for that reason. Run from
+  classes, `Main.version` is `unknown`.
+- **The AWS SDK comes without Netty**, its asynchronous HTTP client: excluded on each SDK
+  dependency in `build.sbt`, not with `excludeDependencies` on the project, which `app` — resolving
+  the modules' dependencies again — would not see. S3FileIO reads with the synchronous Apache 5
+  client; something that builds an `S3AsyncClient` would fail with `NoClassDefFoundError`.
 - **`StorageSuite` runs S3 without S3.** `S3Server` is a JDK `HttpServer` answering the `HEAD`
   and ranged `GET` that `S3FileIO` reads with, from what Iceberg's `InMemoryFileIO` holds — one
   static map for the whole JVM, so a table written into an `InMemoryCatalog` under `s3://` is

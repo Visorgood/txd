@@ -1,0 +1,85 @@
+# A tag `v<version>` is a release (docs/releasing.md): the tests, the archive on GitHub Releases,
+# the formula in Visorgood/homebrew-tap, and an install from it on a Mac, to prove the formula.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.archive.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+      - run: sbt scalafmtCheckAll
+      - run: sbt "testOnly *"
+      - run: sbt app/Universal/packageBin
+
+      # The archive is named for the version sbt-dynver read from the tag. A tag that is not on
+      # the commit checked out, or that is not `v` and a version, gives another name: stop there.
+      - name: Find the archive
+        id: archive
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          archive="$(ls target/out/jvm/scala-*/txd/universal/txd-"$version".zip 2>/dev/null || true)"
+          if [ -z "$archive" ]; then
+            echo "::error::no archive for version $version; built:"
+            ls target/out/jvm/scala-*/txd/universal/
+            exit 1
+          fi
+          sha256="$(sha256sum "$archive" | cut -d' ' -f1)"
+          echo "$sha256  $(basename "$archive")" > "$archive.sha256"
+          {
+            echo "version=$version"
+            echo "archive=$archive"
+            echo "sha256=$sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.archive.outputs.version }}
+          ARCHIVE: ${{ steps.archive.outputs.archive }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
+            --title "txd $VERSION" --generate-notes --verify-tag
+
+      # The formula is kept here, next to the code it installs, and written into the tap with the
+      # version and checksum filled in. HOMEBREW_TAP_TOKEN may write to that one repository only.
+      - name: Update the formula in the tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.archive.outputs.version }}
+          SHA256: ${{ steps.archive.outputs.sha256 }}
+        run: |
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/Visorgood/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$SHA256/g" packaging/homebrew/txd.rb > tap/Formula/txd.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/txd.rb
+          git commit -m "txd $VERSION"
+          git push
+
+  # What a user does: install from the tap, on a Mac, and run the formula's own test.
+  install:
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - run: brew install visorgood/tap/txd
+      - run: brew test visorgood/tap/txd
+      - run: txd --version | grep -F "txd ${{ needs.release.outputs.version }}"

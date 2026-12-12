@@ -13,6 +13,25 @@ that walks a table down to its column chunks, work against Hadoop and REST catal
 table found by its path, locally or in S3. The rest of this document defines what the tool is
 meant to do, so that design decisions can be checked against it.
 
+## Install
+
+```bash
+brew install visorgood/tap/txd
+txd --version
+```
+
+Homebrew brings Java 21 with it. Without Homebrew: download `txd-<version>.zip` from the
+[releases](https://github.com/Visorgood/txd/releases), unpack it, and run `bin/txd` with Java 21 —
+on the `PATH`, or named by `JAVA_HOME`. Newer JDKs are not supported: Iceberg's Hadoop libraries
+break on them. Catalogs are named in `~/.config/txd/catalogs.yaml` ([docs/cli.md](docs/cli.md)),
+and then:
+
+```bash
+txd explore              # the default catalog
+txd explore -c lake      # another one
+txd explore /tmp/wh      # a warehouse directory, or a table's, with no catalogs file at all
+```
+
 ---
 
 ## Personas
@@ -134,7 +153,9 @@ Parquet on S3, reached the way a company reaches it: Lakekeeper first. In order:
 4. **Releases an engineer can install**: a tagged build, its archive on GitHub Releases, and a
    Homebrew tap whose formula depends on Java 21 — one archive for every platform, since the
    tool is a JVM application. The distribution keeps nothing it does not use, as long as cutting
-   costs nothing else. The repository turns public before the first release.
+   costs nothing else. The repository turns public before the first release. Built: the
+   workflows, the formula and `txd --version` ([docs/releasing.md](docs/releasing.md)); the
+   first release is a tag away.
 5. **Proven on a real stack**, once the above is built: Lakekeeper in Docker on a small EC2
    instance, a bucket in S3 and a couple of tables, explored from a laptop — real STS, IAM,
    latency and network between the two.

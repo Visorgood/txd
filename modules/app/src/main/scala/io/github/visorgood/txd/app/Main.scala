@@ -140,9 +140,17 @@ object Main:
       Try(run(resolved)).toEither.left.map(failure(_, resolved))
     }
 
+  /** This build's version: the git tag it was built from (sbt-dynver), as sbt writes it into the
+    * jar's manifest. Read from there rather than generated into a source file, which needs no
+    * plugin; run from classes rather than a jar — `sbt run`, some tests — there is no manifest.
+    */
+  val version: String =
+    Option(getClass.getPackage).flatMap(found => Option(found.getImplementationVersion)).getOrElse("unknown")
+
   def main(args: Array[String]): Unit =
     Cli.parse(args.toList) match
-      case Right(invocation) =>
+      case Right(Request.Version) => println(s"${Txd.ProgramName} $version")
+      case Right(Request.Run(invocation)) =>
         attempt(invocation).left.foreach { failure =>
           failure.lines.foreach(System.err.println)
           sys.exit(2)

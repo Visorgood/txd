@@ -82,9 +82,13 @@ lazy val aws = (project in file("modules/aws"))
       // The one group id too long for the columns above. KMS and STS although neither is used:
       // `AwsProperties`, which every S3FileIO builds, holds a KMS enum as a static default and
       // turns its (empty) assume-role tags into STS model objects in its constructor.
-      "software.amazon.awssdk" % "s3"  % awsSdkVersion,
-      "software.amazon.awssdk" % "kms" % awsSdkVersion,
-      "software.amazon.awssdk" % "sts" % awsSdkVersion
+      // Each without Netty, the SDK's asynchronous HTTP client: 4.3 MB of the distribution.
+      // S3FileIO reads with the synchronous one (Apache 5, Iceberg's default); only the analytics
+      // accelerator and the CRT client are asynchronous, and neither is in the build. Excluded on
+      // the dependency, not the project, so that `app`, which resolves these again, excludes it too.
+      ("software.amazon.awssdk" % "s3"  % awsSdkVersion).exclude("software.amazon.awssdk", "netty-nio-client"),
+      ("software.amazon.awssdk" % "kms" % awsSdkVersion).exclude("software.amazon.awssdk", "netty-nio-client"),
+      ("software.amazon.awssdk" % "sts" % awsSdkVersion).exclude("software.amazon.awssdk", "netty-nio-client")
     )
   )
 
@@ -102,6 +106,11 @@ lazy val app = (project in file("modules/app"))
   .settings(
     common,
     name := "txd",
+    // Apache 2.0 obliges whoever redistributes the code to pass these on: the archive is a
+    // redistribution, so they travel in it, next to bin/ and lib/.
+    Universal / mappings ++= Seq("LICENSE", "NOTICE").map { name =>
+      fileConverter.value.toVirtualFile(((ThisBuild / baseDirectory).value / name).toPath) -> name
+    },
     libraryDependencies ++= Seq(
       // Argument parsing. `decline` (not `decline-effect`) brings only cats-core;
       // cats-laws and discipline-scalatest in its pom are test-scoped.
