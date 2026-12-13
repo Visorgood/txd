@@ -4,6 +4,7 @@ What works today, and how to use it. For what is planned, see [roadmap.md](roadm
 
 - [Pointing it at a catalog](#pointing-it-at-a-catalog)
 - [The catalogs file](#the-catalogs-file)
+- [Credentials](#credentials)
 - [explore](#explore)
 - [Commands](#commands)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -26,8 +27,7 @@ txd explore                                                    # the catalogs fi
 **A table by path** needs no catalog at all: its directory or one of its metadata files, local or
 in S3. Without a metadata file named, the current one is what `version-hint.text` names, or else
 the one with the highest number. Nothing can commit to a table opened this way. S3 is reached with
-the AWS SDK's default chain – `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `~/.aws` – or with keys passed
-as properties; an S3-compatible store needs its endpoint:
+[your own keys](#to-the-files); an S3-compatible store needs its endpoint:
 
 ```bash
 txd explore s3://minio-bucket/clicks -p s3.endpoint=http://localhost:9000 \
@@ -83,28 +83,144 @@ catalogs:
 - **Secrets are references**, read only for the catalog a command uses: `${env:NAME}` from the
   environment, `${file:path}` from a file (its trailing line break dropped; `~/` is home). A
   reference that cannot be read is named in the error; its value never is.
-- **Authentication** is Iceberg's `rest.auth.type`:
-
-  | Type | Properties |
-  |---|---|
-  | `none` | – |
-  | `basic` | `rest.auth.basic.username`, `rest.auth.basic.password` |
-  | `oauth2`, a token | `token` – sent as is, never renewed |
-  | `oauth2`, client credentials | `credential` (`client_id:client_secret`), `oauth2-server-uri`, `scope` – the token is renewed before it expires |
-  | `sigv4` | `rest.signing-name` (`glue`, `s3tables`), `rest.signing-region`; keys from the AWS default chain, or `rest.access-key-id` and `rest.secret-access-key` |
-
-  Left out, a `credential` or a `token` means `oauth2` and nothing means `none`, as in Iceberg.
-  Client credentials renew their token by asking again rather than by token exchange, which
-  Keycloak refuses unless told to allow it; `token-exchange-enabled: true` restores Iceberg's way.
-- **`access`**, the one key that is txd's own, says how the table's files are reached:
-  `vended-credentials` (the default) asks the catalog for keys with each table, renewed before they
-  expire where the catalog says how; `client-keys` asks for nothing, and the files are read with
-  your own AWS identity.
+- **Credentials**, into the catalog and to the files, are in [Credentials](#credentials): every
+  kind, with an example of each. `access`, the one key that is txd's own, is there too.
 - **Everything is checked before it is used.** Every problem in the file is reported at once, with
   its line, and a property an authentication type cannot do without is named before a request is
   sent.
 
 `--warehouse`, `--type` and `-p` are laid over a named catalog for one run.
+
+## Credentials
+
+Two things can ask who you are, and each is set on its own: **the catalog**, before it answers at
+all, and **the object store**, before it hands over a table's files. A table by path has no
+catalog, so only the store asks. In the catalogs file a secret is best a reference, `${env:NAME}`
+or `${file:path}`, rather than the value itself.
+
+### Into the catalog
+
+The kind is Iceberg's `rest.auth.type`:
+
+| Type | Properties |
+|---|---|
+| `none` | – |
+| `basic` | `rest.auth.basic.username`, `rest.auth.basic.password` |
+| `oauth2`, a token | `token` – sent as is, never renewed |
+| `oauth2`, client credentials | `credential` (`client_id:client_secret`), `oauth2-server-uri`, `scope` – the token is renewed before it expires |
+| `sigv4` | `rest.signing-name` (`glue`, `s3tables`), `rest.signing-region`; AWS keys found [as for the files](#to-the-files), or `rest.access-key-id`, `rest.secret-access-key`, `rest.session-token` |
+
+Left out, a `credential` or a `token` means `oauth2` and nothing means `none`, as in Iceberg;
+`rest.sigv4-enabled: true`, as AWS's own examples have it, means `sigv4`. Client credentials renew
+their token by asking again rather than by token exchange, which Keycloak refuses unless told to
+allow it; `token-exchange-enabled: true` restores Iceberg's way.
+
+One of each:
+
+```yaml
+catalogs:
+  local:                                # none: a Lakekeeper of your own that lets anyone in
+    uri: http://localhost:8181/catalog
+    warehouse: demo
+
+  proxied:                              # basic: a user name and a password with every request
+    uri: https://iceberg.example.com/catalog
+    warehouse: main
+    rest.auth.type: basic
+    rest.auth.basic.username: reader
+    rest.auth.basic.password: ${env:CATALOG_PASSWORD}
+
+  unity:                                # a token: Unity Catalog, a personal access token
+    uri: https://<workspace-url>/api/2.1/unity-catalog/iceberg-rest
+    warehouse: <unity-catalog-name>
+    token: ${env:DATABRICKS_TOKEN}
+
+  lakekeeper:                           # client credentials: Lakekeeper behind Keycloak
+    uri: https://lakekeeper.example.com/catalog
+    warehouse: lake
+    credential: ${env:LAKEKEEPER_CREDENTIAL}
+    oauth2-server-uri: https://keycloak.example.com/realms/iceberg/protocol/openid-connect/token
+    scope: lakekeeper
+
+  polaris:                              # client credentials: Polaris, its own token endpoint
+    uri: https://polaris.example.com/api/catalog
+    warehouse: analytics
+    credential: ${file:~/.config/txd/polaris-credential}
+    oauth2-server-uri: https://polaris.example.com/api/catalog/v1/oauth/tokens
+    scope: PRINCIPAL_ROLE:ALL
+
+  glue:                                 # sigv4: Glue, which vends no keys without Lake Formation
+    uri: https://glue.eu-west-1.amazonaws.com/iceberg
+    warehouse: "123456789012"
+    rest.auth.type: sigv4
+    rest.signing-name: glue
+    rest.signing-region: eu-west-1
+    access: client-keys
+
+  s3tables:                             # sigv4: S3 Tables' endpoint, a table bucket as warehouse
+    uri: https://s3tables.eu-west-1.amazonaws.com/iceberg
+    warehouse: arn:aws:s3tables:eu-west-1:123456789012:bucket/analytics
+    rest.auth.type: sigv4
+    rest.signing-name: s3tables
+    rest.signing-region: eu-west-1
+    access: client-keys
+```
+
+### To the files
+
+**Keys from the catalog** are the default, `access: vended-credentials`, and need nothing set.
+With each table it loads, txd asks the catalog for keys to the table's files: short-lived, and
+good for that table only. Where the catalog says how to renew them – Lakekeeper since 0.11 and
+Polaris do – they are renewed before they expire; where it does not, they expire under the
+session, and `r` on the table in `explore` loads it again with new ones. A catalog that vends
+nothing needs your own keys instead.
+
+**Your own keys** are for a table by path, and for a catalog with `access: client-keys`. They are
+looked for in this order:
+
+1. **The properties**: `s3.access-key-id`, `s3.secret-access-key`, and `s3.session-token` for
+   temporary keys – as references in the catalogs file, or with `-p` for one run.
+2. **The AWS SDK's default chain**: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+   `AWS_SESSION_TOKEN` in the environment; a profile of `~/.aws` – `default`, or the one
+   `AWS_PROFILE` names; or the role of the machine txd runs on – an EC2 instance's, an ECS task's,
+   an EKS pod's.
+
+The region is `AWS_REGION`, the profile's, or `client.region`. A store that speaks S3 but is not
+AWS – MinIO, R2, Ceph – also needs `s3.endpoint`, and most need `s3.path-style-access: true`.
+
+```bash
+AWS_PROFILE=analytics txd explore s3://lake/warehouse/events/clicks   # a profile in ~/.aws
+txd describe s3://lake/warehouse/events/clicks                        # keys from the environment
+```
+
+```yaml
+catalogs:
+  on-minio:                             # a REST catalog that vends nothing, its files in MinIO
+    uri: https://iceberg.example.com/catalog
+    warehouse: main
+    access: client-keys
+    s3.endpoint: http://localhost:9000
+    s3.path-style-access: true
+    client.region: us-east-1
+    s3.access-key-id: ${env:MINIO_ACCESS_KEY}
+    s3.secret-access-key: ${env:MINIO_SECRET_KEY}
+```
+
+A catalog that vends unasked – Lakekeeper does – still sends its keys with `client-keys`, and
+Iceberg reads with those first. A secret typed on the command line, with `-p` or `export`, stays in
+the shell's history; one behind a `${file:…}` reference does not.
+
+**Not yet:** the profiles of AWS IAM Identity Center (`sso_session`) and of `aws login`
+(`login_session`). The AWS SDK reads them only with modules this build does not have, so with one
+of them txd says *no AWS credentials*. Until then, the AWS CLI can hand their keys over –
+temporary ones, for as long as the session lasts:
+
+```bash
+eval "$(aws configure export-credentials --format env)"   # --profile <name> for another profile
+txd explore s3://lake/warehouse/events/clicks
+```
+
+Remote signing – the catalog signing each request to the store – is not built either.
 
 ## explore
 
@@ -125,7 +241,7 @@ What is in the tree, under a table:
 | `partitions` | every partition under every spec, with files, records, bytes and deletes; a partition's data and delete files, which delete applies to which file |
 | a data file | its manifest record and column metrics; the deletes that apply to it; its row groups and footer; **Check** – the table's record and the footer side by side |
 | a row group | its column chunks: codec, encodings, sizes, statistics, dictionary, bloom filter, the page index |
-| a column chunk | its pages, from the page index: rows, offset, size, nulls and bounds per page |
+| a column chunk | its pages, from the page index, when the writer wrote one: rows, offset, size, nulls and bounds per page |
 | `storage` | the location listed against everything the metadata names: orphans by directory and age, files too new to judge, files named but missing |
 | `refs` | branches and tags with their retention |
 | Puffin files | statistics files and v3 deletion vectors, open on their footer and blobs |
@@ -204,6 +320,7 @@ error: table not found: lake.nosuch
 | `access denied by <token endpoint>` | the identity provider refused the client: a wrong secret, or a client it does not know |
 | `cannot use catalog <name>` with `invalid_scope` | the identity provider does not grant the scope asked for: set `scope` – with none set, Iceberg asks for `catalog` |
 | `access denied by storage` | the store refused the keys; if they *have expired*, `r` on the table in `explore` loads it again with new ones |
+| `no AWS credentials` | no keys from the catalog, the properties or the AWS default chain – or a profile txd cannot read yet ([SSO, `aws login`](#to-the-files)) |
 | `cannot reach the catalog` | no answer from the URI: a wrong address, or a server that is down |
 | `cannot reach the identity provider` | no answer from `oauth2-server-uri` |
 | `no catalog given` | no location on the command line, and no catalogs file to take a default from |
@@ -222,7 +339,7 @@ tree goes on working.
   vectors). Other formats are planned behind the same tree ([architecture.md](architecture.md)).
 - **Catalogs:** Iceberg REST and a Hadoop-layout directory; any table by path. **Storage:** local
   and S3 or an S3-compatible store.
-- **Not yet:** remote signing, AWS SSO profiles, Google Cloud Storage and Azure, machine-readable
-  output.
+- **Not yet:** remote signing, AWS SSO and `aws login` profiles ([a way round](#to-the-files)),
+  Google Cloud Storage and Azure, machine-readable output.
 - **macOS and Linux**, each archive with its own Java 21 runtime, used whatever other Java is
   installed. No Windows.

@@ -71,13 +71,13 @@ txd explore -c lake
 ```
 
 The arrows move and → opens; Tab moves to the panel and `[` `]` switch its tabs; `/` finds;
-`q` quits. Authentication, the other ways to name a catalog and the whole tree are in
-[docs/usage.md](docs/usage.md).
+`q` quits. Credentials, for the catalog and for the files, the other ways to name a catalog and
+the whole tree are in [docs/usage.md](docs/usage.md).
 
 ## Documentation
 
-- [Usage](docs/usage.md) – naming a catalog, the catalogs file and authentication, `explore`'s
-  tree and keys, the commands, errors.
+- [Usage](docs/usage.md) – naming a catalog, the catalogs file, credentials of every kind,
+  `explore`'s tree and keys, the commands, errors.
 - [Roadmap](docs/roadmap.md) – who it is for, the use cases, what is built and what comes next.
 
 Design notes, for the curious: [architecture](docs/architecture.md) – catalog, table format, file
