@@ -10,3 +10,6 @@ target/
 .bsp/
 .bloop/
 .metals/
+
+# Python, from the scripts under docs/images
+__pycache__/

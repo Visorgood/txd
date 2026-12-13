@@ -1,13 +1,12 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/title-dark.png">
-  <img src="docs/images/title-light.png" alt="txd – Table Exploration &amp; Diagnostics" width="524">
-</picture>
+# txd – Table Exploration & Diagnostics
 
 **Interactively explore and diagnose lakehouse tables in the terminal.**
 
 [![CI](https://github.com/Visorgood/txd/actions/workflows/ci.yml/badge.svg)](https://github.com/Visorgood/txd/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Visorgood/txd)](https://github.com/Visorgood/txd/releases)
 [![License](https://img.shields.io/github/license/Visorgood/txd)](LICENSE)
+
+![txd explore, walked from the catalog to a table, a partition, a data file and its Check tab, a row group and a column chunk](docs/images/demo.gif)
 
 `txd` opens tables in a catalog as a tree you can walk: from the catalog to a table, through the
 table's metadata and history, down to its data files and what is inside them. It reads only what
@@ -18,8 +17,6 @@ what did that commit change, which files does nothing reference any more.
 Today `txd` reads **Apache Iceberg** tables with **Parquet** data files – from REST catalogs,
 Hadoop-layout warehouses or a plain path, on local disk or S3. Other table formats, file formats
 and stores are planned behind the same tree ([architecture](docs/architecture.md#the-axes)).
-
-![The overview of a table: format, location, partitioning, sort order, refs and the current snapshot](docs/images/overview.png)
 
 ## An Iceberg table, from the catalog to a Parquet page
 
