@@ -74,26 +74,6 @@ The arrows move and → opens; Tab moves to the panel and `[` `]` switch its tab
 `q` quits. Authentication, the other ways to name a catalog and the whole tree are in
 [docs/usage.md](docs/usage.md).
 
-## A closer look
-
-**A partition and its 240 small files**, with the delete file that applies to them:
-
-![A partition of lake.pageviews with its data files and deletes](docs/images/partition.png)
-
-**A Parquet file checked against the table's record of it** – counts, nulls and bounds side by
-side:
-
-![The Check tab of a data file: the table's metrics beside the footer's](docs/images/footer-check.png)
-
-**A row group, column by column** – each chunk's type, codec, encodings and size against the
-largest, then its nulls, bounds and indexes:
-
-![A row group of a data file: its column chunks with their codecs, encodings, sizes and statistics](docs/images/row-group.png)
-
-**Storage against metadata** – what is under the table's location that no snapshot names:
-
-![The storage report: files listed, named, orphaned and missing](docs/images/storage.png)
-
 ## Documentation
 
 - [Usage](docs/usage.md) – naming a catalog, the catalogs file and authentication, `explore`'s
