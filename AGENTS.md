@@ -57,9 +57,9 @@ catalogs file (`CatalogsFile`, in `app`) and its secrets are references there. I
 none, basic, a bearer token, OAuth2 client credentials, SigV4 – and `RestAccess`
 (`AccessDelegation`) – vended credentials, which Iceberg renews where the catalog says how, or the
 client's own keys. Each names what it is missing before a request is sent. Still to come: remote
-signing, AWS SSO profiles, and what partial permissions look like. Without a catalog, a table is
-read by path (`R13`): `PathConnector` comes before `HadoopCatalog`, and S3 is then reached with
-the client's own keys.
+signing, AWS SSO and `aws login` profiles, and what partial permissions look like. Without a
+catalog, a table is read by path (`R13`): `PathConnector` comes before `HadoopCatalog`, and S3 is
+then reached with the client's own keys.
 
 ## Toolchain
 
@@ -108,8 +108,9 @@ sbt scalafmtCheckAll   # fail instead of rewriting – for CI
 ## Design documents
 
 - `README.md` – the product page: what txd is, install, a quick start, screenshots
-  (`docs/images/`, rendered from `explore` running in tmux by `docs/images/render.py`). Kept short;
-  detail goes to `docs/`.
+  (`docs/images/`, rendered from `explore` running in tmux by `docs/images/render.py`; the demo by
+  `demo.py`; the coverage card by `coverage.py`, from the axes in `docs/architecture.md`). Kept
+  short; detail goes to `docs/`.
 - `docs/usage.md` – the user's guide to what exists: naming a catalog, the catalogs file and
   authentication, `explore`'s tree and keys, the commands, errors, limits.
 - `docs/roadmap.md` – personas, use cases (`R1`-`R18`, `W1`-`W10`), cross-cutting requirements,

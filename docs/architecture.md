@@ -659,10 +659,10 @@ keys it was sent – and on a real stack: Lakekeeper behind Keycloak on EC2, a b
 for through STS, explored from a laptop ([dev/lakekeeper-aws](../dev/lakekeeper-aws/README.md)).
 SigV4 is proven only against AWS itself.
 
-**Recorded, not built:** AWS SSO profiles (the SDK's `sso` and `ssooidc` modules, then the default
-chain reads them); remote signing (`s3.remote-signing-enabled`, for stores without STS and
-catalogs that do not vend); and what a user without every right sees – today each refusal is
-`Failure.AccessDenied` on the panel that hit it.
+**Recorded, not built:** AWS SSO and `aws login` profiles (the SDK's `sso` and `ssooidc` modules,
+and `signin`, then the default chain reads them); remote signing (`s3.remote-signing-enabled`,
+for stores without STS and catalogs that do not vend); and what a user without every right sees –
+today each refusal is `Failure.AccessDenied` on the panel that hit it.
 
 ### 5. The navigation protocol: trees contributed by formats – **Proposed**
 

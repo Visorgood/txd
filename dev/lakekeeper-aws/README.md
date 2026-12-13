@@ -201,7 +201,8 @@ export PATH="$PWD/../../target/out/jvm/scala-3.10.1/txd/universal/stage/bin:$PAT
 | `txd describe -c stand demo.pageviews` | the `referrer` column, partitioning by day and country, the sort order, the tag `before-day-15` |
 | `txd snapshots -c stand demo.pageviews -n 0` | 31 snapshots, the last one the delete |
 | `txd explore -c stand`, then `demo.pageviews` → `partitions` → a partition → a data file → **Check** | the footer read from S3 with vended keys, beside the table's record of the file |
-| the data file's row group → a column chunk | its pages, from the page index |
+| the data file's row group → a column chunk | the chunk's metadata; Pages says *no page index: the writer did not write one* – PyIceberg writes through pyarrow, which writes none by default |
+| `explore` again with no AWS keys of your own – `env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_PROFILE AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null txd explore -c stand` – then **Check** a file | the footer is read: the keys can only have come from Lakekeeper, so the checks around it prove vending, not the laptop's own AWS identity |
 | `storage` under `demo.pageviews` | the table's location listed in S3: no orphans, nothing missing. The vended keys must be allowed to list it |
 | leave `explore` open for 6 minutes, then open `demo.orders` | it opens: the five-minute token was renewed |
 | leave it open for 16 minutes after opening `demo.pageviews`, then **Check** a file not opened yet | the footer is read: the keys were renewed, not *access denied by storage* |

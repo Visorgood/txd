@@ -18,6 +18,8 @@ Today `txd` reads **Apache Iceberg** tables with **Parquet** data files – from
 Hadoop-layout warehouses or a plain path, on local disk or S3. Other table formats, file formats
 and stores are planned behind the same tree ([architecture](docs/architecture.md#the-axes)).
 
+![What txd covers. Catalogs: Iceberg REST, Hadoop and a path are built; Hive Metastore, Glue, Unity and Nessie are planned. Table formats: Iceberg is built; Delta, Hudi and Paimon are planned. File formats: Parquet and Puffin are built; ORC, Avro, Lance and Vortex are planned. Storage: local and S3 are built; HDFS, GCS and ADLS are planned.](docs/images/coverage.png)
+
 ## An Iceberg table, from the catalog to a Parquet page
 
 - **The table as Iceberg keeps it** – schema, partition spec and sort order with their history,
