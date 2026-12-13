@@ -652,17 +652,18 @@ covered by these strategies and by capabilities, proven per catalog against the 
   Where a catalog sends no route, S3 answers `ExpiredToken`, reported as access denied with the
   remedy: `r` on the table. **Client keys** send no delegation header; the files are read with the
   client's own AWS identity. A catalog that vends unasked is not stopped: Iceberg uses the keys a
-  table comes with first.
+  table comes with first. The client's own identity is the SDK's default chain, and the profiles
+  people sign in to on a laptop are in it: the SDK reads IAM Identity Center's and `aws login`'s
+  only with its `sso`, `ssooidc` and `signin` modules, which the build has for that alone.
 
 Tested in-process – a REST catalog that asks for each kind of credential, an S3 that checks which
 keys it was sent – and on a real stack: Lakekeeper behind Keycloak on EC2, a bucket it vends keys
 for through STS, explored from a laptop ([dev/lakekeeper-aws](../dev/lakekeeper-aws/README.md)).
 SigV4 is proven only against AWS itself.
 
-**Recorded, not built:** AWS SSO and `aws login` profiles (the SDK's `sso` and `ssooidc` modules,
-and `signin`, then the default chain reads them); remote signing (`s3.remote-signing-enabled`,
-for stores without STS and catalogs that do not vend); and what a user without every right sees –
-today each refusal is `Failure.AccessDenied` on the panel that hit it.
+**Recorded, not built:** remote signing (`s3.remote-signing-enabled`, for stores without STS and
+catalogs that do not vend); and what a user without every right sees – today each refusal is
+`Failure.AccessDenied` on the panel that hit it.
 
 ### 5. The navigation protocol: trees contributed by formats – **Proposed**
 

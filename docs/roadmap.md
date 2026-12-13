@@ -121,7 +121,7 @@ Parquet on S3, reached the way a company reaches it, Lakekeeper first:
   token, OAuth2 client credentials, AWS SigV4 – checked before connecting and kept valid for a long
   session;
 - the table's files read with credentials the catalog vends, renewed before they expire, or with
-  the client's own keys;
+  the client's own keys – a profile signed in to with `aws sso login` or `aws login` among them;
 - an archive per platform, with its own Java runtime, on GitHub Releases, and a Homebrew tap
   ([releasing.md](releasing.md));
 - proven on a real stack: Lakekeeper behind Keycloak on EC2, tables in S3, explored from a laptop
@@ -132,9 +132,8 @@ Parquet on S3, reached the way a company reaches it, Lakekeeper first:
 **Next – three reads in `explore`**, in this order: `R17` health, because it is the first screen
 an engineer wants when a table misbehaves; `R18` time travel, the cheapest of the three, since
 every read starts from one `TableContext`, which would start from the snapshot asked for instead
-of the current one; then `R14`, the pruning walk down to row groups. Beside them: AWS SSO and
-`aws login` profiles, remote signing, how partial permissions show, and the cost of each read over
-S3.
+of the current one; then `R14`, the pruning walk down to row groups. Beside them: remote signing,
+how partial permissions show, and the cost of each read over S3.
 
 **For scripts.** `--json`, `diagnose` (`R9`, designed in [diagnostics.md](diagnostics.md)) with
 exit codes a CI job can fail on, `R10`'s write patterns, and the commands of [cli.md](cli.md) as

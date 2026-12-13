@@ -115,6 +115,29 @@ class FailureSuite extends munit.FunSuite:
       case other => fail(other.toString)
   }
 
+  test("a SigV4 catalog with no keys or region to sign with is the catalog's to fix, not storage's") {
+    val glue = Invocation.Ls(CatalogRef.at("https://glue.eu-west-1.amazonaws.com/iceberg"), Namespace.parse("prod"), 10)
+    def signing(text: String) =
+      val failed = software.amazon.awssdk.core.exception.SdkClientException.create(text)
+      failed.setStackTrace(
+        Array(
+          StackTraceElement("software.amazon.awssdk.auth.credentials.AwsCredentialsProviderChain", "resolve", null, 1),
+          StackTraceElement("org.apache.iceberg.aws.RESTSigV4AuthSession", "authenticate", null, 1)
+        )
+      )
+      failed
+    val keys = Main.failure(signing("Unable to load credentials from any of the providers in the chain"), glue)
+    keys match
+      case Failure.Misconfigured(source, List(problem)) =>
+        assert(source.startsWith("catalog "), source)
+        assert(problem.startsWith("no AWS credentials to sign its requests"), problem)
+        assert(problem.contains("rest.access-key-id"), problem)
+      case other => fail(other.toString)
+    Main.failure(signing("Unable to load region from any of the providers in the chain"), glue) match
+      case Failure.Misconfigured(_, List(problem)) => assert(problem.contains("rest.signing-region"), problem)
+      case other => fail(other.toString)
+  }
+
   test("a file the metadata names but storage does not have is missing, not unreadable") {
     val failure = Main.failure(new NotFoundException("Failed to open input stream for file: /wh/a.parquet"), describing)
     assertEquals(failure, Failure.FileMissing("Failed to open input stream for file: /wh/a.parquet"))

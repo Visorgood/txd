@@ -88,7 +88,14 @@ lazy val aws = (project in file("modules/aws"))
       // the dependency, not the project, so that `app`, which resolves these again, excludes it too.
       ("software.amazon.awssdk" % "s3"  % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client"),
       ("software.amazon.awssdk" % "kms" % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client"),
-      ("software.amazon.awssdk" % "sts" % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client")
+      ("software.amazon.awssdk" % "sts" % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client"),
+      // Read only when a profile names them, by the default chain's profile provider, which loads
+      // them by class name: SSO and SSO-OIDC for an IAM Identity Center profile (`aws sso login`),
+      // Sign-In for a console one (`aws login`). Without them the chain passes such a profile over
+      // and reports no credentials at all.
+      ("software.amazon.awssdk" % "sso"     % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client"),
+      ("software.amazon.awssdk" % "ssooidc" % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client"),
+      ("software.amazon.awssdk" % "signin"  % awsSdkVersion).exclude("software.amazon.awssdk" % "netty-nio-client")
     )
   )
 

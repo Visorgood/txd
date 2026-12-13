@@ -182,8 +182,9 @@ looked for in this order:
    temporary keys – as references in the catalogs file, or with `-p` for one run.
 2. **The AWS SDK's default chain**: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
    `AWS_SESSION_TOKEN` in the environment; a profile of `~/.aws` – `default`, or the one
-   `AWS_PROFILE` names; or the role of the machine txd runs on – an EC2 instance's, an ECS task's,
-   an EKS pod's.
+   `AWS_PROFILE` names – with keys of its own or one you sign in to, IAM Identity Center's
+   (`aws sso login`) or the console's (`aws login`); or the role of the machine txd runs on – an
+   EC2 instance's, an ECS task's, an EKS pod's.
 
 The region is `AWS_REGION`, the profile's, or `client.region`. A store that speaks S3 but is not
 AWS – MinIO, R2, Ceph – also needs `s3.endpoint`, and most need `s3.path-style-access: true`.
@@ -210,17 +211,15 @@ A catalog that vends unasked – Lakekeeper does – still sends its keys with `
 Iceberg reads with those first. A secret typed on the command line, with `-p` or `export`, stays in
 the shell's history; one behind a `${file:…}` reference does not.
 
-**Not yet:** the profiles of AWS IAM Identity Center (`sso_session`) and of `aws login`
-(`login_session`). The AWS SDK reads them only with modules this build does not have, so with one
-of them txd says *no AWS credentials*. Until then, the AWS CLI can hand their keys over –
-temporary ones, for as long as the session lasts:
+A profile you sign in to needs a session: with none, or one that is over, txd says *no AWS
+credentials* and which command starts one – `aws sso login` or `aws login`.
 
 ```bash
-eval "$(aws configure export-credentials --format env)"   # --profile <name> for another profile
-txd explore s3://lake/warehouse/events/clicks
+aws sso login --profile analytics
+AWS_PROFILE=analytics txd explore s3://lake/warehouse/events/clicks
 ```
 
-Remote signing – the catalog signing each request to the store – is not built either.
+**Not yet:** remote signing – the catalog signing each request to the store.
 
 ## explore
 
@@ -320,7 +319,8 @@ error: table not found: lake.nosuch
 | `access denied by <token endpoint>` | the identity provider refused the client: a wrong secret, or a client it does not know |
 | `cannot use catalog <name>` with `invalid_scope` | the identity provider does not grant the scope asked for: set `scope` – with none set, Iceberg asks for `catalog` |
 | `access denied by storage` | the store refused the keys; if they *have expired*, `r` on the table in `explore` loads it again with new ones |
-| `no AWS credentials` | no keys from the catalog, the properties or the AWS default chain – or a profile txd cannot read yet ([SSO, `aws login`](#to-the-files)) |
+| `no AWS credentials` | no keys from the catalog, the properties or the AWS default chain; for a profile you sign in to, no session – the message says which command starts one ([your own keys](#to-the-files)) |
+| `cannot use catalog <name>` with `no AWS credentials to sign its requests` | a SigV4 catalog – Glue, S3 Tables – and no AWS keys to sign with: the same chain as for the files, or its `rest.access-key-id` and `rest.secret-access-key` |
 | `cannot reach the catalog` | no answer from the URI: a wrong address, or a server that is down |
 | `cannot reach the identity provider` | no answer from `oauth2-server-uri` |
 | `no catalog given` | no location on the command line, and no catalogs file to take a default from |
@@ -339,7 +339,6 @@ tree goes on working.
   vectors). Other formats are planned behind the same tree ([architecture.md](architecture.md)).
 - **Catalogs:** Iceberg REST and a Hadoop-layout directory; any table by path. **Storage:** local
   and S3 or an S3-compatible store.
-- **Not yet:** remote signing, AWS SSO and `aws login` profiles ([a way round](#to-the-files)),
-  Google Cloud Storage and Azure, machine-readable output.
+- **Not yet:** remote signing, Google Cloud Storage and Azure, machine-readable output.
 - **macOS and Linux**, each archive with its own Java 21 runtime, used whatever other Java is
   installed. No Windows.
