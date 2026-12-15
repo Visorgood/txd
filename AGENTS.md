@@ -34,7 +34,7 @@ a partition's files and a file's metrics are read when selected, and the TUI dra
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
 (decision 7), so a format writes them once. Catalogs are named once in
 `~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
-REST catalog asks for. A release is a tag (`docs/releasing.md`). 411 tests.
+REST catalog asks for. A release is a tag (`docs/releasing.md`). 412 tests.
 Everything else in `docs/roadmap.md` is still unbuilt – check before referring to a module.
 
 **The source is seven sbt modules** (`docs/architecture.md`, decision 9), under

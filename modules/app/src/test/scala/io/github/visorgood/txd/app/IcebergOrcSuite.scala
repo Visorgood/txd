@@ -7,10 +7,14 @@ import io.github.visorgood.txd.*
 import io.github.visorgood.txd.explore.*
 import io.github.visorgood.txd.iceberg.*
 import io.github.visorgood.txd.orc.{Orc, OrcFile, OrcFormat, OrcNode, OrcPanels}
+import io.github.visorgood.txd.app.S3Server.all
 import org.apache.iceberg.Table
 import org.apache.iceberg.hadoop.HadoopCatalog
+import org.apache.iceberg.inmemory.InMemoryCatalog
 
 import java.nio.file.{Files, Path}
+import scala.jdk.CollectionConverters.*
+import scala.util.Using
 
 /** The ORC files Iceberg writes, as the two modules see them together: what Iceberg records about
   * a file against what its tail says.
@@ -123,4 +127,31 @@ class IcebergOrcSuite extends munit.FunSuite:
     val index = View.lines(first.tabs(withIndex).find(_.name == "Row index").get, 160).toList.map(View.plain)
     val runs = (tail.stripes.head.rowCount + 999) / 1000
     assert(index.head.startsWith(s"ROW INDEX  ${runs.toString} entries of up to 1 000 rows"), index.mkString("\n"))
+  }
+
+  test("in S3, an ORC file is read through the table's S3FileIO: its tail, a stripe's footer, a row index") {
+    val keys = S3Server.Keys("own-key", "own-secret", "own-token")
+    val s3 = S3Server.start(keys)
+    try
+      // Its own bucket: InMemoryFileIO keeps one map for the whole JVM.
+      val bucket = s"orc-${java.util.UUID.randomUUID.toString.take(8)}"
+      val written = Using.resource(InMemoryCatalog()) { backend =>
+        backend.initialize("memory", Map("warehouse" -> s"s3://$bucket").asJava)
+        OrcTable.create(backend, Rows)
+      }
+      val ref = CatalogRef(Map(CatalogRef.Warehouse -> written.location) ++ keys.vendedFor(s3))
+      Using.resource(Modules.registry.connect(ref)) { connection =>
+        val session = Session(connection, Modules.registry)
+        val opened = session.open(Main.named(session, None)).asInstanceOf[IcebergTable]
+        val file = opened.openFile(Gathered.of(opened.loaded).named("events.orc")).collect { case f: OrcFile => f }.get
+        val s3Tail = file.tail.fetch()
+        assertEquals(s3Tail.rowCount, Rows.toLong)
+        val footer = file.stripe(Loads.empty.updated(file.tail, Loadable.Loaded(s3Tail)), 0).get.fetch()
+        val index = Orc.rowIndex(file.storage, file.path, s3Tail, 0, footer.rowIndexOf(1).get)
+        assertEquals(index.map(_.rows).sum, s3Tail.stripes.head.rowCount)
+      }
+      val reads = s3.requests.all.filter(r => r.method == "GET" && r.path.endsWith("events.orc"))
+      assert(reads.nonEmpty && reads.forall(_.range.isDefined), "an ORC file is read in ranges, never whole")
+      assertEquals(s3.requests.all.flatMap(_.accessKeyId).distinct, List("own-key"))
+    finally s3.close()
   }
