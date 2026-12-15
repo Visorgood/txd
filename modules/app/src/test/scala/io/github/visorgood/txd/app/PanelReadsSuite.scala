@@ -11,7 +11,8 @@ import scala.annotation.tailrec
 import scala.util.Using
 
 /** Every panel reads only what its node names: the rule the panel memo rests on, checked on
-  * every node of the fixture warehouse, from catalog to column chunk.
+  * every node of the fixture warehouse, from catalog to column chunk – and, with an ORC table
+  * added, to a column's row index in a stripe.
   *
   * A panel is kept for what it is drawn from – its node, and how each source in its `needs` and
   * `feeds` stands (AGENTS.md). A node whose tabs read anything else would show a stale panel,
@@ -22,7 +23,9 @@ class PanelReadsSuite extends munit.FunSuite:
 
   private var dir: Path = scala.compiletime.uninitialized
 
-  override def beforeAll(): Unit = dir = Warehouse.createTemporary()
+  override def beforeAll(): Unit =
+    dir = Warehouse.createTemporary()
+    Using.resource(Warehouse.open(dir))(OrcTable.create(_, rows = 5000)): Unit
   override def afterAll(): Unit = Warehouse.deleteRecursively(dir)
 
   /** Each load a node needs, read here, until it needs nothing more; a failure is an answer too. */
@@ -51,12 +54,14 @@ class PanelReadsSuite extends munit.FunSuite:
     Using.resource(Modules.registry.connect(CatalogRef.at(dir.toString))) { catalog =>
       Using.resource(Session(catalog, Modules.registry)) { session =>
         val (nodes, all) = walk(CatalogRoot(session), Loads.empty, depth = 9, width = 6)
-        // Down to every kind of node: 159 of them, from the catalog to Parquet column chunks.
+        // Down to every kind of node, from the catalog to Parquet column chunks and ORC columns.
         val kinds = nodes.map(_.getClass.getSimpleName).toSet
         assert(
           Set("TableNode", "Partition", "ContentFile", "RowGroup", "ColumnChunk", "StatisticsFile").subsetOf(kinds),
           kinds
         )
+        val orc = nodes.map(_.getClass.getName).filter(_.contains(".orc.")).toSet
+        assert(Set("OrcNode$Stripe", "OrcNode$Column").forall(kind => orc.exists(_.endsWith(kind))), orc)
         val reading = nodes.filterNot { node =>
           val named = (node.needs(all) ++ node.feeds(all)).distinct.foldLeft(Loads.empty)((to, s) => copied(s, all, to))
           node.tabs(named) == node.tabs(all)

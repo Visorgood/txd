@@ -45,7 +45,7 @@ Four things vary independently, and a fifth cuts across them all.
 |---|---|---|---|---|
 | **Catalog** | Where are the tables, and what are they called? | Hadoop directory, Iceberg REST, a path with no catalog (`R13`) | – | Hive Metastore, Glue, Unity, Nessie |
 | **Table format** | How is a table's metadata laid out? | Iceberg | – | Delta, Hudi; Paimon |
-| **File format** | What is inside one file? | Parquet, Puffin | ORC, Avro | Lance, Vortex |
+| **File format** | What is inside one file? | Parquet, ORC, Puffin | Avro | Lance, Vortex |
 | **Storage** | Where are the bytes, and who may read them? | local, S3 | HDFS | GCS, ADLS |
 | **Scale** | How much of it is there? | a million files: partitions summed, files read one partition at a time | progress for long loads | wide and deep schemas; tens of millions of files |
 
@@ -355,7 +355,7 @@ classDiagram
   }
   class Orc["ORC"] {
     orc-core
-    via a Hadoop FileSystem over Storage
+    via a Hadoop FileSystem of one file over Storage
   }
   class OrcFile["ORC file"] {
     stripes → columns, row index
@@ -387,8 +387,6 @@ classDiagram
   Avro ..> AvroFile : creates
   Puffin ..> PuffinFile : creates
 
-  style Orc fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
-  style OrcFile fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Avro fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style AvroFile fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
 ```
@@ -446,7 +444,7 @@ classDiagram
   class ParquetInput["ParquetInput"] {
     Parquet InputFile
   }
-  class OrcFs["ORC adapter"] {
+  class OrcFs["OneFile"] {
     Hadoop FileSystem
   }
   class AvroInput["Avro adapter"] {
@@ -467,7 +465,6 @@ classDiagram
   style Hdfs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Gcs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Adls fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
-  style OrcFs fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style AvroInput fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style DeltaIO fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style HudiIO fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
@@ -707,6 +704,33 @@ iceberg-orc has an ORC one (`FileIOFSUtil`, a Hadoop `FileSystem` over an Iceber
 package-private, so ours is written by hand like the Parquet one. A by-product: Avro as a file
 format opens Iceberg's own manifests up to v3, and Parquet the ones the v4 draft writes.
 
+**Built for ORC** (issue #6), with orc-core 1.9.9 `nohive`, the version and build Iceberg 1.12
+reads with:
+
+- `OneFile` is the adapter: a Hadoop `FileSystem` that holds one file and ignores the path it is
+  asked for, so no Hadoop configuration, scheme or cache is involved. Its stream is positioned
+  over `Storage`; writes throw.
+- ORC has no field id. Iceberg keeps its ids in a type attribute, `iceberg.id`; other writers
+  keep none, or their own. So the tail keeps every column's attributes as written, and the table
+  format names the one with its ids in `FileHints.properties` (`orc.field-id-attribute`):
+  `orc` knows no table format, and neither module depends on the other (decision 9). The rule
+  of decision 10 decides the shape – a key, not a field: not every table format writes ORC.
+- Three loads, each when it is shown: the tail (postscript, footer, metadata) when the file is
+  selected; a stripe's footer when the stripe is, a few hundred bytes whatever the columns; one
+  column's row index in a stripe when that column is – the decision 6 rule, which reading every
+  column's index with the footer did not keep: a wide stripe's whole index held, to show one
+  column's. The tail is two requests – four bytes
+  that say the file ends as ORC, then ORC's 16 KiB guess – and the footer and the row index one
+  each, by offset. Bloom filters and data streams are never read. `OrcSuite` counts the requests.
+- Bytes that do not parse – a protobuf that does not decode, a length past the end – make the
+  file `Corrupt`; the store's failures stay the store's. A tail is tried at the table's size,
+  then at the store's, so a file cut short shows as one, not as an unreadable store.
+- ORC's numbers are not Iceberg's. ORC counts values without nulls, and keeps only whether a
+  column has a null; nulls are rows less values, and below a list or a map they are not known.
+  A field of a struct that is null has no value and no null written, so ORC says it has none –
+  and Iceberg's `OrcMetrics` records 0 nulls for it, where Parquet's metrics count them. The
+  Check tab shows the difference.
+
 ### 6. Scale: no load holds more than what is shown – **Decided 2026-12-11**
 
 One `Files` load used to hold every live file with its column metrics. The rule instead: **a load
@@ -759,7 +783,7 @@ columns, manifests that each span every partition, two cores; `ScaleBench` print
   and keeps only the files it reports on. It reads every manifest list and manifest in the
   worker pool, which is as wide as the machine has cores: with 20 ms added to each file opened,
   as an object store would, `lake.pageviews` took 8.1 s one after another, 4.2 s on two cores.
-- **A file is where it is.** A Parquet or Puffin file's node and loads are equal by storage, path
+- **A file is where it is.** A Parquet, ORC or Puffin file's node and loads are equal by storage, path
   and session; what the table knows of the file (`FileHints`) is left out of equality. With it
   in, every key press under a file of 2 000 columns compared and hashed every column's metrics:
   275 ms, now 2.4 ms. And a footer read for the table and for its file were two loads.
@@ -826,10 +850,11 @@ is 18 MB of today's distribution.
 | `explore` | the TUI's runtime: its state, its loop, a panel's layout | `core`, Cats Effect, fs2 |
 | `iceberg` | Iceberg as a table format, its Hadoop and REST catalogs, its model and tree | `core`, iceberg-core |
 | `parquet` | Parquet as a file format | `core`, parquet-hadoop |
+| `orc` | ORC as a file format | `core`, orc-core (`nohive`), hadoop-client-api |
 | `aws` | S3 storage; later SigV4 auth, Glue | `core`, iceberg-aws, AWS SDK |
 | `app` | CLI, TUI, profiles, the composition root | everything, and TamboUI, decline |
 
-Later, as their axes arrive: `delta`, `hudi`, `orc`, `avro`, `hadoop` (HDFS), `gcp`, `azure`.
+Later, as their axes arrive: `delta`, `hudi`, `avro`, `hadoop` (HDFS), `gcp`, `azure`.
 Dependencies point one way only – `core` ← implementations ← `app`, and `core` ← `explore` ←
 `app` – and no implementation depends on another axis's implementation: `iceberg` reads its
 tables' Parquet files through `FileFormat`, not by depending on `parquet`.

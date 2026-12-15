@@ -302,9 +302,10 @@ tags, and three files no snapshot names.
   manifests, not onto the table as it was then.
 - **Pages are known from the page index only.** A file written without one shows no pages: reading
   the page headers themselves means reading the chunk.
-- **Parquet and Puffin only.** ORC and Avro files have no row groups shown. A Puffin file shows
-  its blobs as its footer describes them; a blob's bytes – a sketch, a deletion vector's
-  bitmap – are not decoded.
+- **Parquet, ORC and Puffin only.** Avro files have no blocks shown. An ORC stripe is known from
+  its footer and its row index; its bloom filters are not read, and a column below a list or a
+  map has no null count, since ORC counts the elements. A Puffin file shows its blobs as its
+  footer describes them; a blob's bytes – a sketch, a deletion vector's bitmap – are not decoded.
 - **Search finds what is on screen only**: an open node's children, not a closed one's, which may
   not have been read. No filter, no mouse.
 - **A grid's header scrolls away** with its rows; it does not stay at the top.

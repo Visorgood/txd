@@ -300,9 +300,11 @@ class IcebergTreeSuite extends munit.FunSuite:
 
   test("the format is handed what the table knows of the file: its columns by field id, with their metrics") {
     val id = ColumnHint(Some(1), None, "id", "long", Some(100), Some(0), Some("1"), Some("100"))
+    // And where Iceberg keeps field ids in a format with none of its own: ORC's type attribute.
+    val properties = Map("orc.field-id-attribute" -> "iceberg.id")
     assertEquals(
       table.openFile(deFiles.byPath(dePath).copy(columns = List(idMetrics))),
-      Some(StandInFile(dePath, FileHints(List(id), Some(1000), records = Some(100))))
+      Some(StandInFile(dePath, FileHints(List(id), Some(1000), properties, records = Some(100))))
     )
     assertEquals(table.openFile(deFiles.byPath(dvPath)), None)
   }

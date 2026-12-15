@@ -14,11 +14,11 @@ you look at, so it stays quick on tables of millions of files, and it never writ
 questions that otherwise take a notebook and a handful of metadata queries: why is this table slow,
 what did that commit change, which files does nothing reference any more.
 
-Today `txd` reads **Apache Iceberg** tables with **Parquet** data files – from REST catalogs,
+Today `txd` reads **Apache Iceberg** tables with **Parquet** or **ORC** data files – from REST catalogs,
 Hadoop-layout warehouses or a plain path, on local disk or S3. Other table formats, file formats
 and stores are planned behind the same tree ([architecture](docs/architecture.md#the-axes)).
 
-![What txd covers. Catalogs: Iceberg REST, Hadoop and a path are built; Hive Metastore, Glue, Unity and Nessie are planned. Table formats: Iceberg is built; Delta, Hudi and Paimon are planned. File formats: Parquet and Puffin are built; ORC, Avro, Lance and Vortex are planned. Storage: local and S3 are built; HDFS, GCS and ADLS are planned.](docs/images/coverage.png)
+![What txd covers. Catalogs: Iceberg REST, Hadoop and a path are built; Hive Metastore, Glue, Unity and Nessie are planned. Table formats: Iceberg is built; Delta, Hudi and Paimon are planned. File formats: Parquet, ORC and Puffin are built; Avro, Lance and Vortex are planned. Storage: local and S3 are built; HDFS, GCS and ADLS are planned.](docs/images/coverage.png)
 
 ## An Iceberg table, from the catalog to a Parquet page
 
@@ -31,6 +31,9 @@ and stores are planned behind the same tree ([architecture](docs/architecture.md
 - **Inside a Parquet file** – row groups; column chunks with their codec, encodings, statistics,
   dictionary and bloom filter; pages from the page index; and the footer checked against what the
   table records about the file.
+- **Inside an ORC file** – stripes; each column's encoding, streams and statistics; the row index;
+  and the tail checked against the table's metrics, which for ORC can differ from what a reader
+  sees.
 - **Storage against metadata** – orphan files in S3 or on disk that nothing names, and files
   named but missing.
 - **Big tables** – a million files explore in a few seconds and a few dozen MiB, because nothing
@@ -103,5 +106,6 @@ accepted yet.
 
 [Apache License 2.0](LICENSE).
 
-Apache Iceberg, Iceberg, Apache Parquet, Parquet, Apache Hadoop, Hadoop and Apache are trademarks
-of The Apache Software Foundation. `txd` is not affiliated with or endorsed by it.
+Apache Iceberg, Iceberg, Apache Parquet, Parquet, Apache ORC, ORC, Apache Hadoop, Hadoop and
+Apache are trademarks of The Apache Software Foundation. `txd` is not affiliated with or endorsed
+by it.

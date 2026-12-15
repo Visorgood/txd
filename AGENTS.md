@@ -10,7 +10,7 @@ not invented ahead of time.
 ## Project
 
 `txd` – table exploration & diagnostics – explores and diagnoses lakehouse tables in the
-terminal: Apache Iceberg with Parquet, so far. Read-only; writes are planned
+terminal: Apache Iceberg with Parquet or ORC, so far. Read-only; writes are planned
 (`docs/roadmap.md`).
 
 **Renamed from `iceberg-doctor` on 2026-12-11.** The ASF trademark policy does not allow Apache
@@ -26,17 +26,18 @@ below `metadata.json`: the live files of the current snapshot with their metrics
 that apply to them (`R6`), grouped into partitions (`R7`); each snapshot with the files it
 changed (`R12` for one commit); the manifests; what `metadata.json` keeps of the past; the
 location against the metadata – orphans and missing files (`R16`, a report); and a Parquet file's
-footer down to the page index, checked against what the table records (`R15`). Every command takes
+footer down to the page index, or an ORC file's tail down to the row index, checked against what
+the table records (`R15`). Every command takes
 a table by path instead of a catalog – its directory or a metadata file, local or in S3 (`R13`,
 decision 12). A table of a million files is explored without holding them: partitions are summed,
 a partition's files and a file's metrics are read when selected, and the TUI draws only what is
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
 (decision 7), so a format writes them once. Catalogs are named once in
 `~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
-REST catalog asks for. A release is a tag (`docs/releasing.md`). 375 tests.
+REST catalog asks for. A release is a tag (`docs/releasing.md`). 411 tests.
 Everything else in `docs/roadmap.md` is still unbuilt – check before referring to a module.
 
-**The source is six sbt modules** (`docs/architecture.md`, decision 9), under
+**The source is seven sbt modules** (`docs/architecture.md`, decision 9), under
 `modules/<name>/src/`: one per family of dependencies, and `explore` for the TUI's runtime.
 Dependencies point one way: `core` ← the implementations ← `app`, and `core` ← `explore` ← `app`.
 No implementation depends on another, nor on `explore` – except in its tests, which walk its tree
@@ -48,6 +49,7 @@ and read its panels as text.
 | `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure, a line at a time on demand; `View.text`, a panel as the CLI prints it), `Last.scala` (the memo of the last few answers, which keeps a frame from rebuilding a panel). No TamboUI. |
 | `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs – over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces – the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors; `RestAuth` and `RestAccess`, the REST strategies, chosen from a reference's properties), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
+| `orc` | `….txd.orc` | `Orc.scala`, the only place that calls orc-core (`nohive`): the tail, a stripe's footer and row index, and `OneFile`, a Hadoop `FileSystem` of one file over `Storage`; `OrcTree.scala` (the file format and its nodes: stripes, then columns); `OrcPanels.scala`. Three loads, each read when shown: the tail; a stripe's footer; one column's row index in a stripe (`RowIndexSource`). Bytes that do not parse are `Corrupt`, the store's failures stay the store's. Knows no table format: ORC has no field id, so the table format names the type attribute it keeps them in (`FileHints.properties`, key `orc.field-id-attribute`; Iceberg's `iceberg.id`). |
 | `aws` | `….txd.aws` | `AwsFailures.scala` (a SigV4 catalog's missing keys told from storage's by the signer's frames; a sign-in profile with no session told which command starts one); `S3Storage.scala`, the S3 `StorageProvider` over `S3FileIO`, for a table by path; the AWS SDK – with its SSO, SSO-OIDC and Sign-In modules, for the profiles people sign in to – and iceberg-aws. |
 | `app` | `….txd.app` | `Main.scala` (resolves the catalog the command line names, then runs), `Cli.scala` (`Target`: a location or a name; `Invocation[C]`, mapped from a `Target` to a `CatalogRef`), `CatalogsFile.scala` (the catalogs file: YAML's node tree into catalogs, every problem at once, references read for the one used), `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
 
@@ -87,7 +89,7 @@ development machine and must not be selected.
 
 ```bash
 sbt compile            # compile every module
-sbt core/compile       # one module: core, explore, iceberg, parquet, aws, app
+sbt core/compile       # one module: core, explore, iceberg, parquet, orc, aws, app
 sbt test               # run AFFECTED tests only – sbt 2 delegates this to testQuick
 sbt "testOnly *"       # run every test, in every module
 sbt "iceberg/testOnly *"  # every test of one module
@@ -99,6 +101,7 @@ sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"  # 
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 1000000 5000 1000"  # a million files, metadata only
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigFile /tmp/bigfile 2048 16"  # one real 2 GiB Parquet file, 16 MiB row groups
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Lake /tmp/wh 20000"  # lake.pageviews into the warehouse: 20 000 real files, three months of history
+sbt "app/Test/runMain io.github.visorgood.txd.app.OrcTable /tmp/wh"  # staging.events_orc into the warehouse: one ORC file of six stripes
 sbt "app/Test/runMain io.github.visorgood.txd.app.ScaleBench /tmp/big/big/events"  # what exploring it costs; any table
 sbt dependencyUpdates  # dependency versions vs the repositories – plugins are NOT covered
 sbt scalafmtAll        # format every module's sources (build.sbt is excluded on purpose)
@@ -189,7 +192,7 @@ now and prevent a refactor later.
 - **`FileFormat` is an open set**, never a closed `parquet | orc | avro`. Iceberg 1.11.0 shipped
   the File Format API, which makes formats pluggable – Vortex and Lance are queued behind it.
   Keep format-specific work (`R15`) in a module of its own, not a branch in the core: `FileFormat`
-  is the trait, and `parquet` the first module behind it.
+  is the trait, and `parquet` and `orc` the modules behind it.
 - **Output format is a pluggable codec**, not a `--json` flag branching inside each command.
   NDJSON ships first; Parquet and Arrow IPC become leaves added later.
 - **Catalogs are modelled by capability, not assumed uniform.** The REST spec standardises the
@@ -233,8 +236,9 @@ Not yet established. To be filled in as decisions are made:
 - Tests live in the module that owns what they test. `core`'s tests define `Toy`: a catalog, a
   table format and a file format with no library behind them, and `explore`'s test the explorer
   on those seams alone. `iceberg`'s build the fixture warehouse (`Warehouse`) and serve it over HTTP
-  (`RestCatalog`); `parquet`'s write their own file with parquet-hadoop. What needs two modules –
-  Iceberg's files read as Parquet, the whole CLI, `explore` end to end, S3 – is tested in `app`,
+  (`RestCatalog`); `parquet`'s write their own file with parquet-hadoop, `orc`'s with orc-core.
+  What needs two modules – Iceberg's files read as Parquet or ORC, the whole CLI, `explore` end
+  to end, S3 – is tested in `app`,
   which sees every module's tests through `test->test`.
 - Code style / formatting – **`scalafmt`**, configured in `.scalafmt.conf`: `maxColumn = 120`,
   `align.preset = none`, scaladoc never re-wrapped, and `.sbt` files excluded so `build.sbt`
@@ -274,10 +278,15 @@ Things that have already cost time, or will.
   (`PartitionTuple`), `Utf8` included. A partition is keyed by spec id and those values
   (`PartitionKey`), never by `partitionToPath`: a path spells a null and the string `"null"` alike.
 - **A file node's identity is its storage, path and session – never its hints.**
-  `ParquetFile(storage, path, session)(hints)`: a case class leaves a second parameter list out
+  `ParquetFile(storage, path, session)(hints)`, and `OrcFile` alike: a case class leaves a second parameter list out
   of `equals` and `hashCode`. With the hints in, a node under a file of 2 000 columns hashed every
   column's metrics on each key press (275 ms, against 2.4 ms), and a footer read for the table
-  and for the file were two loads.
+  and for the file were two loads. So the panel memo ignores hints too: it keys a panel by its
+  node, and a node under a file compares as the file does. A panel built with one set of hints is
+  served for an equal node with another. Harmless while a session opens a file one way – a table
+  format hands the same hints for the same file each time – but the Check tabs and ORC's field
+  ids read hints. If a second way to open a file with other hints appears, put what differs
+  into the file's identity: `hints.properties` is small.
 - **The explorer forgets answers.** After each key and each answer it drops what no selected or
   open node reads, past `Retained`'s budgets: 32 answers, and 4 more that took a second or more.
   A node is safe when its children come from its own `feeds` and its tree label from its parent's;
@@ -403,6 +412,18 @@ Things that have already cost time, or will.
   after `sbt run` and `sbt test`.** Harmless, and older than the modules: Hadoop registers a JVM
   shutdown hook from a class loader that sbt has closed by the time the hook runs. The staged
   launcher does not do it.
+- **ORC counts values without nulls, and keeps only whether a column has one.** Nulls are rows
+  less values, and below a list or a map they are not known (ORC counts the elements). A field
+  of a struct that is null has no value and no null written, so its `hasNull` is false: Iceberg's
+  `OrcMetrics` (1.12.0) takes that at its word and records 0 nulls, so `isNull` on the field
+  prunes the file. `IcebergOrcSuite` pins this; the Check tab shows it.
+- **`FileHints.properties` keys are named by the format that reads them**, prefixed with its
+  name (`orc.field-id-attribute`), and set by the table format, which knows how it writes its
+  files. `iceberg` may not depend on `orc`, so the key is spelled in both: the one contract
+  between modules the compiler does not check. `IcebergOrcSuite` checks it.
+- **ORC's row index stride is at least 1 000** (orc-core refuses less), and Iceberg's writer
+  cuts a stripe only between batches of 1 024 rows: tests that want several stripes set
+  `orc.rows.between.memory.checks` and a small stripe size (`OrcTable`, `Written`).
 - **parquet-mr writes no bloom filter for a chunk whose data pages are all dictionary-encoded**
   (`ParquetFileWriter`, 1.17.1): the dictionary already answers membership exactly. A column
   with a bloom filter enabled can therefore show none. And without an expected NDV

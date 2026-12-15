@@ -69,6 +69,22 @@ lazy val parquet = (project in file("modules/parquet"))
     )
   )
 
+lazy val orc = (project in file("modules/orc"))
+  // explore in tests only, as for parquet.
+  .dependsOn(core % "compile->compile;test->test", explore % "test->compile")
+  .settings(
+    common,
+    name := "txd-orc",
+    libraryDependencies ++= Seq(
+      // ORC's tail, stripes and row index. The version and the build Iceberg itself uses: `nohive`
+      // carries the Hive vector classes inside, relocated, instead of depending on hive-storage-api.
+      ("org.apache.orc"    %  "orc-core"               % "1.9.9").classifier("nohive"),
+      // ORC reads through a Hadoop FileSystem, which orc-core declares as provided.
+      "org.apache.hadoop"  %  "hadoop-client-api"      % hadoopVersion,
+      "org.apache.hadoop"  %  "hadoop-client-runtime"  % hadoopVersion % Runtime
+    )
+  )
+
 lazy val aws = (project in file("modules/aws"))
   .dependsOn(core % "compile->compile;test->test")
   .settings(
@@ -108,6 +124,7 @@ lazy val app = (project in file("modules/app"))
     explore % "compile;test->test",
     iceberg % "compile;test->test",
     parquet % "compile;test->test",
+    orc     % "compile;test->test",
     aws     % "compile;test->test"
   )
   .settings(
@@ -152,6 +169,9 @@ lazy val app = (project in file("modules/app"))
       "dev.tamboui"        %  "tamboui-widgets"        % tambouiVersion,
       "dev.tamboui"        %  "tamboui-tui"            % tambouiVersion, // EventParser, KeyEvent
       "dev.tamboui"        %  "tamboui-jline3-backend" % tambouiVersion,
+      // Iceberg tables with ORC data files, written the way Iceberg writes them, for the tests that
+      // check what the table records against what the files say.
+      "org.apache.iceberg" %  "iceberg-orc"            % icebergVersion % Test,
       // Silences SLF4J's "no providers were found" banner on every run.
       // Swap for a real backend once the tool has something worth logging.
       "org.slf4j"          %  "slf4j-nop"              % "2.0.20" % Runtime
@@ -159,7 +179,7 @@ lazy val app = (project in file("modules/app"))
   )
 
 lazy val root = (project in file("."))
-  .aggregate(core, explore, iceberg, parquet, aws, app)
+  .aggregate(core, explore, iceberg, parquet, orc, aws, app)
   .settings(
     name := "txd-build",
     publish / skip := true,

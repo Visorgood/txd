@@ -224,8 +224,8 @@ AWS_PROFILE=analytics txd explore s3://lake/warehouse/events/clicks
 ## explore
 
 `txd explore` opens a catalog as a tree on the left and a panel on the right. The tree goes from
-the catalog down to a single page of a Parquet column chunk; the panel shows whatever is selected,
-in tabs.
+the catalog down to a single page of a Parquet column chunk, or the row index of a column in an ORC
+stripe; the panel shows whatever is selected, in tabs.
 
 ![A partition of lake.pageviews, its 240 small files and the delete file that applies to them](images/partition.png)
 
@@ -238,9 +238,11 @@ What is in the tree, under a table:
 | `snapshots` | every snapshot: its summary, the files it added and removed, its manifests |
 | `manifests` | the current manifests, each with its partition summaries and live entries |
 | `partitions` | every partition under every spec, with files, records, bytes and deletes; a partition's data and delete files, which delete applies to which file |
-| a data file | its manifest record and column metrics; the deletes that apply to it; its row groups and footer; **Check** – the table's record and the footer side by side |
+| a data file | its manifest record and column metrics; the deletes that apply to it; its row groups and footer (Parquet) or stripes and tail (ORC); **Check** – the table's record and the footer side by side |
 | a row group | its column chunks: codec, encodings, sizes, statistics, dictionary, bloom filter, the page index |
 | a column chunk | its pages, from the page index, when the writer wrote one: rows, offset, size, nulls and bounds per page |
+| an ORC stripe | its columns from the stripe's footer: encoding, dictionary size, streams, data and index bytes, statistics |
+| a column in a stripe | its statistics, encoding and streams in the order they sit; **Row index** – rows, values, nulls and bounds per entry |
 | `storage` | the location listed against everything the metadata names: orphans by directory and age, files too new to judge, files named but missing |
 | `refs` | branches and tags with their retention |
 | Puffin files | statistics files and v3 deletion vectors, open on their footer and blobs |
@@ -284,6 +286,13 @@ compaction, statistics files, tags and a few orphans. From a clone:
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Warehouse /tmp/wh"
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Lake /tmp/wh 20000"
 txd explore /tmp/wh
+```
+
+`staging.events_orc` adds a table whose data file is ORC, as Iceberg writes it: six stripes, a row
+index entry every 1 000 rows, and a struct that is null every seventh row.
+
+```bash
+sbt "app/Test/runMain io.github.visorgood.txd.app.OrcTable /tmp/wh"
 ```
 
 ## Commands
@@ -335,8 +344,9 @@ tree goes on working.
 
 - **Read-only.** Nothing in txd writes to a table or deletes a file; it is safe to point at
   production.
-- **Apache Iceberg** tables, with **Parquet** data files (Puffin for statistics and deletion
-  vectors). Other formats are planned behind the same tree ([architecture.md](architecture.md)).
+- **Apache Iceberg** tables, with **Parquet** or **ORC** data files (Puffin for statistics and
+  deletion vectors). Other formats are planned behind the same tree
+  ([architecture.md](architecture.md)).
 - **Catalogs:** Iceberg REST and a Hadoop-layout directory; any table by path. **Storage:** local
   and S3 or an S3-compatible store.
 - **Not yet:** remote signing, Google Cloud Storage and Azure, machine-readable output.

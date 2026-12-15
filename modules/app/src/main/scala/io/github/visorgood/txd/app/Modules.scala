@@ -6,6 +6,7 @@ package io.github.visorgood.txd.app
 import io.github.visorgood.txd.{JvmFailures, LocalStorage, PathConnector, Registry, StorageProvider, TableFormat}
 import io.github.visorgood.txd.aws.{AwsFailures, S3StorageProvider}
 import io.github.visorgood.txd.iceberg.{HadoopConnector, IcebergFailures, IcebergFormat, PuffinFormat, RestConnector}
+import io.github.visorgood.txd.orc.OrcFormat
 import io.github.visorgood.txd.parquet.ParquetFormat
 
 /** The composition root: every implementation this build includes, on every axis.
@@ -26,7 +27,7 @@ object Modules:
     // warehouse otherwise.
     connectors = List(PathConnector(tableFormats, storages), HadoopConnector, RestConnector),
     tableFormats = tableFormats,
-    fileFormats = List(ParquetFormat, PuffinFormat),
+    fileFormats = List(ParquetFormat, OrcFormat, PuffinFormat),
     storages = storages,
     // In order: the libraries' own exceptions before the JDK's, which they often wrap or extend.
     failures = List(IcebergFailures, AwsFailures, JvmFailures)

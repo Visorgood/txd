@@ -23,7 +23,7 @@ from playwright.sync_api import sync_playwright
 AXES = [
     ("Catalog", ["Iceberg REST", "Hadoop", "Path"], ["Hive Metastore", "Glue", "Unity", "Nessie"]),
     ("Table format", ["Iceberg"], ["Delta", "Hudi", "Paimon"]),
-    ("File format", ["Parquet", "Puffin"], ["ORC", "Avro", "Lance", "Vortex"]),
+    ("File format", ["Parquet", "ORC", "Puffin"], ["Avro", "Lance", "Vortex"]),
     ("Storage", ["Local", "S3"], ["HDFS", "GCS", "ADLS"]),
 ]
 NOTE = "Glue, Unity and Nessie speak Iceberg REST too, which works today; their own APIs are planned."

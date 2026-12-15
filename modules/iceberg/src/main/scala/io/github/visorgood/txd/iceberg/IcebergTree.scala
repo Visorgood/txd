@@ -19,6 +19,12 @@ object IcebergFormat extends TableFormat:
 
   override def detect(storage: Storage, location: String): Boolean = IcebergPath.detect(storage, location)
 
+  /** Where Iceberg keeps field ids in the file formats that have none of their own, under the
+    * keys those formats' readers name in [[FileHints.properties]]. ORC: in each type's attribute
+    * `iceberg.id` (`ORCSchemaUtil.ICEBERG_ID_ATTRIBUTE`, package-private in iceberg-orc).
+    */
+  val FileProperties: Map[String, String] = Map("orc.field-id-attribute" -> "iceberg.id")
+
 /** An Iceberg table, opened: what its nodes read, and the way down into its files. */
 final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends TableReader:
 
@@ -66,7 +72,8 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
 
   /** What the table knows about the file: its columns' names and types now, by field id – the
     * only way Iceberg finds a column – with the metrics the manifest keeps for each, the file's
-    * size, so the store is not asked for it, and its record count.
+    * size, so the store is not asked for it, and its record count; and where Iceberg keeps field
+    * ids in a format with none of its own.
     */
   private def hints(row: FileRow): FileHints =
     FileHints(
@@ -83,6 +90,7 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
         )
       ),
       size = Some(row.fileSizeInBytes),
+      properties = IcebergFormat.FileProperties,
       records = Some(row.recordCount)
     )
 

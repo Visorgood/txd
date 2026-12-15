@@ -8,7 +8,8 @@ and the design documents refer to them.
 
 **Where it stands.** The first release, 0.1, has `explore` with `R1`-`R5`, `R6` per partition,
 `R7`, `R12` for one commit, `R13` (a table by its path), `R15` (Parquet and Puffin files down to
-the page index) and `R16` as a report. Next: `R17`, `R18` and `R14` – see [the plan](#the-plan).
+the page index) and `R16` as a report. 0.2 adds ORC data files to `R15`, down to the row index.
+Next: `R17`, `R18` and `R14` – see [the plan](#the-plan).
 
 ## Personas
 
@@ -48,7 +49,7 @@ command has to go, which is what determines whether it answers in milliseconds o
 | **R12** | **Snapshot diff.** Between two snapshots or refs: files added and removed, row deltas, partitions touched. For incident forensics. | DE | manifests | 0.1, one commit |
 | **R13** | **Offline inspection.** Read a table directly from a `metadata.json` path with no catalog involved – for when the catalog is unavailable or all you have is a storage path. | DE, PE | metadata | 0.1 |
 | **R14** | **Query pruning simulation.** Given a predicate over columns (`id = 157 and event_time >= X and event_type in ('a', 'b')`), walk it through every stage of data skipping and show what survives each: manifests by the partition summaries in the manifest list, files by their partition values and column bounds, then, inside each Parquet file left, row groups by their statistics, dictionaries and bloom filters, and pages by the column index. The answer is the list of files and row groups a reader would open. Engines agree on the first stages, which are Iceberg's own evaluators, and differ inside the file, where each has its own reader: what is shown is what Iceberg's and parquet-java's readers would do, and where engines are known to differ is said. Answers "will filtering on this column actually help, and did I lay the table out for it?" | AE, DE | manifests, footers | next |
-| **R15** | **File internals.** Inspect a single Parquet file (row groups, column chunks, encodings, compression, page statistics) or Puffin file (blob types, referenced fields, sketch contents). | DE | data files | 0.1 |
+| **R15** | **File internals.** Inspect a single Parquet file (row groups, column chunks, encodings, compression, page statistics), ORC file (stripes, columns, encodings, streams, the row index) or Puffin file (blob types, referenced fields, sketch contents). | DE | data files | 0.1; ORC 0.2 |
 | **R16** | **Orphan file report.** List files under the table location that no retained snapshot references, with an age threshold. Reports only; deleting is a separate operation. | PE | storage listing | 0.1, a report |
 | **R17** | **Health overview.** The first thing an engineer looks at when a table misbehaves: its shape in a screen, and where it is out of balance – file sizes against `write.target-file-size-bytes`, the small-file tail, files whose bounds overlap on the sort columns (a sort order not kept), skew between partitions and between files, metadata growing (`metadata.json` size, manifests per snapshot, snapshots retained). Distributions and signals are shown as facts; a verdict only against a threshold the table has – its own property or Iceberg's default – which is `R9`'s rule. | DE, PE | manifests | next |
 | **R18** | **Time travel.** Browse the table as of a snapshot, a timestamp or a ref – partitions, files, manifests and metrics as they were – not only list the snapshots. The schema is the one the snapshot was written with. | DE | manifests | next |
@@ -128,6 +129,11 @@ Parquet on S3, reached the way a company reaches it, Lakekeeper first:
   – real STS, IAM, latency and a network between the two
   ([dev/lakekeeper-aws](../dev/lakekeeper-aws/README.md)); 0.1.1 passed its checks there on
   13 December 2026, all but the run with no AWS keys of the laptop's own, added since.
+
+**0.2 – ORC data files** ([#6](https://github.com/Visorgood/txd/issues/6)): an Iceberg table
+migrated from Hive holds ORC. A data file opens onto its stripes, a stripe onto its columns, a
+column onto its streams and row index, and the Check tab sets the tail against the table's
+metrics.
 
 **Next – three reads in `explore`**, in this order: `R17` health, because it is the first screen
 an engineer wants when a table misbehaves; `R18` time travel, the cheapest of the three, since

@@ -31,7 +31,10 @@ trait File:
   *     and ids it was written with, and the table may have renamed a column since.
   *   - `size`: the file's length, which the table's metadata records – so the store need not be
   *     asked for it.
-  *   - `properties`: anything else a format may need to read the file – encryption keys, say.
+  *   - `properties`: anything else a format may need to read the file – where the writer kept
+  *     field ids, encryption keys, say – under keys the reading format names, prefixed with its
+  *     own name: `<format>.<key>`. The table format sets them, knowing how it writes its files;
+  *     a format ignores keys that are not its own.
   *   - `records`: how many rows the table says the file holds. With each column's counts and
   *     bounds, it is what a file format checks its own footer against: every table format keeps
   *     such statistics per file – Iceberg in manifests, Delta in `add` actions, Hudi in its
