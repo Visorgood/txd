@@ -18,6 +18,7 @@ Every command takes a catalog in one of two ways: a **location** typed on the co
 ```bash
 txd explore /tmp/wh                                            # a warehouse directory (Hadoop layout)
 txd explore http://localhost:8181/catalog --warehouse demo     # a REST catalog: Lakekeeper, Polaris, …
+txd explore thrift://metastore:9083                            # a Hive Metastore
 txd explore s3://lake/warehouse/events/clicks                  # one table, by its directory
 txd explore /tmp/wh/staging/raw/metadata/v3.metadata.json      # one table, at exactly that version
 txd explore -c lake                                            # a catalog of the catalogs file
@@ -37,13 +38,28 @@ txd explore s3://minio-bucket/clicks -p s3.endpoint=http://localhost:9000 \
 A local directory where no table format finds a table is taken as a warehouse instead;
 `--type path` insists on one table, and says so when there is none.
 
+**A Hive Metastore** is a `thrift://` address; several, comma-separated, are tried in order. Its
+databases are the namespaces, one level deep, and its Iceberg tables are listed, as Iceberg's own
+catalog for Hive lists them; `-p list-all-tables=true` lists every table, and opening one of
+another format says which formats this build reads. A table is read from where the metastore says
+its current metadata is, with [your own keys](#to-the-files): a metastore vends none. Any
+metastore from Hive 2.x to 4.x; one that asks for Kerberos is not reachable yet. Hive 4's
+metastore also serves Iceberg REST, as do catalogs that front one – Polaris federates to a
+metastore – and txd reads those as any REST catalog.
+
+```bash
+txd ls thrift://metastore:9083 analytics                       # the Iceberg tables of a database
+txd ls thrift://metastore:9083 analytics -p list-all-tables=true   # and every other table
+txd describe thrift://metastore:9083 analytics.events
+```
+
 **Flags:**
 
 | Flag | |
 |---|---|
 | `-c`, `--catalog <name>` | a catalog of the catalogs file; without a location or `-c`, its default |
 | `--warehouse <name>` | which warehouse of a REST catalog; required there, ignored for a path |
-| `--type <name>` | which kind of catalog, when the location does not say: `path`, `hadoop`, `rest` |
+| `--type <name>` | which kind of catalog, when the location does not say: `path`, `hadoop`, `rest`, `hive` |
 | `-p`, `--property <key=value>` | any property for the catalog's client; repeatable, and wins over everything else |
 | `--version` | the version |
 
@@ -78,6 +94,10 @@ catalogs:
 
   local:
     warehouse: /tmp/wh
+
+  hms:                                  # a Hive Metastore, its files in S3 with your own keys
+    uri: thrift://metastore-1:9083,thrift://metastore-2:9083
+    client.region: eu-west-1
 ```
 
 - **Secrets are references**, read only for the catalog a command uses: `${env:NAME}` from the
@@ -175,8 +195,8 @@ Polaris do – they are renewed before they expire; where it does not, they expi
 session, and `r` on the table in `explore` loads it again with new ones. A catalog that vends
 nothing needs your own keys instead.
 
-**Your own keys** are for a table by path, and for a catalog with `access: client-keys`. They are
-looked for in this order:
+**Your own keys** are for a table by path, a Hive Metastore's tables, and a catalog with
+`access: client-keys`. They are looked for in this order:
 
 1. **The properties**: `s3.access-key-id`, `s3.secret-access-key`, and `s3.session-token` for
    temporary keys – as references in the catalogs file, or with `-p` for one run.
@@ -347,8 +367,9 @@ tree goes on working.
 - **Apache Iceberg** tables, with **Parquet** or **ORC** data files (Puffin for statistics and
   deletion vectors). Other formats are planned behind the same tree
   ([architecture.md](architecture.md)).
-- **Catalogs:** Iceberg REST and a Hadoop-layout directory; any table by path. **Storage:** local
-  and S3 or an S3-compatible store.
-- **Not yet:** remote signing, Google Cloud Storage and Azure, machine-readable output.
+- **Catalogs:** Iceberg REST, Hive Metastore (Iceberg's tables in it) and a Hadoop-layout
+  directory; any table by path. **Storage:** local and S3 or an S3-compatible store.
+- **Not yet:** remote signing, a metastore that asks for Kerberos, HDFS, Hive's own tables,
+  Google Cloud Storage and Azure, machine-readable output.
 - **macOS and Linux**, each archive with its own Java 21 runtime, used whatever other Java is
   installed. No Windows.

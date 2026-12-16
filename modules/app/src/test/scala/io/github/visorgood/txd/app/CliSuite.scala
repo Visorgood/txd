@@ -31,6 +31,20 @@ class CliSuite extends munit.FunSuite:
   /** A filesystem warehouse, which is what most of these cases are about. */
   private def at(location: String): Target = Target.At(CatalogRef.at(location))
 
+  test("a metastore's address needs no --warehouse, a REST catalog's does") {
+    assertEquals(
+      parse(List("ls", "thrift://metastore:9083", "prod")),
+      Right(
+        Invocation.Ls(
+          Target.At(CatalogRef(CatalogRef.Uri -> "thrift://metastore:9083")),
+          Namespace.of("prod"),
+          Cli.DefaultLimit
+        )
+      )
+    )
+    assert(parse(List("ls", "https://catalog.example.com")).isLeft)
+  }
+
   test("ls takes a warehouse") {
     assertEquals(
       parse(List("ls", "/tmp/wh")),
@@ -160,6 +174,7 @@ class CliSuite extends munit.FunSuite:
 
   test("a URL names a server and a path a warehouse, as Iceberg's own properties") {
     assertEquals(CatalogRef.at("/tmp/wh"), CatalogRef(CatalogRef.Warehouse -> "/tmp/wh"))
+    assertEquals(CatalogRef.at("thrift://metastore:9083"), CatalogRef(CatalogRef.Uri -> "thrift://metastore:9083"))
     assertEquals(
       CatalogRef.at("https://example.test/catalog", Some("w")),
       CatalogRef(CatalogRef.Uri -> "https://example.test/catalog", CatalogRef.Warehouse -> "w")
@@ -171,6 +186,7 @@ class CliSuite extends munit.FunSuite:
       List("ls", "thrift://metastore:9083", "--type", "hive", "-p", "warehouse=s3://lake/wh", "-p", "token=a=b")
     )
     val expected = CatalogRef(
+      CatalogRef.Uri -> "thrift://metastore:9083",
       CatalogRef.Warehouse -> "s3://lake/wh",
       CatalogRef.Type -> "hive",
       "token" -> "a=b"

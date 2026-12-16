@@ -19,8 +19,8 @@ descriptions only, as what the tool works with. Commits before that date use the
 the root package was `io.github.visorgood.icebergdoctor`.
 
 **Current status: a working read path, and a TUI over it.** Four commands are implemented –
-`ls` (`R1`/`R2`), `describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) – over `HadoopCatalog`
-and REST catalogs, and no more are planned for now: **the read path grows in `explore`**
+`ls` (`R1`/`R2`), `describe` (`R3`), `snapshots` (`R4`) and `refs` (`R5`) – over `HadoopCatalog`,
+REST catalogs and Hive Metastore, and no more are planned for now: **the read path grows in `explore`**
 (`docs/architecture.md`, decision 11). `explore` walks the same reads interactively and goes
 below `metadata.json`: the live files of the current snapshot with their metrics and the deletes
 that apply to them (`R6`), grouped into partitions (`R7`); each snapshot with the files it
@@ -34,10 +34,10 @@ a partition's files and a file's metrics are read when selected, and the TUI dra
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
 (decision 7), so a format writes them once. Catalogs are named once in
 `~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
-REST catalog asks for. A release is a tag (`docs/releasing.md`). 412 tests.
+REST catalog asks for. A release is a tag (`docs/releasing.md`). 438 tests.
 Everything else in `docs/roadmap.md` is still unbuilt – check before referring to a module.
 
-**The source is seven sbt modules** (`docs/architecture.md`, decision 9), under
+**The source is eight sbt modules** (`docs/architecture.md`, decision 9), under
 `modules/<name>/src/`: one per family of dependencies, and `explore` for the TUI's runtime.
 Dependencies point one way: `core` ← the implementations ← `app`, and `core` ← `explore` ← `app`.
 No implementation depends on another, nor on `explore` – except in its tests, which walk its tree
@@ -50,6 +50,7 @@ and read its panels as text.
 | `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs – over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces – the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors; `RestAuth` and `RestAccess`, the REST strategies, chosen from a reference's properties), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `orc` | `….txd.orc` | `Orc.scala`, the only place that calls orc-core (`nohive`): the tail, a stripe's footer and row index, and `OneFile`, a Hadoop `FileSystem` of one file over `Storage`; `OrcTree.scala` (the file format and its nodes: stripes, then columns); `OrcPanels.scala`. Three loads, each read when shown: the tail; a stripe's footer; one column's row index in a stripe (`RowIndexSource`). Bytes that do not parse are `Corrupt`, the store's failures stay the store's. Knows no table format: ORC has no field id, so the table format names the type attribute it keeps them in (`FileHints.properties`, key `orc.field-id-attribute`; Iceberg's `iceberg.id`). |
+| `hive` | `….txd.hive` | `Hms.scala`, Hive Metastore's Thrift API by hand (`HmsClient`: databases, table names, tables; the `_req` calls, then the old ones where a metastore does not know them); `HiveCatalog.scala` (`HiveConnector`, `HiveConnection`, `HiveFailures`). Hands an Iceberg table's `metadata_location` over as a `LocatedTableRef`; knows no table format beyond the two parameters Iceberg writes. Tests run Hive 4.1's own generated server (`Metastore`, test scope). |
 | `aws` | `….txd.aws` | `AwsFailures.scala` (a SigV4 catalog's missing keys told from storage's by the signer's frames; a sign-in profile with no session told which command starts one); `S3Storage.scala`, the S3 `StorageProvider` over `S3FileIO`, for a table by path; the AWS SDK – with its SSO, SSO-OIDC and Sign-In modules, for the profiles people sign in to – and iceberg-aws. |
 | `app` | `….txd.app` | `Main.scala` (resolves the catalog the command line names, then runs), `Cli.scala` (`Target`: a location or a name; `Invocation[C]`, mapped from a `Target` to a `CatalogRef`), `CatalogsFile.scala` (the catalogs file: YAML's node tree into catalogs, every problem at once, references read for the one used), `Tui.scala` (the only place that imports TamboUI), `Modules.scala` (the composition root: every implementation in this build). |
 
@@ -89,7 +90,7 @@ development machine and must not be selected.
 
 ```bash
 sbt compile            # compile every module
-sbt core/compile       # one module: core, explore, iceberg, parquet, orc, aws, app
+sbt core/compile       # one module: core, explore, iceberg, parquet, orc, hive, aws, app
 sbt test               # run AFFECTED tests only – sbt 2 delegates this to testQuick
 sbt "testOnly *"       # run every test, in every module
 sbt "iceberg/testOnly *"  # every test of one module
@@ -129,6 +130,10 @@ sbt scalafmtCheckAll   # fail instead of rewriting – for CI
   Homebrew formula and the tap, what to do when a release fails.
 - `dev/lakekeeper-aws/README.md` – a test stand on AWS: Lakekeeper behind Keycloak on one EC2
   instance, tables in S3 written by PyIceberg, and the checks to run on it with `txd`.
+- `dev/hive-metastore/README.md` – a test stand on the laptop: Hive 4.1 and 3.1 metastores in
+  Docker, the fixture warehouse's tables registered in them (`Register`), and the checks. Without
+  Docker, `sbt "hive/Test/runMain io.github.visorgood.txd.hive.Metastore 9083"` runs the tests'
+  metastore until stopped, and `Register` fills it the same way.
 - `docs/architecture.md` – the axes the tool varies along (catalog, table format, file format,
   storage, scale), the seams between them, and the decisions that shape them; read before
   adding a format, a store or a catalog.
@@ -421,6 +426,13 @@ Things that have already cost time, or will.
   name (`orc.field-id-attribute`), and set by the table format, which knows how it writes its
   files. `iceberg` may not depend on `orc`, so the key is spelled in both: the one contract
   between modules the compiler does not check. `IcebergOrcSuite` checks it.
+- **Hive Metastore's Thrift API changed under Hive's own client.** Hive 2.3 added `get_table_req`
+  and `get_table_objects_by_name_req`; Hive 4.0 removed `get_table` and
+  `get_table_objects_by_name`. Iceberg's `HiveCatalog` is built against Hive 2.3.10, which calls
+  the old ones – so `hive` calls the new ones first, and the old on `UNKNOWN_METHOD`. A Thrift
+  socket is one call at a time: `HiveConnection` calls under a lock, and opens the connection
+  again once when a call finds it broken. Hive 4.1's generated classes and libfb303 are test
+  dependencies only, intransitive.
 - **ORC's row index stride is at least 1 000** (orc-core refuses less), and Iceberg's writer
   cuts a stripe only between batches of 1 024 rows: tests that want several stripes set
   `orc.rows.between.memory.checks` and a small stripe size (`OrcTable`, `Written`).

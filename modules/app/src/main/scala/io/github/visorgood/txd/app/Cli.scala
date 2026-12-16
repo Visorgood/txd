@@ -6,6 +6,7 @@ package io.github.visorgood.txd.app
 import cats.data.{Validated, ValidatedNel}
 import cats.syntax.all.*
 import com.monovore.decline.{Command as DeclineCommand, Help, Opts}
+import io.github.visorgood.txd.iceberg.RestConnector
 import io.github.visorgood.txd.{CatalogRef, Namespace, TableName, Txd}
 
 /** Where a command's catalog comes from, as the command line says it: a location, or a name in the
@@ -83,7 +84,11 @@ object Cli:
         .option[String]("warehouse", "Which warehouse inside a REST catalog. Ignored for a path.", metavar = "name")
         .orNone,
       Opts
-        .option[String]("type", "Which kind of catalog, when the location does not say.", metavar = "path|hadoop|rest")
+        .option[String](
+          "type",
+          "Which kind of catalog, when the location does not say.",
+          metavar = "path|hadoop|rest|hive"
+        )
         .orNone,
       Opts
         .options[String](
@@ -130,7 +135,9 @@ object Cli:
   private def at(location: String, flags: Flags): ValidatedNel[String, CatalogRef] =
     val typed = CatalogRef.at(location, flags.warehouse)
     val ref = CatalogRef(typed.properties ++ flags.kind.map(CatalogRef.Type -> _) ++ flags.properties)
-    if ref.uri.isDefined && ref.warehouse.isEmpty && ref.kind.forall(_ == "rest") then
+    // A REST catalog's address, and not a metastore's, which serves one warehouse.
+    val rest = ref.kind.fold(RestConnector.accepts(ref))(_ == RestConnector.name)
+    if ref.uri.isDefined && ref.warehouse.isEmpty && rest then
       Validated.invalidNel("a REST catalog needs --warehouse <name>")
     else Validated.validNel(ref)
 

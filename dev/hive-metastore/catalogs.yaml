@@ -1,0 +1,9 @@
+# The stand's two metastores, by name: `txd ls -c hms4`, `txd explore -c hms3`.
+# Used with TXD_CONFIG pointing here (README.md, step 6).
+default: hms4
+catalogs:
+  hms4:
+    uri: thrift://localhost:9083
+  hms3:
+    uri: thrift://localhost:9084
+    list-all-tables: "true"

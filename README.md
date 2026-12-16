@@ -15,10 +15,10 @@ questions that otherwise take a notebook and a handful of metadata queries: why 
 what did that commit change, which files does nothing reference any more.
 
 Today `txd` reads **Apache Iceberg** tables with **Parquet** or **ORC** data files – from REST catalogs,
-Hadoop-layout warehouses or a plain path, on local disk or S3. Other table formats, file formats
-and stores are planned behind the same tree ([architecture](docs/architecture.md#the-axes)).
+Hive Metastore, Hadoop-layout warehouses or a plain path, on local disk or S3. Other table formats,
+file formats and stores are planned behind the same tree ([architecture](docs/architecture.md#the-axes)).
 
-![What txd covers. Catalogs: Iceberg REST, Hadoop and a path are built; Hive Metastore, Glue, Unity and Nessie are planned. Table formats: Iceberg is built; Delta, Hudi and Paimon are planned. File formats: Parquet, ORC and Puffin are built; Avro, Lance and Vortex are planned. Storage: local and S3 are built; HDFS, GCS and ADLS are planned.](docs/images/coverage.png)
+![What txd covers. Catalogs: Iceberg REST, Hive Metastore, Hadoop and a path are built; Glue, Unity and Nessie are planned. Table formats: Iceberg is built; Delta, Hudi and Paimon are planned. File formats: Parquet, ORC and Puffin are built; Avro, Lance and Vortex are planned. Storage: local and S3 are built; HDFS, GCS and ADLS are planned.](docs/images/coverage.png)
 
 ## An Iceberg table, from the catalog to a Parquet page
 

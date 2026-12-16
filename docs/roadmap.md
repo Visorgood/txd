@@ -8,7 +8,8 @@ and the design documents refer to them.
 
 **Where it stands.** The first release, 0.1, has `explore` with `R1`-`R5`, `R6` per partition,
 `R7`, `R12` for one commit, `R13` (a table by its path), `R15` (Parquet and Puffin files down to
-the page index) and `R16` as a report. 0.2 adds ORC data files to `R15`, down to the row index.
+the page index) and `R16` as a report. 0.2 adds ORC data files to `R15`, down to the row index;
+the next release, Hive Metastore as a catalog.
 Next: `R17`, `R18` and `R14` – see [the plan](#the-plan).
 
 ## Personas
@@ -134,6 +135,10 @@ Parquet on S3, reached the way a company reaches it, Lakekeeper first:
 migrated from Hive holds ORC. A data file opens onto its stripes, a stripe onto its columns, a
 column onto its streams and row index, and the Check tab sets the tail against the table's
 metrics.
+
+**Hive Metastore as a catalog** ([#9](https://github.com/Visorgood/txd/issues/9)): Iceberg's tables
+in a metastore of Hive 2.x to 4.x, over Thrift, without authentication. Hive's own tables (Parquet,
+ORC) and Kerberos come later.
 
 **Next – three reads in `explore`**, in this order: `R17` health, because it is the first screen
 an engineer wants when a table misbehaves; `R18` time travel, the cheapest of the three, since

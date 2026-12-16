@@ -60,16 +60,19 @@ object CatalogRef:
   val Warehouse = "warehouse"
   val Access = "access"
 
+  /** The schemes of a server's address, as opposed to a place files are kept. */
+  val Servers: List[String] = List("http://", "https://", "thrift://")
+
   def apply(pairs: (String, String)*): CatalogRef = CatalogRef(pairs.toMap)
 
-  /** A location as typed on the command line: a URL names a server, anything else a warehouse.
+  /** A location as typed on the command line: a server's address – `http://`, `https://`, a
+    * metastore's `thrift://` – names a server, anything else a warehouse.
     *
     * `warehouse` is then the name of a warehouse on that server. For a directory it says nothing
     * the location does not, and is ignored.
     */
   def at(location: String, warehouse: Option[String] = None): CatalogRef =
-    if location.startsWith("http://") || location.startsWith("https://") then
-      CatalogRef(Map(Uri -> location) ++ warehouse.map(Warehouse -> _))
+    if Servers.exists(location.startsWith) then CatalogRef(Map(Uri -> location) ++ warehouse.map(Warehouse -> _))
     else CatalogRef(Warehouse -> location)
 
 /** A namespace: a path of levels, from the catalog's root.

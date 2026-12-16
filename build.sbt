@@ -85,6 +85,24 @@ lazy val orc = (project in file("modules/orc"))
     )
   )
 
+lazy val hive = (project in file("modules/hive"))
+  .dependsOn(core % "compile->compile;test->test")
+  .settings(
+    common,
+    name := "txd-hive",
+    libraryDependencies ++= Seq(
+      // Hive Metastore's Thrift API, spoken by hand: the few calls txd makes, and nothing of
+      // Hive's own client, whose version decides which metastores it can talk to (docs/architecture.md).
+      // Without the servlet API, which only Thrift's HTTP server uses.
+      ("org.apache.thrift" % "libthrift" % "0.22.0").exclude("jakarta.servlet" % "jakarta.servlet-api"),
+      // Tests only: Hive 4.1's own generated Thrift classes, to run a metastore's server side in
+      // the JVM, so the calls are checked against Hive's code and not against more of ours.
+      // Intransitive: the classes are all a fake server needs, and Hive's tree is a metastore's.
+      ("org.apache.hive"   % "hive-standalone-metastore-common" % "4.1.0" % Test).intransitive(),
+      ("org.apache.thrift" % "libfb303"                         % "0.9.3" % Test).intransitive()
+    )
+  )
+
 lazy val aws = (project in file("modules/aws"))
   .dependsOn(core % "compile->compile;test->test")
   .settings(
@@ -125,6 +143,7 @@ lazy val app = (project in file("modules/app"))
     iceberg % "compile;test->test",
     parquet % "compile;test->test",
     orc     % "compile;test->test",
+    hive    % "compile;test->test",
     aws     % "compile;test->test"
   )
   .settings(
@@ -179,7 +198,7 @@ lazy val app = (project in file("modules/app"))
   )
 
 lazy val root = (project in file("."))
-  .aggregate(core, explore, iceberg, parquet, orc, aws, app)
+  .aggregate(core, explore, iceberg, parquet, orc, hive, aws, app)
   .settings(
     name := "txd-build",
     publish / skip := true,

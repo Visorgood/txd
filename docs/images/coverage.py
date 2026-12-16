@@ -21,7 +21,7 @@ from playwright.sync_api import sync_playwright
 
 # (axis, built, planned): the first two columns of docs/architecture.md's table, then the rest.
 AXES = [
-    ("Catalog", ["Iceberg REST", "Hadoop", "Path"], ["Hive Metastore", "Glue", "Unity", "Nessie"]),
+    ("Catalog", ["Iceberg REST", "Hive Metastore", "Hadoop", "Path"], ["Glue", "Unity", "Nessie"]),
     ("Table format", ["Iceberg"], ["Delta", "Hudi", "Paimon"]),
     ("File format", ["Parquet", "ORC", "Puffin"], ["Avro", "Lance", "Vortex"]),
     ("Storage", ["Local", "S3"], ["HDFS", "GCS", "ADLS"]),

@@ -43,7 +43,7 @@ Four things vary independently, and a fifth cuts across them all.
 
 | Axis | The question | Today | Next | Later |
 |---|---|---|---|---|
-| **Catalog** | Where are the tables, and what are they called? | Hadoop directory, Iceberg REST, a path with no catalog (`R13`) | – | Hive Metastore, Glue, Unity, Nessie |
+| **Catalog** | Where are the tables, and what are they called? | Hadoop directory, Iceberg REST, Hive Metastore, a path with no catalog (`R13`) | – | Glue, Unity, Nessie |
 | **Table format** | How is a table's metadata laid out? | Iceberg | – | Delta, Hudi; Paimon |
 | **File format** | What is inside one file? | Parquet, ORC, Puffin | Avro | Lance, Vortex |
 | **Storage** | Where are the bytes, and who may read them? | local, S3 | HDFS | GCS, ADLS |
@@ -179,7 +179,7 @@ classDiagram
     PathConnector · format detected by layout
   }
   class HiveMetastore["Hive Metastore"] {
-    HiveCatalog
+    HiveConnector · Thrift, by hand
   }
   class Glue["Glue"] {
     GlueCatalog
@@ -232,7 +232,6 @@ classDiagram
   AccessDelegation <|.. Signing
   AccessDelegation <|.. ClientKeys
 
-  style HiveMetastore fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Glue fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Unity fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
   style Google fill:#f7f7f7,stroke:#9a9a9a,color:#7a7a7a,stroke-dasharray:4
@@ -242,7 +241,7 @@ classDiagram
 Three strategies on one axis: where the tables are (`CatalogConnector`), how the catalog lets the
 tool in (`CatalogAuth`), and what the catalog is asked to do about storage (`AccessDelegation` –
 the REST spec's `X-Iceberg-Access-Delegation`). Each implementation is a thin wrapper over a mature
-client – Iceberg's `HadoopCatalog`, `RESTCatalog`, `HiveCatalog`, `GlueCatalog` – and each auth
+client – Iceberg's `HadoopCatalog`, `RESTCatalog`, `GlueCatalog` – and each auth
 strategy only names the `rest.auth.type` properties Iceberg already implements (decision 4).
 `connect` is the factory method for a `CatalogConnection`, and `resolve` the one for a `TableRef`.
 Iceberg's two connectors differ only in how they build Iceberg's client; listing and resolving are
@@ -257,6 +256,30 @@ The path connector is built (step 4, decision 12), with the `StorageProvider`s i
 need. It takes a metadata file, a location in an object store this build reads, or a local
 directory a format finds a table in; any other location – `hdfs://`, `abfss://` – is the
 directory catalog's, since Hadoop's file systems reach those.
+
+**Built for Hive Metastore** (issue #9), not as a wrapper over Iceberg's `HiveCatalog` – the one
+exception to the rule above, for a reason the rule did not foresee:
+
+- **Hive's client of one version reaches only half of the metastores.** Hive 2.3 added
+  `get_table_req` and `get_table_objects_by_name_req`; Hive 4.0 dropped `get_table` and
+  `get_table_objects_by_name`, the calls they replaced (checked in each release's Thrift IDL).
+  Iceberg builds `HiveCatalog` against Hive 2.3.10, whose client calls the old ones, and so fails
+  on Hive 4 with `Invalid method name: 'get_table'`; Hive 4's client fails on metastores older
+  than 2.3 the other way round (HIVE-24608).
+- **So the module speaks the few calls it needs itself**, over libthrift (360 KB): databases, the
+  tables in one, tables by name, the new calls first and the old where the metastore does not know
+  them. Each struct is decoded only as far as txd reads it, the rest skipped by type, which Thrift
+  allows. PyIceberg and iceberg-rust talk to metastores the same way, without Hive's Java client.
+- **A metastore is a catalog of many formats.** `resolve` hands over an Iceberg table's
+  `metadata_location` as a `LocatedTableRef`, and the format opens it as it opens a table found by
+  its path. `hive` depends on `core` only; a Delta or Hudi table in the same metastore will need a
+  format, not a change here. By default only Iceberg's tables are listed, as `HiveCatalog` lists
+  them; `list-all-tables: true` lists every one.
+- **Tested against Hive's own code:** Hive 4.1's generated server runs in the JVM, test scope
+  only; a stand-in answers as a metastore older than 2.3; and dev/hive-metastore checks Hive 4.1
+  and 3.1 in Docker.
+- **Not yet:** Kerberos (SASL) – a metastore that wants it hangs up, and the failure says it may
+  be that; HDFS, where many metastores' tables are; Hive's own tables (Parquet, ORC).
 
 ### Table format
 
@@ -851,6 +874,7 @@ is 18 MB of today's distribution.
 | `iceberg` | Iceberg as a table format, its Hadoop and REST catalogs, its model and tree | `core`, iceberg-core |
 | `parquet` | Parquet as a file format | `core`, parquet-hadoop |
 | `orc` | ORC as a file format | `core`, orc-core (`nohive`), hadoop-client-api |
+| `hive` | Hive Metastore as a catalog | `core`, libthrift |
 | `aws` | S3 storage; later SigV4 auth, Glue | `core`, iceberg-aws, AWS SDK |
 | `app` | CLI, TUI, profiles, the composition root | everything, and TamboUI, decline |
 
