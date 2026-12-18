@@ -50,7 +50,7 @@ object Panels:
 
   /** A grid, or a line saying there is nothing to put in one. */
   def gridOr(empty: String)(title: String, note: String, columns: List[Column], rows: List[List[Cell]]): Section =
-    if rows.isEmpty then Section.text(Cell(title, Tone.Heading), Cell.dim(s"  $empty"))
+    if rows.isEmpty then Section.titled(title, empty)
     else Grid(title, note, columns, rows)
 
   def opt(value: Option[Long]): Cell = value.fold(Cell.Dash)(Cell.number)
@@ -72,6 +72,9 @@ object Panels:
   def share(part: Long, whole: Long): Cell =
     if whole <= 0 then Cell.Dash else Cell.dim(s"${Render.tenths(100.0 * part / whole)}%")
 
+  /** `1 table`, `2 tables`. */
+  def counted(n: Long, one: String, many: String): String = s"${Render.count(n)} ${if n == 1 then one else many}"
+
   /** A catalog's listing: namespaces and tables, by full name. */
   def listing(entries: List[CatalogEntry]): List[Tab] =
     val namespaces = entries.count(_.isInstanceOf[CatalogEntry.NamespaceEntry])
@@ -81,5 +84,10 @@ object Panels:
       case entry @ CatalogEntry.TableEntry(_) => List(Cell(entry.fullName, Tone.Name), Cell.dim(entry.kind))
     }
     single(
-      gridOr("empty")("CONTENTS", s"$namespaces namespaces, $tables tables", List(left("NAME"), left("KIND")), rows)
+      gridOr("empty")(
+        "CONTENTS",
+        s"${counted(namespaces, "namespace", "namespaces")}, ${counted(tables, "table", "tables")}",
+        List(left("NAME"), left("KIND")),
+        rows
+      )
     )

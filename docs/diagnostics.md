@@ -3,15 +3,21 @@
 Design for `R9` – the `diagnose` command. This is the feature the project is named after, so it
 gets its own document.
 
+It was written for Iceberg, the first format, and its examples are Iceberg's. Every other format
+follows the same rule in its own terms ([architecture.md](architecture.md), decisions 1 and 14).
+`explore`'s health node (`R17`) shows the same findings that `diagnose` will print: a finding is a
+value of `core`'s, `Finding`, which knows no format.
+
 ## Governing principle
 
-**Do not build a vocabulary on top of Iceberg's.** Everything a user sees – the thing being
-checked, the threshold, the evidence, the fix – is expressed in terms Iceberg already defines:
-snapshots, manifests, manifest lists, data files, delete files, partition specs, sort orders,
-refs, sequence numbers, and table properties by their real names.
+**Do not build a vocabulary on top of any format's.** Everything a user sees – the thing being
+checked, the threshold, the evidence, the fix – is expressed in terms the format already defines.
+For Iceberg: snapshots, manifests, manifest lists, data files, delete files, partition specs, sort
+orders, refs, sequence numbers, and table properties by their real names. For Delta, its versions,
+checkpoints and `delta.*` properties; for Hudi, its timeline, file groups and `hoodie.*`.
 
 The tool navigates and measures. It does not reinterpret. A user who learns `txd`
-should come away knowing Iceberg better, not knowing `txd` better.
+should come away knowing their format better, not knowing `txd` better.
 
 ## Scope: conformance checks only
 
@@ -28,14 +34,28 @@ Nothing else ships in the first versions. Two other kinds of check are deliberat
   to be earned; conformance has to be trusted first.
 
 The payoff of this restriction is large: **conformance checks have no thresholds of the tool's
-own.** Every threshold comes from one of exactly two places, and the finding always says which:
+own.** Every threshold is the table's own or its format's documented default, and the finding
+always says which:
 
 | `threshold.source` | Meaning |
 |---|---|
 | `table-property` | The table set this value explicitly |
-| `iceberg-default` | The table did not set it; this is Iceberg's documented default |
+| `table-metadata` | A field of the table's metadata declares it: `default-spec-id`, `default-sort-order-id` |
+| `<format>-default` | The table did not set it; this is its format's documented default – `iceberg-default`, `delta-default` |
 
-There is no third source. Nothing is invented, so nothing is arguable except the facts.
+A default that belongs to the procedure which would fix the finding names the option it is:
+`iceberg-default`, of `rewrite_data_files`' `min-file-size-bytes` – 75 % of
+`write.target-file-size-bytes`. A default that the format's protocol leaves open and only an
+implementation picks says so: Delta's protocol requires no checkpoint interval, and 10 commits is
+its reference implementation's.
+
+There is no other source. Nothing is invented, so nothing is arguable except the facts.
+
+**A file format has no thresholds of its own.** How large a Parquet row group or an ORC stripe
+should be is declared by the table – Iceberg's `write.parquet.row-group-size-bytes`,
+`write.orc.stripe-size-bytes` – and passed to the file format in `FileHints.properties`, with
+where it came from. The file format compares and reports; a table that declares nothing gets its
+files' facts and no verdict.
 
 **One caveat on `table-property`.** "The table set this explicitly" is softer than it sounds:
 writers put properties into `metadata.json` at creation time that nobody chose. Creating a table
@@ -51,7 +71,7 @@ saw.
 
 ## A check is identified by what it checks
 
-A conformance check does not get a made-up code. **Its identity is the Iceberg property or
+A conformance check does not get a made-up code. **Its identity is the format's property or
 metadata field it measures conformance against.**
 
 ```
@@ -61,12 +81,13 @@ default-spec-id                        not  STALE_PARTITION_SPEC
 ```
 
 This costs some verbosity on the command line. It buys three things: the user can look the
-identifier up in the Iceberg documentation, suppression files reference real properties rather
+identifier up in the format's documentation, suppression files reference real properties rather
 than our labels, and no glossary has to be maintained.
 
 ## Every finding is verifiable by hand
 
-Each finding names the Iceberg metadata table a user could query to reproduce it:
+Each finding names how a user could reproduce it by hand – for Iceberg, the metadata table to
+query; for Delta, the log file to read:
 
 ```
 verify: SELECT file_path, file_size_in_bytes FROM prod.events.clicks.files
@@ -78,16 +99,21 @@ have reached themselves – not a black box with its own truth.
 ## Finding structure
 
 ```
-property     the Iceberg property or metadata field being checked
-subject      table | partition | ref | spec – what this finding is about
-measurement  the observed facts, in Iceberg's units
-threshold    value + source (table-property | iceberg-default)
-impact       bytes, or file opens (see below)
+check        what is checked: the property or metadata field, by its format's name
+subject      where: a path in the format's terms – the table, a partition, a ref; a Delta
+             version; a Hudi file group in a partition
+measurement  the observed facts, in the format's units
+threshold    value + source (table-property | table-metadata | <format>-default, of an option)
+impact       bytes, or a unit of the format's own cost model – Iceberg's file opens (see below)
 severity     derived, never assigned by the check
-remedy       the Iceberg operation that fixes it, named as Iceberg names it
-verify       the metadata-table query that reproduces the measurement
-depth        which metadata layer was read to produce this
+remedy       the operation that fixes it, named as the format names it
+verify       how to reproduce the measurement: a metadata-table query, a log file
+depth        which layer of the format's metadata was read to produce this
 ```
+
+The first cut was Iceberg's alone – `subject` was one of table, partition, ref and spec; the
+source one of two. Writing out a finding of Delta, of Hudi and of a Parquet file in an Iceberg
+table changed both ([architecture.md](architecture.md), decision 14).
 
 ### Severity is derived, not written by the check
 
@@ -111,6 +137,10 @@ Two currencies, both grounded in the format rather than invented:
 
 A monetary figure, if shown, is derived from bytes with a user-supplied rate. It is not a third
 measurement.
+
+Another format's impact is in bytes, and in a second unit only where that format's own workings
+give one – for Delta, the commits a reader replays after the last checkpoint. None is borrowed
+from Iceberg's.
 
 ### Where opinion unavoidably leaks, make it visible
 
@@ -137,7 +167,7 @@ For a human the difference between the last two is cosmetic. For an Airflow DAG 
 
 ## Depth
 
-Layers are named after the Iceberg structures they read:
+Layers are named after the structures each format reads. Iceberg's:
 
 | Depth | Reads | Example check |
 |---|---|---|
@@ -159,19 +189,20 @@ are actually ordered requires reading the file.
 
 `diagnose` is an interface other systems build on, so it is versioned like one.
 
-1. **Identifiers are stable.** They are Iceberg property names, so they change only when Iceberg
-   changes them. Adding a check is a minor version; changing what one means is breaking.
+1. **Identifiers are stable.** They are the format's property names, so they change only when the
+   format changes them. Adding a check is a minor version; changing what one means is breaking.
 2. **`schema_version` is present in JSON output from the first release of `diagnose`.**
 3. **Exit codes**: `0` nothing at or above the gate, `1` findings at or above it, `2` the tool
    itself failed. The gate is a flag.
 4. **Remedies are structured**, so a DAG branches on the operation instead of parsing prose. The
-   operation is named as Iceberg names it – `rewrite_data_files`, `expire_snapshots` – which is
-   also the command that performs it, so there is nothing to translate.
+   operation is named as the format names it – Iceberg's `rewrite_data_files`, `expire_snapshots` –
+   which is also the command that performs it, so there is nothing to translate.
 5. **Suppressions** map table + property to a reason and an expiry. Without them a DAG drowns in
    known findings within a month and stops being read.
-6. **Findings are pinned to a snapshot id, and report it.** A diagnosis taken while writes are
-   landing describes a state that no longer exists. Any action taken in response must carry that
-   snapshot id and confirm it is still current before acting.
+6. **Findings are pinned to the version they describe, and report it** – Iceberg's snapshot id,
+   Delta's version. A diagnosis taken while writes are landing describes a state that no longer
+   exists. Any action taken in response must carry that version and confirm it is still current
+   before acting.
 
 Point 6 is the one that makes `diagnose` safe to automate rather than merely convenient.
 
@@ -185,7 +216,7 @@ Point 6 is the one that makes `diagnose` safe to automate rather than merely con
 | `commit.manifest.min-count-to-merge` | manifest-lists | manifest count against merge threshold |
 | `history.expire.max-snapshot-age-ms` | metadata | snapshot ages against retention, per ref |
 | `history.expire.min-snapshots-to-keep` | metadata | snapshot count against the floor |
-| `write.metadata.previous-versions-max` | metadata | metadata log length against the cap |
+| `write.metadata.previous-versions-max` | metadata | metadata log length against the cap – a fact, not a check: Iceberg trims the log to it at each commit ([health.md](health.md)) |
 | `default-spec-id` | manifests | files written under a non-current partition spec |
 | `default-sort-order-id` | manifests | files written under a non-current sort order |
 
@@ -200,11 +231,12 @@ file.
 
 ## Vocabulary
 
-Everything above is Iceberg's, except three words. Adding a fourth requires a reason.
+Everything above is the format's – Iceberg's, in the examples – except three words. Adding a
+fourth requires a reason.
 
 | Term | Why it exists |
 |---|---|
-| **finding** | The unit of output. Iceberg has no word for it. |
+| **finding** | The unit of output. No format has a word for it. |
 | **check** | A single conformance question. |
 | **severity** | An ordering, needed only so automation has a gate to compare against. Never shown without the measurement beside it. |
 

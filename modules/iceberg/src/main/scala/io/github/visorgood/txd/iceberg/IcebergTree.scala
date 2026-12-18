@@ -39,6 +39,8 @@ final class IcebergTable(val ref: IcebergTableRef, val session: Session) extends
 
   def root: Node = IcebergNode.Table(this)
 
+  override def health: Option[Node] = Some(IcebergNode.Health(this))
+
   /** What every file below is read through: the table's own FileIO, which holds what the catalog
     * vended; for a table found by path, the store the tool opened itself.
     *
@@ -117,6 +119,10 @@ object IcebergSource:
   final case class Refs(table: IcebergTable) extends IcebergSource[List[RefRow]]:
     def fetch(): List[RefRow] = MetadataReads.refs(table.context)
 
+  /** What `metadata.json`, its snapshots and the current manifest list say of the table's health (R17). */
+  final case class Health(table: IcebergTable) extends IcebergSource[HealthFacts]:
+    def fetch(): HealthFacts = HealthReads.facts(table.context, table.name, System.currentTimeMillis)
+
   /** The current snapshot's partitions, summed up: one planning pass per table, no files kept. */
   final case class Partitions(table: IcebergTable) extends IcebergSource[PartitionIndex]:
     def fetch(): PartitionIndex = PartitionReads.partitions(table.context)
@@ -185,6 +191,19 @@ object IcebergNode:
     override def children(loads: Loads): List[Node] =
       List(Metadata(table), Snapshots(table), Manifests(table), Partitions(table), Storage(table), Refs(table))
     def tabs(loads: Loads): List[Tab] = Panels.from(loads, description)(IcebergPanels.table)
+
+  /** The table's health (R17): what it declares, against what its metadata, its manifest list and
+    * one planning pass say – the pass the partitions share, so going from one to the other reads
+    * nothing again.
+    */
+  final case class Health(table: IcebergTable) extends IcebergNode:
+    private def facts = IcebergSource.Health(table)
+
+    def label(loads: Loads): String = "health"
+    def title(loads: Loads): String = s"${table.name} · health"
+    override def tone(loads: Loads): Tone = Tone.Accent
+    def needs(loads: Loads): List[Source[?]] = List(facts, index)
+    def tabs(loads: Loads): List[Tab] = HealthTabs.tabs(table.name, loads(facts), loads(index))
 
   /** The current snapshot's partitions, as Iceberg's `partitions` table sums them. Their files
     * are read one partition at a time, when it is selected (decision 6).

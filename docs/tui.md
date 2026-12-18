@@ -24,7 +24,7 @@ which only name snapshots.
 
 | Node | Tabs | What it shows |
 |---|---|---|
-| table | Overview, Schema, Partitioning, Properties | `describe` |
+| table | Overview, Schema, Partitioning & Sorting, Properties | `describe` |
 | metadata | Log, Schemas, Specs, Statistics | earlier `metadata.json` files; each move of `main`, rollbacks marked; every schema with what changed; specs and sort orders; Puffin and partition statistics files |
 | statistics file | File; then its format's: Blobs, Footer for Puffin, the Parquet tabs for partition statistics | which snapshot it is for, whether that is the current one; the blobs – type, columns, snapshot, offset, length, compression, properties |
 | snapshots | – | the history; each snapshot opens on its own |
@@ -149,13 +149,16 @@ sources it `needs` for its panel and the one that `feeds` its children.
 
 **Panels are values.** Each node turns its loaded values into tabs – through its format's
 panels object, `IcebergPanels` or `ParquetPanels` – and the explorer titles them into
-`Panel(title, tabs)`. A tab is a list of sections – facts, grids, plain text – and every cell
-carries a `Tone` (heading, type, path, bad, …) instead of a colour; so does every node, for its
-row in the tree. `View.lines(tab, width)` lays a tab out as lines of toned runs:
+`Panel(title, tabs)`. A tab is a list of sections – facts, grids, plain text, prose – and every
+cell carries a `Tone` (heading, type, path, bad, …) instead of a colour; so does every node, for
+its row in the tree. `View.lines(tab, width)` lays a tab out as lines of toned runs:
 grid columns sized to their content, then shrunk from the widest shrinkable column down when the
-pane is too narrow (a path keeps its end, a value its start, a number never shrinks). `Tui` maps
-tones to styles in one function, so the palette is in one place and every panel is tested as
-plain text.
+pane is too narrow (a path keeps its end, a value its start, a number never shrinks); prose and a
+title's note wrap at the pane's width, which the screen tells the explorer with how many lines fit,
+so that scrolling stops at the last line at that width. A tab bar too narrow for every tab keeps
+the current one in it, with `‹` and `›` for what is out of sight. `Tui` maps tones to styles in one
+function, so the palette is in one place and every panel is tested as plain text: yellow for what
+asks for a fix, a soft blue for what is only worth noticing, a colour of their own for bars.
 
 Rules the loop keeps:
 

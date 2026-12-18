@@ -26,15 +26,15 @@ class PrintSuite extends munit.FunSuite:
       Main.show(Session(catalog, Modules.registry), table, part, limit)
     }
 
-  /** The unindented lines, up to the note beside a heading: the title, then the section headings. */
+  /** The section headings: a title alone on its line, in capitals. */
   private def headings(printed: List[String]): List[String] =
-    printed.filter(line => line.nonEmpty && !line.startsWith(" ")).map(_.split("  ").head)
+    printed.filter(_.matches("[A-Z][A-Z ]*"))
 
   test("describe prints the table's title, then the sections of every tab in the order the TUI has them") {
     val printed = show(clicks, None)
     assertEquals(printed.head, "prod.events.clicks")
     assertEquals(
-      headings(printed).drop(1),
+      headings(printed),
       List("TABLE", "CURRENT SNAPSHOT", "SCHEMA", "PARTITION SPEC", "SORT ORDER", "PROPERTIES")
     )
     assert(
@@ -46,7 +46,7 @@ class PrintSuite extends munit.FunSuite:
   test("snapshots and refs print the node of that name right under the table") {
     val snapshots = show(clicks, Some("snapshots"))
     assertEquals(snapshots.head, "prod.events.clicks · snapshots")
-    assertEquals(headings(snapshots).drop(1), List("SNAPSHOTS"))
+    assertEquals(headings(snapshots), List("SNAPSHOTS"))
     val refs = show(clicks, Some("refs"))
     assertEquals(refs.head, "prod.events.clicks · refs")
     assert(refs.exists(_.trim.startsWith(Warehouse.weeklyTag)), refs.mkString("\n"))
@@ -60,7 +60,10 @@ class PrintSuite extends munit.FunSuite:
   }
 
   test("a table never written to prints its panel all the same") {
-    assertEquals(show(impressions, Some("snapshots")).last, "SNAPSHOTS  none – the table has never been written to")
+    assertEquals(
+      show(impressions, Some("snapshots")).takeRight(2),
+      List("SNAPSHOTS", "none – the table has never been written to")
+    )
   }
 
   test("a part the table's format does not have is the format's answer, with describe as the way on") {

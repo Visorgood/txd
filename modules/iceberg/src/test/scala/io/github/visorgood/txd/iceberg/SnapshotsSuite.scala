@@ -56,7 +56,7 @@ class SnapshotsSuite extends munit.FunSuite:
   test("an empty history says so rather than printing a bare header") {
     assertEquals(
       List.empty[SnapshotRow].lines,
-      List("SNAPSHOTS  none – the table has never been written to")
+      List("SNAPSHOTS", "none – the table has never been written to")
     )
   }
 
@@ -154,7 +154,7 @@ class SnapshotsSuite extends munit.FunSuite:
     assertEquals(update.deletes.equalityDeletes, added(3))
 
     val rendered = List(update, delete, append).lines
-    val rows = rendered.drop(2) // under the heading and the column header
+    val rows = rendered.drop(3) // under the heading, what it shows and the column header
     assert(rows(0).contains("+1 dv, +1 eq"), rendered.mkString("\n"))
     assert(rows(0).contains("+1 pos, +3 eq"), rendered.mkString("\n"))
     assert(rows(1).contains("+1 dv"), rendered.mkString("\n"))

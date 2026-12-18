@@ -69,10 +69,18 @@ class ExplorerSuite extends munit.FunSuite:
   private def file(path: String) = Toy.FileNode(clicksTable, path)
   private val blocks = Toy.BlockFile("a.blk", session)
 
-  /** The table's files listed and opened, the selection on them. */
+  private val health = Toy.HealthNode(clicksTable)
+
+  /** The table's files listed and opened, the selection on them: below the table's health. */
   private val atFiles: Explorer =
     val listing = List("a.blk" -> "blocks", "b.blk" -> "blocks", "c.puffin" -> "puffin")
-    run(atClicks, Msg.Pressed(Key.Right), Msg.Loaded(Toy.Files(clicksTable), Right(listing)), Msg.Pressed(Key.Right))._1
+    run(
+      atClicks,
+      Msg.Pressed(Key.Right),
+      Msg.Pressed(Key.Down),
+      Msg.Loaded(Toy.Files(clicksTable), Right(listing)),
+      Msg.Pressed(Key.Right)
+    )._1
 
   private def select(node: Node, from: Explorer): (Explorer, List[Cmd]) =
     val rows = from.rows.map(_.node)
@@ -105,7 +113,7 @@ class ExplorerSuite extends munit.FunSuite:
     val (start, _) = Explorer.start(root)
     val (state, cmds) = run(start, listed(None, "prod" -> Kind.Namespace))
     assertEquals(state.rows, Vector(Row(root, 0), Row(prod, 1)))
-    assertEquals(lines(state.panel), List("CONTENTS  1 namespaces, 0 tables", "  NAME  KIND", "  prod  namespace"))
+    assertEquals(lines(state.panel), List("CONTENTS", "1 namespace, 0 tables", "  NAME  KIND", "  prod  namespace"))
     assertEquals(cmds, Nil)
   }
 
@@ -223,10 +231,37 @@ class ExplorerSuite extends munit.FunSuite:
     assertEquals(cmds, Nil, "nobody is looking at clicks")
   }
 
-  test("a table opens onto what its format puts below it, without loading any of it yet") {
-    assertEquals(atClicks.children(clicks), List(files, log))
-    assertEquals(atClicks.rows.map(_.node).filter(node => node == files || node == log), Vector(files, log))
+  test("a table opens onto its health, then what its format puts below it, without loading any of it yet") {
+    assertEquals(atClicks.children(clicks), List(health, files, log))
+    assertEquals(
+      atClicks.rows.map(_.node).filter(node => node == health || node == files || node == log),
+      Vector(health, files, log)
+    )
     assertEquals(atClicks.loads(Toy.Files(clicksTable)), None)
+    assertEquals(atClicks.loads(Toy.Checks(clicksTable)), None)
+  }
+
+  test("a table's health shows its format's own tabs, the findings first") {
+    val (onHealth, _) = run(atClicks, Msg.Pressed(Key.Right))
+    val (state, _) = run(
+      onHealth,
+      Msg.Loaded(Toy.Checks(clicksTable), Right(List(Toy.longLog(5)))),
+      Msg.Loaded(Toy.Log(clicksTable), Right(List("a", "b", "c", "d", "e")))
+    )
+    assertEquals(state.panel.title, "prod.events.clicks · health")
+    assertEquals(state.panel.tabs.map(_.name), List("Checks", "Log"))
+    assertEquals(
+      lines(state.panel),
+      List(
+        "CHECKS",
+        "against what the table declares, findings first, largest first",
+        "! toy.log.max-entries",
+        "  against  3 · toy-default",
+        "  what     5 entries, 3 kept",
+        "  fix      toy trim"
+      )
+    )
+    assertEquals(lines(state.panel, 1), List("5 entries"))
   }
 
   test("a table expanded before it has opened shows its children once it has") {
@@ -234,18 +269,21 @@ class ExplorerSuite extends munit.FunSuite:
     assertEquals(early.children(clicks), Nil)
     assert(early.expanded(clicks))
     val (open, _) = run(early, Msg.Loaded(opened(clicksName), Right(clicksTable)))
-    assertEquals(open.children(clicks), List(files, log))
+    assertEquals(open.children(clicks), List(health, files, log))
   }
 
   test("→ on an open node steps into its first child, which loads what it shows") {
     val (state, cmds) = run(atClicks, Msg.Pressed(Key.Right))
-    assertEquals(state.selected, files)
+    assertEquals(state.selected, health)
     // The table's own summary had not answered, and nothing on screen needs it any more.
-    assertEquals(cmds, List(Cmd.Cancel(Toy.Summary(clicksTable)), Cmd.Load(Toy.Files(clicksTable))))
+    assertEquals(
+      cmds,
+      List(Cmd.Cancel(Toy.Summary(clicksTable)), Cmd.Load(Toy.Checks(clicksTable)), Cmd.Load(Toy.Log(clicksTable)))
+    )
   }
 
   test("a leaf ignores →") {
-    val (onLog, _) = run(atClicks, press(Key.Right, Key.Down)*)
+    val (onLog, _) = run(atClicks, press(Key.Right, Key.Down, Key.Down)*)
     assertEquals(onLog.selected, log)
     assertEquals(Explorer.update(onLog, Msg.Pressed(Key.Right)), (onLog, Nil))
   }
@@ -367,9 +405,9 @@ class ExplorerSuite extends munit.FunSuite:
   // -- scrolling and quitting ------------------------------------------------
 
   test("Page Down stops at the last line of the tab, Page Up at the first") {
-    // A heading, a header row and 25 rows.
-    assertEquals(long.panel.tabs.head.height, 27)
-    assertEquals(run(long, press(Key.PageDown, Key.PageDown, Key.PageDown, Key.PageDown)*)._1.scroll, 26)
+    // A heading, what it shows, a header row and 25 rows.
+    assertEquals(long.panel.tabs.head.height, 28)
+    assertEquals(run(long, press(Key.PageDown, Key.PageDown, Key.PageDown, Key.PageDown)*)._1.scroll, 27)
     assertEquals(run(long, press(Key.PageDown, Key.PageUp, Key.PageUp)*)._1.scroll, 0)
   }
 
@@ -377,7 +415,7 @@ class ExplorerSuite extends munit.FunSuite:
     val (inPanel, _) = run(long, press(Key.NextTab, Key.Down, Key.Down, Key.Char('j'))*)
     assertEquals((inPanel.focus, inPanel.scroll, inPanel.selected), (Focus.Panel, 3, long.selected))
     assertEquals(run(inPanel, press(Key.Up, Key.Char('k'))*)._1.scroll, 1)
-    assertEquals(run(inPanel, press(Key.End)*)._1.scroll, 26)
+    assertEquals(run(inPanel, press(Key.End)*)._1.scroll, 27)
     assertEquals(run(inPanel, press(Key.Home)*)._1.scroll, 0)
     val (back, _) = run(inPanel, press(Key.Escape)*)
     assertEquals((back.focus, back.running, back.scroll), (Focus.Tree, true, 3))
@@ -385,13 +423,13 @@ class ExplorerSuite extends munit.FunSuite:
   }
 
   test("once the screen says how much fits, scrolling stops at the last screenful, and a page is a screenful") {
-    val (sized, _) = run(long, Msg.Viewport(10), Msg.Pressed(Key.NextTab))
-    assertEquals(sized.maxScroll, 17)
-    assertEquals(run(sized, press(Key.End, Key.Up)*)._1.scroll, 16)
+    val (sized, _) = run(long, Msg.Viewport(10, 80), Msg.Pressed(Key.NextTab))
+    assertEquals(sized.maxScroll, 18)
+    assertEquals(run(sized, press(Key.End, Key.Up)*)._1.scroll, 17)
     assertEquals(run(sized, press(Key.PageDown)*)._1.scroll, 9)
     // A screen that grows pulls the scroll back with it.
     val (bottom, _) = run(sized, press(Key.End)*)
-    assertEquals(run(bottom, Msg.Viewport(20))._1.scroll, 7)
+    assertEquals(run(bottom, Msg.Viewport(20, 80))._1.scroll, 8)
   }
 
   test("in the panel, / n N and [ ] work as in the tree, and give the focus back to it") {
@@ -482,7 +520,13 @@ class ExplorerSuite extends munit.FunSuite:
   /** The table's files listed as `count` block files and opened, the selection on them. */
   private def manyFiles(count: Int): Explorer =
     val listing = List.tabulate(count)(i => blockFile(i) -> "blocks")
-    run(atClicks, Msg.Pressed(Key.Right), Msg.Loaded(Toy.Files(clicksTable), Right(listing)), Msg.Pressed(Key.Right))._1
+    run(
+      atClicks,
+      Msg.Pressed(Key.Right),
+      Msg.Pressed(Key.Down),
+      Msg.Loaded(Toy.Files(clicksTable), Right(listing)),
+      Msg.Pressed(Key.Right)
+    )._1
 
   /** Steps down onto each of the next `count` files, answering each one's index in `tookMs`. */
   private def walk(from: Explorer, count: Int, tookMs: Long = 0): Explorer =

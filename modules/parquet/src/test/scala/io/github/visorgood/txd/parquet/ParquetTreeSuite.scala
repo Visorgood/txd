@@ -94,12 +94,12 @@ class ParquetTreeSuite extends munit.FunSuite:
     val unreadable = Failure.StorageUnreadable("disk on fire")
     val failed = Loads.empty.updated(parquet.footer, Loadable.Failed(unreadable))
     assertEquals(text(parquet.tabs(failed), "Row groups"), Render.failure.lines(unreadable))
-    assertEquals(text(parquet.tabs(read), "Row groups").head, "ROW GROUPS  2 groups, 100 rows")
+    assertEquals(text(parquet.tabs(read), "Row groups").take(2), List("ROW GROUPS", "2 groups, 100 rows"))
   }
 
   test("a column is shown as the table knows it now, which is how a rename since shows up") {
     val schema = text(parquet.tabs(read), "Footer").dropWhile(!_.startsWith("SCHEMA"))
-    assert(schema(1).contains("IN TABLE"), schema.mkString("\n"))
+    assert(schema(2).contains("IN TABLE"), schema.mkString("\n"))
     val ts = schema.find(_.trim.startsWith("ts")).get
     assert(ts.contains("event_ts"), ts)
     val chunk = ParquetNode.ColumnChunk(parquet, 0, "ts").tabs(read)
@@ -133,14 +133,14 @@ class ParquetTreeSuite extends munit.FunSuite:
   test("with no table behind the file, the Check tab says there is nothing to check against") {
     assertEquals(
       text(ParquetPanels.file(footer, FileHints.none), "Check"),
-      List("CHECK  no table to check the footer against")
+      List("CHECK", "no table to check the footer against")
     )
   }
 
   test("a chunk without a page index asks for none, and its Pages tab says the writer wrote none") {
     val chunk = ParquetNode.ColumnChunk(parquet, 0, "id")
     assertEquals(chunk.tabs(read).map(_.name), ParquetPanels.ChunkTabs)
-    assertEquals(text(chunk.tabs(read), "Pages"), List("PAGES  no page index: the writer did not write one"))
+    assertEquals(text(chunk.tabs(read), "Pages"), List("PAGES", "no page index: the writer did not write one"))
   }
 
   test("a chunk with a page index reads it, and lists its pages with their rows and bounds") {
@@ -168,7 +168,7 @@ class ParquetTreeSuite extends munit.FunSuite:
       )
     )
     val shown = text(node.tabs(withIndex.updated(source, Loadable.Loaded(pages))), "Pages")
-    assertEquals(shown.head, "PAGES  2 pages, bounds ascending")
-    assert(shown(2).matches("  0 +0 +30 +4 +60 B .* 0 +1 +30"), shown.mkString("\n"))
-    assert(shown(3).contains("all null"), shown.mkString("\n"))
+    assertEquals(shown.take(2), List("PAGES", "2 pages, bounds ascending"))
+    assert(shown(3).matches("  0 +0 +30 +4 +60 B .* 0 +1 +30"), shown.mkString("\n"))
+    assert(shown(4).contains("all null"), shown.mkString("\n"))
   }

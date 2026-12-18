@@ -66,23 +66,24 @@ object View:
   private def section(section: Section, width: Int): Laid = section match
     case Section.Facts(title, note, rows) =>
       val labelWidth = rows.map(_.label.length).maxOption.getOrElse(0)
-      Laid.of(heading(title, note) ++ rows.map { fact =>
+      Laid.of(heading(title, note, width) ++ rows.map { fact =>
         val label = Cell(Indent + fact.label.padTo(labelWidth, ' ') + Gap, Tone.Dim)
         fit(label :: fact.value, width)
       })
     case Section.Grid(title, note, columns, rows) =>
       val widths = columnWidths(columns, rows, width - Indent.length)
       val header = Indent + columns.zip(widths).map((column, w) => pad(column.header, w, column.align)).mkString(Gap)
-      val top = heading(title, note) :+ List(Cell(header.stripTrailing, Tone.Dim))
+      val top = heading(title, note, width) :+ List(Cell(header.stripTrailing, Tone.Dim))
       val cells = rows.toVector
       Laid(top.size + cells.size, i => if i < top.size then top(i) else row(columns, widths, cells(i - top.size)))
     case Section.Text(lines) =>
       Laid.of(lines.toVector.map(line => fit(line, width)))
+    case Section.Prose(lines) =>
+      Laid.of(lines.toVector.flatMap(_.at(width)).map(line => fit(line, width)))
 
-  private def heading(title: String, note: String): Vector[Line] =
-    if title.isEmpty then Vector.empty
-    else if note.isEmpty then Vector(List(Cell(title, Tone.Heading)))
-    else Vector(List(Cell(title, Tone.Heading), Cell(Gap + note, Tone.Dim)))
+  /** A title on a line of its own, and what is said of it under it, wrapped at the width. */
+  private def heading(title: String, note: String, width: Int): Vector[Line] =
+    Section.heading(title, note, width).toVector.map(line => fit(line, width))
 
   private def row(columns: List[Column], widths: List[Int], cells: List[Cell]): Line =
     val laid = columns.zip(widths).zip(cells.padTo(columns.size, Cell(""))).map { case ((column, w), cell) =>

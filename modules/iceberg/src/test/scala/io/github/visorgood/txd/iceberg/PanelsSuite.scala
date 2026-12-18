@@ -40,6 +40,7 @@ class PanelsSuite extends munit.FunSuite:
       case Section.Facts(_, _, rows) => rows.flatMap(_.value)
       case Section.Grid(_, _, _, rows) => rows.flatten
       case Section.Text(lines) => lines.flatten
+      case Section.Prose(lines) => lines.flatMap(line => line.lead ::: line.text)
     }
 
   test("the partitions panel sums the files and lists each partition with its spec, since the table has two") {
@@ -102,9 +103,9 @@ class PanelsSuite extends munit.FunSuite:
   test("a table's panel has its overview, schema, partitioning and properties as tabs") {
     val description = Read.describe(catalog, Warehouse.parquet)
     val tabs = IcebergPanels.table(description)
-    assertEquals(tabs.map(_.name), List("Overview", "Schema", "Partitioning", "Properties"))
+    assertEquals(tabs.map(_.name), List("Overview", "Schema", "Partitioning & Sorting", "Properties"))
     assert(text(tabs, "Overview").exists(_.matches("  partitioned by +identity\\(country\\), day\\(event_ts\\)")))
-    assert(text(tabs, "Partitioning").exists(_.contains("event_ts_day")))
+    assert(text(tabs, "Partitioning & Sorting").exists(_.contains("event_ts_day")))
   }
 
   test("a file's own tabs come first, then the ones its format adds") {

@@ -120,7 +120,7 @@ class IcebergParquetSuite extends munit.FunSuite:
     assert(outside > 0, "page indexes and a bloom filter follow the row groups")
     assert(lines.exists(_.contains(Render.bytes(outside))), lines.mkString("\n"))
     val groups = View.lines(tabs.find(_.name == "Row groups").get, 160).toList.map(View.plain)
-    assertEquals(groups.head, s"ROW GROUPS  ${late.rowGroups.size.toString} groups, 300 rows")
+    assertEquals(groups.take(2), List("ROW GROUPS", s"${late.rowGroups.size.toString} groups, 300 rows"))
   }
 
   test("a chunk's page index splits its rows into pages of the table's page row limit, with each page's bounds") {
@@ -158,7 +158,7 @@ class IcebergParquetSuite extends munit.FunSuite:
     val check = View.lines(ParquetPanels.file(late, hints).find(_.name == "Check").get, 200).toList.map(View.plain)
     assert(check.exists(_.matches("  records +300  in the table, 300  in the footer  same")), check.mkString("\n"))
     // Every column agrees on its counts, url included: its metrics mode keeps counts but no bounds.
-    val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(2).takeWhile(_.nonEmpty)
+    val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(3).takeWhile(_.nonEmpty)
     assertEquals(counts.map(_.trim.split(" +").head), List("id", "event_ts", "country", "url"))
     assert(counts.forall(_.trim.endsWith("same")), counts.mkString("\n"))
   }

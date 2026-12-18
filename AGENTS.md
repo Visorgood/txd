@@ -27,14 +27,16 @@ that apply to them (`R6`), grouped into partitions (`R7`); each snapshot with th
 changed (`R12` for one commit); the manifests; what `metadata.json` keeps of the past; the
 location against the metadata – orphans and missing files (`R16`, a report); and a Parquet file's
 footer down to the page index, or an ORC file's tail down to the row index, checked against what
-the table records (`R15`). Every command takes
+the table records (`R15`). Each table opens on its **health** (`R17`, a prototype; decision 14):
+its file sizes against what it declares, and findings, each against a threshold the table sets
+or Iceberg's default. Every command takes
 a table by path instead of a catalog – its directory or a metadata file, local or in S3 (`R13`,
 decision 12). A table of a million files is explored without holding them: partitions are summed,
 a partition's files and a file's metrics are read when selected, and the TUI draws only what is
 in view, with `/` to search the tree (decision 6). The CLI prints the panels the TUI shows
 (decision 7), so a format writes them once. Catalogs are named once in
 `~/.config/txd/catalogs.yaml` and chosen with `-c` (decision 4), with the authentication a hosted
-REST catalog asks for. A release is a tag (`docs/releasing.md`). 438 tests.
+REST catalog asks for. A release is a tag (`docs/releasing.md`). 485 tests.
 Everything else in `docs/roadmap.md` is still unbuilt – check before referring to a module.
 
 **The source is eight sbt modules** (`docs/architecture.md`, decision 9), under
@@ -45,9 +47,9 @@ and read its panels as text.
 
 | Module | Package | What lives there |
 |---|---|---|
-| `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`; `Path.scala`, the catalog that is one table found by path (`PathConnector`, R13). `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
+| `core` | `io.github.visorgood.txd` | The model, and the contract by which a format shows itself. One file per axis: `Catalog.scala`, `Table.scala`, `File.scala`, `Storage.scala`; `Registry.scala` holds the `Registry` of implementations and the `Session`; `LocalStorage.scala`, the local store, on `java.nio`; `Path.scala`, the catalog that is one table found by path (`PathConnector`, R13). `Navigation.scala`: the protocol every format's tree implements (`Node`, `Source`, `Loads`) and the catalog's own nodes. `Tab.scala` (what a panel shows, as values), `Panels.scala` (shared panel pieces), `Health.scala` (a table's health in the tool's own nouns: `Finding`, `Threshold`, `CheckResult`, `SizeBands`, `SizeSketch` and `Bars`, and `HealthPanels` – the index, a tab's details, bars; decision 14), `Render.scala` (the text of `ls` and of failures), `Failure.scala` (exceptions in the user's terms, translated by each module). No library at all. Its surface is settled (decision 10): traits grow by methods with defaults, values by a `properties` map. |
 | `explore` | `….txd.explore` | The TUI's runtime, which no format needs: `Explorer.scala` (state and `update`, pure), `Explore.scala` (the loop, on Cats Effect and fs2), `View.scala` (a panel's layout at a width, pure, a line at a time on demand; `View.text`, a panel as the CLI prints it), `Last.scala` (the memo of the last few answers, which keeps a frame from rebuilding a panel). No TamboUI. |
-| `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs – over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces – the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors; `RestAuth` and `RestAccess`, the REST strategies, chosen from a reference's properties), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
+| `iceberg` | `….txd.iceberg` | Split by purity. The reads, one object each, are the only code that reads a table's files: `MetadataReads` (description, history, refs – over metadata already in memory), `ManifestReads`, `PartitionReads`, `StorageReads`, `PuffinReads`. Each takes a `TableContext`, built once per opened table (its metadata, every schema's columns by id, the worker pool). `Decode` is the one place Iceberg's Java values become the model, every nullable getter through `Option`; pure cores sit in the model (`StorageReport.compare`, `PartitionTotals`). `Iceberg.scala` builds and lists catalogs. `Model.scala` and the panels import no Iceberg type (one exception: `IcebergPanels` matches `DataOperations` names). `Catalogs.scala`, `FileIOStorage.scala` and `IcebergPath.scala` build or implement Iceberg's interfaces – the last loads a table found by path. `Model.scala` (Iceberg's own types), `Catalogs.scala` (Hadoop and REST connectors; `RestAuth` and `RestAccess`, the REST strategies, chosen from a reference's properties), `IcebergTree.scala` (the table format and its nodes), `IcebergPanels.scala` (the table and its files), `MetadataPanels.scala` (snapshots, manifests, metadata history, storage), `PuffinTree.scala` (Puffin as a file format: statistics files, deletion vectors), `HealthReads.scala` (a table's health, R17: the thresholds from Iceberg's own constants, the facts of `metadata.json` and the manifest list, `expire_snapshots` applied and never committed, and the counter the planning pass adds each data file to), `HealthChecks.scala` (the checks, pure, and the tab that tells each), `HealthTabs.scala` (Summary, Metadata, Data, Partitioning, Sorting, Deletes, History), `IcebergFailures.scala`, `FileIOStorage.scala` (a table's FileIO as a `Storage`, and a `Storage` as a read-only `FileIO`), `IcebergPath.scala` (a table with no catalog: which metadata file is current, opened with `StaticTableOperations`). |
 | `parquet` | `….txd.parquet` | `Parquet.scala`, the only place that calls parquet-hadoop; `ParquetTree.scala` (the file format and its nodes); `ParquetPanels.scala`. Knows no table format. |
 | `orc` | `….txd.orc` | `Orc.scala`, the only place that calls orc-core (`nohive`): the tail, a stripe's footer and row index, and `OneFile`, a Hadoop `FileSystem` of one file over `Storage`; `OrcTree.scala` (the file format and its nodes: stripes, then columns); `OrcPanels.scala`. Three loads, each read when shown: the tail; a stripe's footer; one column's row index in a stripe (`RowIndexSource`). Bytes that do not parse are `Corrupt`, the store's failures stay the store's. Knows no table format: ORC has no field id, so the table format names the type attribute it keeps them in (`FileHints.properties`, key `orc.field-id-attribute`; Iceberg's `iceberg.id`). |
 | `hive` | `….txd.hive` | `Hms.scala`, Hive Metastore's Thrift API by hand (`HmsClient`: databases, table names, tables; the `_req` calls, then the old ones where a metastore does not know them); `HiveCatalog.scala` (`HiveConnector`, `HiveConnection`, `HiveFailures`). Hands an Iceberg table's `metadata_location` over as a `LocatedTableRef`; knows no table format beyond the two parameters Iceberg writes. Tests run Hive 4.1's own generated server (`Metastore`, test scope). |
@@ -103,6 +105,7 @@ sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigTable /tmp/big 1000
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.BigFile /tmp/bigfile 2048 16"  # one real 2 GiB Parquet file, 16 MiB row groups
 sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Lake /tmp/wh 20000"  # lake.pageviews into the warehouse: 20 000 real files, three months of history
 sbt "app/Test/runMain io.github.visorgood.txd.app.OrcTable /tmp/wh"  # staging.events_orc into the warehouse: one ORC file of six stripes
+sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.ProductionTable /tmp/prod"  # prod.events, metadata only, written every way a production table is: for its health
 sbt "app/Test/runMain io.github.visorgood.txd.app.ScaleBench /tmp/big/big/events"  # what exploring it costs; any table
 sbt dependencyUpdates  # dependency versions vs the repositories – plugins are NOT covered
 sbt scalafmtAll        # format every module's sources (build.sbt is excluded on purpose)
@@ -121,7 +124,11 @@ sbt scalafmtCheckAll   # fail instead of rewriting – for CI
   non-goals, the plan, and what is watched in the ecosystem.
 - `docs/model.md` – the conceptual model: entities, attributes, actions, and the seam between
   the catalog plane and the table plane.
-- `docs/diagnostics.md` – design of `diagnose` (`R9`).
+- `docs/diagnostics.md` – design of `diagnose` (`R9`), and the rule `explore`'s health (`R17`)
+  follows: findings, their thresholds and where each came from.
+- `docs/health.md` – every check of a table's health, by its name: what it measures, against
+  which threshold and where that comes from, when it fires, why it matters, the fix, the query
+  that verifies it. A new check is added there with its code.
 - `docs/cli.md` – the command surface planned for scripts, and its output shapes. Read commands
   are named after Iceberg's metadata tables; write commands after Iceberg's operations.
 - `docs/tui.md` – `explore`: why a TUI, why TamboUI and only its immediate mode, the libraries
@@ -186,10 +193,11 @@ Iceberg, the one format implemented; read "Iceberg" in them as "the format at ha
   introducing any new noun, check whether Iceberg already has one. `docs/diagnostics.md` lists
   the three exceptions and the bar for a fourth.
 - **`diagnose` (`R9`) ships conformance checks only** in the first versions: does the table match
-  the thresholds it declares in its own properties. Every threshold is either a table property or
-  Iceberg's documented default, and each finding says which. Policy and sanity checks – anything
-  where the threshold is the tool's or the user's opinion – are deferred. See
-  `docs/diagnostics.md`.
+  the thresholds it declares in its own properties. Every threshold is the table's own – a
+  property or a metadata field – or Iceberg's documented default, and each finding says which.
+  Policy and sanity checks – anything where the threshold is the tool's or the user's opinion –
+  are deferred. See `docs/diagnostics.md`. `explore`'s health (`R17`) shows the same findings, and
+  each format has its own (`docs/architecture.md`, decision 14).
 
 Decided 2026-09-06 while reviewing which ecosystem technologies to adopt. All three cost nothing
 now and prevent a refactor later.
@@ -292,6 +300,10 @@ Things that have already cost time, or will.
   format hands the same hints for the same file each time – but the Check tabs and ORC's field
   ids read hints. If a second way to open a file with other hints appears, put what differs
   into the file's identity: `hints.properties` is small.
+- **A table's first child is its health** (decision 14): `TableNode` puts `TableReader.health`
+  before the format's own children. Tests that walk a tree by keys step past it – `ExplorerSuite`,
+  `ExploreSuite` – and `PanelReadsSuite` walks seven children wide so that `refs` is still
+  reached. Selecting it starts the planning pass `partitions` shares, as opening `partitions` does.
 - **The explorer forgets answers.** After each key and each answer it drops what no selected or
   open node reads, past `Retained`'s budgets: 32 answers, and 4 more that took a second or more.
   A node is safe when its children come from its own `feeds` and its tree label from its parent's;

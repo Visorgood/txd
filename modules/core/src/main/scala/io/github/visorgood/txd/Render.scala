@@ -59,6 +59,20 @@ object Render:
     val grouped = digits.reverse.grouped(3).mkString(" ").reverse
     if value < 0 then s"-$grouped" else grouped
 
+  /** A stretch of time to the two coarsest units it has, rounded down, for reading: `8 d 9 h`,
+    * `4 min`, `12 s`. Not for a value someone set: a property is shown as [[duration]] spells it.
+    */
+  private[txd] def span(ms: Long): String =
+    val units = List("d" -> 86400000L, "h" -> 3600000L, "min" -> 60000L, "s" -> 1000L)
+    val parts = units.zipWithIndex.collectFirst { case ((_, size), i) if ms >= size => i } match
+      case None => List(s"${ms.max(0L)} ms")
+      case Some(first) =>
+        units.slice(first, first + 2).zipWithIndex.flatMap { case ((unit, size), j) =>
+          val value = if j == 0 then ms / size else (ms % units(first)._2) / size
+          Option.when(j == 0 || value > 0)(s"$value $unit")
+        }
+    parts.mkString(" ")
+
   /** Milliseconds as the coarsest whole unit that divides them: `7d`, `12h`, `90s`. */
   private[txd] def duration(ms: Long): String =
     List("d" -> 86400000L, "h" -> 3600000L, "m" -> 60000L, "s" -> 1000L)

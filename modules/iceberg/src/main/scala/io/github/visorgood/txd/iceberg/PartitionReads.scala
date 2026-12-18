@@ -43,10 +43,17 @@ object PartitionReads:
       case Some(snapshot) =>
         // A partition's values are spelled out once, from its first file; its totals grow.
         val sums = mutable.HashMap.empty[PartitionKey, (List[PartitionValue], PartitionTotals)]
+        val thresholds = HealthReads.thresholds(context)
+        val layout = HealthReads.LayoutCounter(thresholds)
         def add(file: ContentFile[?]): Unit =
           val spec = context.spec(file.specId)
           val key = Decode.key(spec, file.partition)
-          val totals = Decode.totals(file)
+          val counted = Decode.totals(file)
+          val size = file.fileSizeInBytes
+          val totals =
+            if counted.dataFiles == 1 && thresholds.isCandidate(size) then
+              counted.copy(candidates = 1, candidateBytes = size)
+            else counted
           sums.updateWith(key) {
             case Some((values, sum)) => Some(values -> (sum |+| totals))
             case None => Some(Decode.values(context, spec, file.partition) -> totals)
@@ -55,6 +62,7 @@ object PartitionReads:
         Using.resource(table.newScan().planFiles()) { tasks =>
           tasks.forEach { task =>
             add(task.file)
+            layout.add(task)
             if !task.deletes.isEmpty then deletesOf += task.file.location -> task.deletes.asScala.toList.map(_.location)
           }
         }
@@ -71,7 +79,8 @@ object PartitionReads:
           partitions = sums.toVector
             .map { case (key, (values, totals)) => PartitionSummary(key, values, totals) }
             .sortBy(p => (p.key.specId, p.label)),
-          deletesOf = deletesOf.result()
+          deletesOf = deletesOf.result(),
+          layout = Some(layout.result)
         )
 
   /** One partition's live files, data and deletes, without their column metrics.

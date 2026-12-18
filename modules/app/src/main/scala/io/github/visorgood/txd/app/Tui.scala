@@ -66,10 +66,13 @@ object Tui:
 
     def draw(state: Explorer): IO[Unit] =
       IO.blocking {
-        var fits = state.viewport
+        var fits = (state.viewport, state.panelWidth)
         val _ = terminal.draw(frame => fits = render(frame, state, kept))
         fits
-      }.flatMap(fits => if fits != state.viewport then events.offer(Msg.Viewport(fits)) else IO.unit)
+      }.flatMap((lines, width) =>
+        if (lines, width) != (state.viewport, state.panelWidth) then events.offer(Msg.Viewport(lines, width))
+        else IO.unit
+      )
 
   private def open(): JLineBackend =
     val backend = new JLineBackend()
@@ -147,7 +150,7 @@ object Tui:
     * Only what fits is built: the tree's rows in view, the panel's lines in view. Everything
     * else waits for a frame that shows it (decision 6).
     */
-  private[txd] def render(frame: Frame, state: Explorer, kept: Kept): Int =
+  private[txd] def render(frame: Frame, state: Explorer, kept: Kept): (Int, Int) =
     val screen = Layout.vertical().constraints(Constraint.fill(), Constraint.length(1)).split(frame.area)
     // Wider than a plain file tree needs: a column chunk sits eight levels deep.
     val panes = Layout.horizontal().constraints(Constraint.percentage(35), Constraint.fill()).split(screen.get(0))
@@ -166,7 +169,7 @@ object Tui:
     frame.renderWidget(statusWidget(state), status.get(0))
     val busy = if state.isLoading then Busy else ""
     frame.renderWidget(
-      Paragraph.builder().text(Text.from(Line.from(Span.styled(busy, Style.EMPTY.fg(Color.YELLOW))))).build(),
+      Paragraph.builder().text(Text.from(Line.from(Span.styled(busy, styleOf(Tone.Accent))))).build(),
       status.get(1)
     )
     fits
@@ -223,9 +226,9 @@ object Tui:
     case other => styleOf(other)
 
   /** The panel's frame, its tab bar when it has more than one tab, and the current tab below.
-    * Answers how many lines of the tab fit.
+    * Answers how many lines and columns of the tab fit.
     */
-  private def renderPanel(frame: Frame, state: Explorer, area: Rect, layouts: Last[(Tab, Int), Laid]): Int =
+  private def renderPanel(frame: Frame, state: Explorer, area: Rect, layouts: Last[(Tab, Int), Laid]): (Int, Int) =
     val panel = state.panel
     val block = pane(panel.title, state.focus == Focus.Panel)
     frame.renderWidget(block, area)
@@ -235,14 +238,29 @@ object Tui:
       if panel.tabs.size < 2 then inner
       else
         val parts = Layout.vertical().constraints(Constraint.length(1), Constraint.fill()).split(inner)
+        val names = panel.tabs.map(_.name)
+        val (from, until) = tabWindow(names.map(_.length), current, parts.get(0).width)
+        // What does not fit is marked at its side, so the current tab is always in the bar.
+        val bar = Layout
+          .horizontal()
+          .constraints(
+            Constraint.length(if from > 0 then Before.length else 0),
+            Constraint.fill(),
+            Constraint.length(if until < names.size then After.length else 0)
+          )
+          .split(parts.get(0))
         val tabs = Tabs
           .builder()
-          .titles(panel.tabs.map(tab => Line.from(Span.raw(tab.name)))*)
+          .titles(names.slice(from, until).map(name => Line.from(Span.raw(name)))*)
           .highlightStyle(Style.EMPTY.fg(Color.CYAN).bold().underlined())
           .divider(Span.styled("│", Style.EMPTY.dim()))
           .padding(" ", " ")
           .build()
-        frame.renderStatefulWidget(tabs, parts.get(0), new TabsState(current))
+        if from > 0 then
+          frame.renderWidget(Paragraph.from(Line.from(Span.styled(Before, Style.EMPTY.dim()))), bar.get(0))
+        frame.renderStatefulWidget(tabs, bar.get(1), new TabsState(current - from))
+        if until < names.size then
+          frame.renderWidget(Paragraph.from(Line.from(Span.styled(After, Style.EMPTY.dim()))), bar.get(2))
         parts.get(1)
     panel.tabs.lift(current).foreach { tab =>
       val laid = layouts((tab, body.width))(View.layout(tab, body.width))
@@ -257,7 +275,26 @@ object Tui:
         .build()
       frame.renderWidget(paragraph, body)
     }
-    body.height
+    (body.height, body.width)
+
+  /** The marks of tabs out of sight, before the bar and after it: a title's own space sets the
+    * first apart.
+    */
+  private val Before = "‹"
+  private val After = " ›"
+
+  /** Which tabs the bar shows, `from` until `until`, at a width: from the first, while the current
+    * tab fits; else as far left as lets it in at the right. A title takes its length and a space
+    * either side, a divider one, a mark of tabs out of sight its own.
+    */
+  private[txd] def tabWindow(lengths: List[Int], current: Int, width: Int): (Int, Int) =
+    val count = lengths.size
+    def fits(from: Int, until: Int) =
+      lengths.slice(from, until).map(_ + 2).sum + (until - from - 1) +
+        (if from > 0 then Before.length else 0) + (if until < count then After.length else 0) <= width
+    val from = (0 to current).find(fits(_, current + 1)).getOrElse(current)
+    val until = (current + 1 to count).takeWhile(fits(from, _)).lastOption.getOrElse(current + 1)
+    (from, until)
 
   // The tab compared by identity: the explorer hands out the same panel, and so the same tabs,
   // until a key or a load changes it.
@@ -273,7 +310,9 @@ object Tui:
     case Tone.Number => Style.EMPTY
     case Tone.Type => Style.EMPTY.fg(Color.MAGENTA)
     case Tone.Path => Style.EMPTY.fg(Color.LIGHT_BLUE)
-    case Tone.Accent => Style.EMPTY.fg(Color.YELLOW)
+    // Soft, from the 256 colours: yellow is kept for what asks for a fix.
+    case Tone.Accent => Style.EMPTY.fg(Color.indexed(110))
+    case Tone.Bar => Style.EMPTY.fg(Color.indexed(104))
     case Tone.Good => Style.EMPTY.fg(Color.GREEN)
     case Tone.Warn => Style.EMPTY.fg(Color.LIGHT_YELLOW)
     case Tone.Bad => Style.EMPTY.fg(Color.LIGHT_RED)

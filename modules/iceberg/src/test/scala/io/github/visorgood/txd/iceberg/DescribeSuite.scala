@@ -86,18 +86,23 @@ class DescribeSuite extends munit.FunSuite:
         "  refs                  none",
         "  last sequence number  0",
         "",
-        "CURRENT SNAPSHOT  none – the table has never been written to",
+        "CURRENT SNAPSHOT",
+        "none – the table has never been written to",
         "",
-        "SCHEMA  schema-id 0, last column id 2",
+        "SCHEMA",
+        "schema-id 0, last column id 2",
         "  ID  NAME  TYPE    NULLABILITY  DOC",
         "   1  id    long    required",
         "   2  name  string  optional",
         "",
-        "PARTITION SPEC  unpartitioned",
+        "PARTITION SPEC",
+        "unpartitioned",
         "",
-        "SORT ORDER  unsorted",
+        "SORT ORDER",
+        "unsorted",
         "",
-        "PROPERTIES  none set"
+        "PROPERTIES",
+        "none set"
       )
     )
   }
@@ -124,7 +129,8 @@ class DescribeSuite extends munit.FunSuite:
     assertEquals(
       rendered.dropWhile(!_.startsWith("CURRENT SNAPSHOT")).takeWhile(_.nonEmpty),
       List(
-        "CURRENT SNAPSHOT  8231847263847",
+        "CURRENT SNAPSHOT",
+        "8231847263847",
         "  committed         2026-09-07 12:00:00Z",
         "  operation         append",
         "  data files        5",
@@ -173,7 +179,7 @@ class DescribeSuite extends munit.FunSuite:
 
   test("a partition id once assigned is shown, and encryption keys only where there are any") {
     val partitioned = description(layout = neverWritten.copy(lastPartitionId = 1001)).lines
-    assert(partitioned.contains("PARTITION SPEC  unpartitioned, last partition id 1001"), partitioned.mkString("\n"))
+    assert(partitioned.contains("unpartitioned, last partition id 1001"), partitioned.mkString("\n"))
     val keyed = neverWritten.copy(encryptionKeys = List(EncryptionKeyRow("k1", Some("kek"))))
     assert(keyed.lines.exists(_.matches("  encryption keys +k1 \\(wrapped by kek\\)")), keyed.lines.mkString("\n"))
     assert(!neverWritten.lines.exists(_.contains("encryption")))
@@ -202,7 +208,7 @@ class DescribeSuite extends munit.FunSuite:
       java.util.Set.of(Integer.valueOf(1))
     )
     val rendered = description(schema = keyed).lines
-    assert(rendered.contains("SCHEMA  schema-id 0, last column id 2, identifier id"), rendered.mkString("\n"))
+    assert(rendered.contains("schema-id 0, last column id 2, identifier id"), rendered.mkString("\n"))
   }
 
   // -- describe against a real catalog ---------------------------------------

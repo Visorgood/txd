@@ -144,7 +144,7 @@ object OrcPanels:
     */
   private def check(tail: OrcTail, hints: FileHints): List[Section] =
     if hints.records.isEmpty && hints.columns.isEmpty then
-      List(Section.text(Cell("CHECK", Tone.Heading), Cell.dim("  no table to check the tail against")))
+      List(Section.titled("CHECK", "no table to check the tail against"))
     else
       def agree(table: Option[Long], file: Option[Long]): Cell = (table, file) match
         case (Some(expected), Some(found)) =>
@@ -442,8 +442,7 @@ object OrcPanels:
     */
   private def rowIndex(index: Option[Vector[RowIndexEntry]], stripe: StripeMeta, stride: Int): List[Section] =
     val entries = index.getOrElse(Vector.empty)
-    if entries.isEmpty then
-      List(Section.text(Cell("ROW INDEX", Tone.Heading), Cell.dim("  none: the writer did not write one")))
+    if entries.isEmpty then List(Section.titled("ROW INDEX", "none: the writer did not write one"))
     else
       List(
         Grid(

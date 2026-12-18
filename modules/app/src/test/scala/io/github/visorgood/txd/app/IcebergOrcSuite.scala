@@ -101,7 +101,7 @@ class IcebergOrcSuite extends munit.FunSuite:
     val check = View.lines(OrcPanels.file(tail, hints).find(_.name == "Check").get, 200).toList.map(View.plain)
     val rows = Render.count(Rows.toLong)
     assert(check.contains(s"  records  $rows  in the table, $rows  in the tail  same"), check.mkString("\n"))
-    val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(2).takeWhile(_.nonEmpty)
+    val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(3).takeWhile(_.nonEmpty)
     assertEquals(counts.map(_.trim.split(" +").head), List("id", "event_ts", "country", "url", "address.city"))
     assert(counts.take(4).forall(_.trim.endsWith("same")), counts.mkString("\n"))
     assert(
@@ -126,7 +126,8 @@ class IcebergOrcSuite extends munit.FunSuite:
     val withIndex = run(withStripe, file.rowIndex(withStripe, 0, first.column).get)
     val index = View.lines(first.tabs(withIndex).find(_.name == "Row index").get, 160).toList.map(View.plain)
     val runs = (tail.stripes.head.rowCount + 999) / 1000
-    assert(index.head.startsWith(s"ROW INDEX  ${runs.toString} entries of up to 1 000 rows"), index.mkString("\n"))
+    assertEquals(index.head, "ROW INDEX")
+    assert(index(1).startsWith(s"${runs.toString} entries of up to 1 000 rows"), index.mkString("\n"))
   }
 
   test("in S3, an ORC file is read through the table's S3FileIO: its tail, a stripe's footer, a row index") {

@@ -53,11 +53,13 @@ class PanelReadsSuite extends munit.FunSuite:
   test("every node's tabs are the same from its named sources alone as from every answer") {
     Using.resource(Modules.registry.connect(CatalogRef.at(dir.toString))) { catalog =>
       Using.resource(Session(catalog, Modules.registry)) { session =>
-        val (nodes, all) = walk(CatalogRoot(session), Loads.empty, depth = 9, width = 6)
+        // Seven: a table's health, then its six ways down.
+        val (nodes, all) = walk(CatalogRoot(session), Loads.empty, depth = 9, width = 7)
         // Down to every kind of node, from the catalog to Parquet column chunks and ORC columns.
         val kinds = nodes.map(_.getClass.getSimpleName).toSet
         assert(
-          Set("TableNode", "Partition", "ContentFile", "RowGroup", "ColumnChunk", "StatisticsFile").subsetOf(kinds),
+          Set("TableNode", "Health", "Partition", "ContentFile", "RowGroup", "ColumnChunk", "StatisticsFile", "Refs")
+            .subsetOf(kinds),
           kinds
         )
         val orc = nodes.map(_.getClass.getName).filter(_.contains(".orc.")).toSet

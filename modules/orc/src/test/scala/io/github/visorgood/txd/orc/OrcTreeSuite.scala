@@ -77,7 +77,7 @@ class OrcTreeSuite extends munit.FunSuite:
   test("the stripe's statistics bound its own rows, with a bloom filter where the writer kept one") {
     val stripe = OrcNode.Stripe(orc, 0)
     val loads = run(read, orc.stripe(read, 0).get)
-    val stats = text(stripe.tabs(loads), "").dropWhile(!_.startsWith("STATISTICS")).drop(2).takeWhile(_.nonEmpty)
+    val stats = text(stripe.tabs(loads), "").dropWhile(!_.startsWith("STATISTICS")).drop(3).takeWhile(_.nonEmpty)
     val rows = read.loaded(orc.tail).get.stripes(0).rowCount
     // Column, values, nulls, min, max.
     val id = stats.find(_.trim.startsWith("id")).get.trim.split(" +").toList
@@ -100,7 +100,8 @@ class OrcTreeSuite extends munit.FunSuite:
     val index = text(tabs, "Row index")
     val entries = loads.loaded(orc.rowIndex(footered, 0, 1).get).get
     val noun = if entries.size == 1 then "entry" else "entries"
-    assert(index.head.startsWith(s"ROW INDEX  ${entries.size.toString} $noun of up to"), index.mkString("\n"))
+    assertEquals(index.head, "ROW INDEX")
+    assert(index(1).startsWith(s"${entries.size.toString} $noun of up to"), index.mkString("\n"))
   }
 
   test("the footer accounts for the tail; the schema shows the table's name for each field id") {
@@ -116,7 +117,7 @@ class OrcTreeSuite extends munit.FunSuite:
     val other = OrcFile(orc.storage, orc.path, orc.session)(hints.copy(properties = properties))
     text(other.tabs(run(Loads.empty, other.tail)), "Check")
       .dropWhile(!_.startsWith("COUNTS"))
-      .drop(2)
+      .drop(3)
       .takeWhile(_.nonEmpty)
 
   test("a table that keeps field ids in another attribute finds none here: each column is told so") {
@@ -141,7 +142,7 @@ class OrcTreeSuite extends munit.FunSuite:
     val check = text(orc.tabs(read), "Check")
     val rows = Render.count(Written.Rows.toLong)
     assert(check.contains(s"  records  $rows  in the table, $rows  in the tail  same"), check.mkString("\n"))
-    val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(2).takeWhile(_.nonEmpty)
+    val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(3).takeWhile(_.nonEmpty)
     assert(counts.find(_.trim.startsWith("id")).exists(_.trim.endsWith("same")), counts.mkString("\n"))
     // The table says 999 nulls, the file has a thousand.
     assert(counts.find(_.trim.startsWith("name")).exists(_.trim.endsWith("differs by 1")), counts.mkString("\n"))

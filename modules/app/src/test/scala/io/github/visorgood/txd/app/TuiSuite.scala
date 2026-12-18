@@ -63,12 +63,13 @@ class TuiSuite extends munit.FunSuite:
   test("the tree on the left, the selected node's panel on the right, the keys at the bottom") {
     // A table is foldable too – it opens onto its metadata, snapshots, manifests, files, storage and refs.
     assertEquals(
-      Tui.snapshot(opened, width = 60, height = 7),
+      Tui.snapshot(opened, width = 60, height = 8),
       List(
         "╭ catalog ──────────╮╭ http://localhost:8181/catalog --ware╮",
-        "│▾ demo             ││CONTENTS  1 namespaces, 1 tables     │",
-        "│  ▸ prod           ││  NAME    KIND                       │",
-        "│  ▸ orders         ││  prod    namespace                  │",
+        "│▾ demo             ││CONTENTS                             │",
+        "│  ▸ prod           ││1 namespace, 1 table                 │",
+        "│  ▸ orders         ││  NAME    KIND                       │",
+        "│                   ││  prod    namespace                  │",
         "│                   ││  orders  table                      │",
         "╰───────────────────╯╰─────────────────────────────────────╯",
         " ↑↓ move  → open  ← back  Tab panel  [ ] view  / fi"
@@ -118,6 +119,21 @@ class TuiSuite extends munit.FunSuite:
     assert(!footer.exists(_.contains("loading")), footer.mkString("\n"))
   }
 
+  test("a tab bar too narrow for every tab keeps the current one in it, and marks what is out of sight") {
+    // File, Columns, Deletes, Row groups and Footer: a title and a space either side, a divider each.
+    val lengths = List(4, 7, 7, 10, 6)
+    assertEquals(Tui.tabWindow(lengths, 0, 100), (0, 5))
+    assertEquals(Tui.tabWindow(lengths, 0, 37), (0, 3))
+    assertEquals(Tui.tabWindow(lengths, 4, 37), (2, 5))
+    // Too narrow for even the current one: it alone, cut.
+    assertEquals(Tui.tabWindow(lengths, 3, 5), (3, 4))
+    val file = TuiSuite.fileState()
+    val first = Tui.snapshot(file, width = 60, height = 12)
+    assert(first(1).contains("File │ Columns │ Deletes") && first(1).contains("›"), first.mkString("\n"))
+    val last = Tui.snapshot(file.copy(tab = Some("Footer")), width = 60, height = 12)
+    assert(last(1).contains("‹") && last(1).contains("Deletes │ Row groups │ Footer"), last.mkString("\n"))
+  }
+
   test("a long file name is cut in the middle, keeping both ends") {
     assertEquals(Tui.middle("00000-3-8b4c2d1e-aaaa-bbbb-cccc-0123456789ab-00001.parquet", 21), "00000-3-8b…01.parquet")
     assertEquals(Tui.middle("short.parquet", 21), "short.parquet")
@@ -125,8 +141,8 @@ class TuiSuite extends munit.FunSuite:
 
   test("rows wider than the panel are clipped, not wrapped") {
     val wide = listed(opened, None, ("x" * 200) -> Kind.Table, "second" -> Kind.Table)
-    val frame = Tui.snapshot(wide, width = 60, height = 7)
-    assert(frame(4).contains("second"), frame.mkString("\n"))
+    val frame = Tui.snapshot(wide, width = 60, height = 8)
+    assert(frame(5).contains("second"), frame.mkString("\n"))
   }
 
 object TuiSuite:

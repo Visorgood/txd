@@ -66,3 +66,9 @@ trait TableFormat:
 trait TableReader:
   def ref: TableRef
   def root: Node
+
+  /** The table's health (R17): its format's own node, with its own tabs and checks, which the
+    * tree puts first among the table's children – so it is in the same place in every format
+    * (decision 14). A format with none shows none.
+    */
+  def health: Option[Node] = None

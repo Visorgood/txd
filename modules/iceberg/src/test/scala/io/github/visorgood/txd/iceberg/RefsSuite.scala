@@ -39,7 +39,7 @@ class RefsSuite extends munit.FunSuite:
   extension (rows: List[RefRow]) private def lines: List[String] = View.text(Panel("", IcebergPanels.refs(rows)))
 
   test("a table with no refs says so rather than printing a bare header") {
-    assertEquals(List.empty[RefRow].lines, List("REFS  none"))
+    assertEquals(List.empty[RefRow].lines, List("REFS", "none"))
   }
 
   test("retention the ref does not set renders as a dash, not as a resolved value") {

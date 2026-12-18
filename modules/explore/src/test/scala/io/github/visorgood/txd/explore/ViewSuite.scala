@@ -27,11 +27,12 @@ class ViewSuite extends munit.FunSuite:
     )
   )
 
-  test("a grid has its heading, a header row, and columns sized to their content") {
+  test("a grid has its heading, what it shows under it, a header row, and columns sized to their content") {
     assertEquals(
       laid(Tab("", List(sizes))),
       List(
-        "FILES  2 files",
+        "FILES",
+        "2 files",
         "  FILE                               RECORDS  NOTE",
         "  data/country=DE/00000-0-a.parquet      600  written by spark",
         "  data/country=US/00001-0-b.parquet   12 000  compacted"
@@ -44,7 +45,8 @@ class ViewSuite extends munit.FunSuite:
     assertEquals(
       laid(Tab("", List(sizes)), width = 50),
       List(
-        "FILES  2 files",
+        "FILES",
+        "2 files",
         "  FILE                   RECORDS  NOTE",
         "  …DE/00000-0-a.parquet      600  written by spark",
         "  …US/00001-0-b.parquet   12 000  compacted"
@@ -109,6 +111,19 @@ class ViewSuite extends munit.FunSuite:
     assertEquals(laid.slice(500, 510), all.slice(500, 510))
     assertEquals(laid.slice(laid.height - 3, laid.height + 5), all.takeRight(3))
     assertEquals(laid.slice(-2, 1), all.take(1))
+  }
+
+  test("prose wraps at the width it is laid out at, and the tab's height at that width counts it") {
+    val prose = Section.Prose(
+      List(Wrapped(List(Cell("  what     ", Tone.Dim)), List(Cell("one two three four five six seven eight nine ten"))))
+    )
+    val tab = Tab("", List(sizes, prose))
+    val wide = View.lines(tab, 120)
+    val narrow = View.lines(tab, 40)
+    assertEquals(wide.size, tab.height(120))
+    assertEquals(narrow.size, tab.height(40))
+    assertEquals(narrow.size, wide.size + 1)
+    assertEquals(View.plain(narrow.last), "           seven eight nine ten")
   }
 
   test("a bar is drawn in eighths, so small differences still show") {

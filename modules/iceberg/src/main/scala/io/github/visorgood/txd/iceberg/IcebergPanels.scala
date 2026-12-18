@@ -75,7 +75,7 @@ object IcebergPanels:
     )
     val current = layout.current match
       case None =>
-        Section.text(Cell("CURRENT SNAPSHOT", Tone.Heading), Cell.dim("  none – the table has never been written to"))
+        Section.titled("CURRENT SNAPSHOT", "none – the table has never been written to")
       case Some(snapshot) =>
         def row(label: String, value: Option[Long], cell: Long => Cell = num) =
           value.map(v => Fact(label, cell(v))).toList
@@ -115,8 +115,7 @@ object IcebergPanels:
     val lastPartitionId = Option.when(layout.lastPartitionId >= 1000)(s", last partition id ${layout.lastPartitionId}")
 
     val partitioning = List(
-      if spec.isUnpartitioned then
-        Section.text(Cell("PARTITION SPEC", Tone.Heading), Cell.dim("  unpartitioned" + lastPartitionId.getOrElse("")))
+      if spec.isUnpartitioned then Section.titled("PARTITION SPEC", "unpartitioned" + lastPartitionId.getOrElse(""))
       else
         Grid(
           "PARTITION SPEC",
@@ -132,7 +131,7 @@ object IcebergPanels:
           }
         )
       ,
-      if order.isUnsorted then Section.text(Cell("SORT ORDER", Tone.Heading), Cell.dim("  unsorted"))
+      if order.isUnsorted then Section.titled("SORT ORDER", "unsorted")
       else
         Grid(
           "SORT ORDER",
@@ -154,7 +153,7 @@ object IcebergPanels:
     List(
       Tab("Overview", List(overview, current)),
       Tab("Schema", schemaTab),
-      Tab("Partitioning", partitioning),
+      Tab("Partitioning & Sorting", partitioning),
       Tab("Properties", List(properties))
     )
 
@@ -493,7 +492,7 @@ object IcebergPanels:
     }
     if row.content.isDelete then
       val targets = index.appliesTo.getOrElse(row.path, Nil)
-      val empty = Section.text(Cell("DATA FILES", Tone.Heading), Cell("  applies to no live data file", Tone.Warn))
+      val empty = Section.titled("DATA FILES", "applies to no live data file", Tone.Warn)
       Tab(
         "Applies to",
         List(if targets.isEmpty then empty else Grid("DATA FILES", "this file deletes from", columns, rows(targets)))

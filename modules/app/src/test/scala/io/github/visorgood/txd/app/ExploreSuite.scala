@@ -118,7 +118,8 @@ class ExploreSuite extends CatsEffectSuite:
   warehouse.test("a table's description, files and history load as the user walks down to them") { dir =>
     val script = toClicks ++ List(
       Step(described(clicksName), Key.Right),
-      Step(onTable(clicksName), Key.Right), // into metadata, the first layer
+      Step(onTable(clicksName), Key.Right), // into its health, then metadata, the first layer
+      Step(at { case IcebergNode.Health(_) => true }, Key.Down), // past its health, first
       Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
       Step(state => history(clicksName)(state).isDefined, Key.Down), // snapshots, then manifests
       Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
@@ -137,7 +138,8 @@ class ExploreSuite extends CatsEffectSuite:
     val script = List(
       Step(listed(None), Key.Down),
       Step(described("pageviews"), Key.Right), // open it
-      Step(onTable("pageviews"), Key.Right), // into metadata, then down to partitions
+      Step(onTable("pageviews"), Key.Right), // into its health, metadata, then down to partitions
+      Step(at { case IcebergNode.Health(_) => true }, Key.Down), // past its health, first
       Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
       Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
       Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
@@ -171,7 +173,8 @@ class ExploreSuite extends CatsEffectSuite:
       Step(listed(Some("staging")), Key.Right), // into events_v3, the first table
       Step(onTable("staging.events_v3"), Key.Down),
       Step(onTable(name), Key.Right), // open the table
-      Step(state => onTable(name)(state) && state.children(state.selected).nonEmpty, Key.Right), // into metadata
+      Step(state => onTable(name)(state) && state.children(state.selected).nonEmpty, Key.Right), // into its health
+      Step(at { case IcebergNode.Health(_) => true }, Key.Down), // past its health, first
       Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
       Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
       Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
@@ -212,7 +215,8 @@ class ExploreSuite extends CatsEffectSuite:
         table(clicksName)(state).exists(t => failed(IcebergSource.Partitions(t))(state))
       val script = toClicks ++ List(
         Step(described(clicksName), Key.Right),
-        Step(onTable(clicksName), Key.Right), // into metadata
+        Step(onTable(clicksName), Key.Right), // into its health
+        Step(at { case IcebergNode.Health(_) => true }, Key.Down), // past its health, first
         Step(at { case IcebergNode.Metadata(_) => true }, Key.Down),
         Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
         Step(at { case IcebergNode.Manifests(_) => true }, Key.Down), // partitions

@@ -1053,6 +1053,170 @@ in memory, into the model, and the other half read the files that produce them.
   Measured on a million files, the planning pass took 4.8 s, against 4.2 s with eight mutable
   counters per partition – within what one run varies by.
 
+### 14. Health: the rule shared, the screen each format's own – **Decided 2026-12-16**
+
+`R17` is the first screen for a table: its state, where it is out of balance, and where to look
+next. What goes out of balance is each format's own, and so is what the table declares against it:
+
+| | Out of balance | Declared against |
+|---|---|---|
+| Iceberg | small files, manifests, snapshots kept, delete files, files under an old spec or sort order | table properties and metadata fields; Iceberg's defaults, those of the procedure that fixes it included – `rewrite_data_files` rewrites a file under 75 % of `write.target-file-size-bytes` |
+| Delta | the log since its last checkpoint, history kept, deletion vectors, columns without statistics | `delta.checkpointInterval`, `delta.logRetentionDuration`, `delta.deletedFileRetentionDuration`, `delta.dataSkippingNumIndexedCols` |
+| Hudi | small base files, log files waiting for compaction, versions the cleaner keeps, the timeline | `hoodie.parquet.small.file.limit`, `hoodie.clean.commits.retained` – many of them a writer's settings, which the table may not store |
+| Parquet, ORC | row groups or stripes, codecs, a page index or bloom filter missing | nothing of their own: the table format declares them – Iceberg's `write.parquet.row-group-size-bytes`, `write.orc.stripe-size-bytes`, `write.parquet.bloom-filter-enabled.column.*` |
+
+| Option | What it means |
+|---|---|
+| A. One health screen in `core` | `core` lays out the sections – files, history, deletes – and each format fills them in. |
+| B. A health node per format | Each table format contributes its own node, tabs and checks; `core` holds only what every format's health is made of. |
+
+**Outcome: B.** A is decision 1's shared skeleton again, and the table shows where it breaks:
+Hudi names its small file in a property, Iceberg in a procedure's default, and a file format names
+its thresholds nowhere – its table format does.
+
+**In `core`**, nouns of the tool's own, as `Failure` is:
+
+- **`Finding`**: what is checked – a property or a metadata field, by its format's name –; where,
+  as a path in the format's terms (the table, a partition, a Delta version, a Hudi file group); the
+  measurement; the threshold and its source; the impact; the remedy; and how to verify it by hand.
+  It knows no format. The rule it follows is [diagnostics.md](diagnostics.md)'s: facts by default,
+  a verdict only against a threshold the table has, no score. `diagnose` (`R9`) and `--json` will
+  read the same values.
+- **`TableReader.health: Option[Node]`**, a method with a default (decision 10). `TableNode` puts
+  it first among the table's children, so health is in the same place in every format, and a
+  format with none shows none.
+- **`File.findings`**, a method with a default: what a file format finds in a file against what
+  its table declares.
+- **Helpers**: running aggregates – a log histogram, with exact counts in the bands a check
+  names – and the Summary's index of every check, a line each, with a tab's blocks of the same
+  checks in full.
+
+**Each format's own**: the tabs, the checks, their order. Iceberg's health has Summary, Metadata,
+Data, Partitioning, Sorting, Deletes and History; Delta's would have its log and checkpoints,
+Hudi's its file groups, compaction and cleaner. Only the Summary's layout is common, from the
+helpers.
+
+**The table format declares, the file format compares.** The modules do not depend on each other
+(decision 9), so the table format passes what it declares in `FileHints.properties`, under keys
+the file format defines, with where each came from – as it passes `orc.field-id-attribute`
+(decision 5). The file format returns findings. A table that declares nothing gets the file's
+facts and no verdict, and the file format does nothing different for it.
+
+**In `explore`, with no command of its own** (decision 11). A check that reads more than the
+manifests – sort-key overlap from bounds, a sample of footers – will run only when asked, with
+what it would read shown first; until one can be asked for, none is listed.
+
+**A finding of each kind, written out before the type was settled.** Its fields have to hold all
+of these:
+
+| | Where | Checked | Threshold from | Impact in | Verified by |
+|---|---|---|---|---|---|
+| Iceberg | the table, a partition | `write.target-file-size-bytes` | `rewrite_data_files`' `min-file-size-bytes`: 75 % of the target, by default | bytes; scan weight, by `read.split.open-file-cost` | `SELECT … FROM <table>.files` |
+| Delta | the table | `delta.checkpointInterval` | the property; else 10 commits, the reference implementation's – the protocol requires none | commits a reader replays | `_delta_log/_last_checkpoint` |
+| Hudi | a file group of a partition | `hoodie.parquet.small.file.limit` | Hudi's default, 100 MB – if the table stores the setting at all | bytes in small base files | the file group's slices |
+| Parquet, in Iceberg | a data file | `write.parquet.row-group-size-bytes` | Iceberg's, passed in `FileHints` | row groups | the file's footer |
+
+They changed three things in diagnostics.md's first cut, which was Iceberg's alone: where a finding
+is, is a path, not one of table, partition, ref and spec; impact is in bytes, and in a second unit
+only where the format has a cost model of its own; and a default is named with its format, and
+with the procedure option it belongs to.
+
+**`Toy` keeps `core` honest.** The core's test format has a health node of its own, with other
+tabs and findings than Iceberg's, and the explorer is tested on it.
+
+**Built, as a prototype, for Iceberg** – reworked three times after a look at it, then once after
+a review. The first found one long Summary to scroll, too much text in a finding, a histogram empty
+but for one bar, and a list of partitions the tree already has; the second, notes beside titles,
+values run together on one line, a tab that still scrolled, and a tally no one could read; the
+third, the table's Overview said again, checks split over sections so that none showed them all,
+checks listed that could not run, a finding's writers and partitions that grow with the table, and
+bars from 0 whatever the sizes. The review found a manifest check that fired on manifests merged as
+far as they go, fixes that did not say how much `rewrite-all` takes, a sort check that claimed more
+than a file records, text wrapped at a fixed width and cut by a narrower pane, and histograms of
+uniform data drawn as one bar and four empty rows:
+
+- **A screen to a tab, no tab to scroll.** Summary is an index: what the Overview does not say –
+  how much data, in how many partitions, how it is written – then every check a line, findings
+  first and largest first, each with the tab that tells more. Metadata, Data, Partitioning,
+  Sorting, Deletes and History – the order an engineer looks in – each tell their checks in
+  full, then their facts and bars. Every check is described in [health.md](health.md).
+- **The write modes, against the commits.** The Summary shows `write.delete.mode`,
+  `write.update.mode` and `write.merge.mode` as the table declares them. A commit kept that wrote
+  delete files where the table declares copy-on-write is a finding: the table says how it is to be
+  written, and the writer did otherwise. Nothing is found against merge-on-read, since a
+  copy-on-write commit cannot be told from an overwrite.
+- **Only checks that can fail, and run.** `write.metadata.previous-versions-max` is a fact, not a
+  check: Iceberg trims the log to it at every commit. A check that reads more than the manifests
+  is listed once it can be asked for.
+- **Laid out alike, everywhere in `explore`**: a section's title on a line of its own, what it
+  shows on the line under it – for every format's panels and the CLI's output alike, since they
+  are the same panels (decision 7).
+- **A check in labelled rows**: a finding's headline for the index; `against`, `what`, `where`
+  and `fix` in its tab, and `seen`, `why` or `error` for the other results. Each is a line, however
+  large the table: `where` counts partitions, it does not name them, and `fix` says how many
+  files and bytes `rewrite_data_files` would take, by its planner's own rule. The query that
+  reproduces a finding is kept, not shown.
+- **A fix is what the procedure does, read in its planner.** `rewrite_data_files` takes a file for
+  its size or its deletes only, so the fix for files under an older spec or in no sort order
+  names `rewrite-all`, with a `where` on the partitions to rewrite, and says how much
+  `rewrite-all` takes without one: the whole table. Its estimate groups the files under older
+  specs as one, as the planner does.
+- **The manifest check asks Iceberg's question**: what would a merging commit merge now? Each
+  spec's data manifests are packed as `ManifestMergeManager` packs them, with Iceberg's own
+  `BinPacking.ListPacker`, in the manifest list's order; a bin of one is kept, the newest's bin
+  merges at `commit.manifest.min-count-to-merge`, any other at two. Manifests merged as far as
+  they go are all under the target and no finding. Not applicable when
+  `commit.manifest-merge.enabled` is false.
+- **A file's sort order is what its writer declared.** Spark records it only from Iceberg 1.11,
+  so the check says "do not record sort order 1", and its fix says that an older runtime records
+  0 even for a sort rewrite. No writer's version is in the metadata to tell the two apart.
+- **A write mode set against past commits** may have changed since them: the fix names the writer,
+  the change, and the mode.
+- **Five rows of bars, fitted to the spread**: equal, from the 1st percentile to the 99th, at a
+  round width – 1, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 of a unit, ten or a hundred of it – starting at a
+  multiple of it, and a row each for what is smaller and larger when there is any; the bars are
+  as many as make five rows with those. Values each within a tenth of their median are one bar,
+  from the least to the greatest, and the note says so. File sizes are counted finely on
+  a log scale in the pass (`SizeSketch`, 32 bins to a doubling, some 1 300 counters) and drawn as
+  bars afterwards, good to 2 % at their edges; partitions, in memory already, exactly
+  (`Bars.of`). The four bands of the table's own thresholds come first, counted exactly.
+- **Text at the pane's width.** A check's labelled rows are prose (`Section.Prose`, `Wrapped`):
+  the label once, the value wrapped under its own start at the width the pane has, and the
+  explorer counts a tab's lines at that width to know how far it scrolls. A note under a title
+  wraps the same way; a grid's columns of words shrink before its numbers; the tab bar keeps the
+  current tab in sight, with `‹` and `›`. One layout from a big monitor to a 14-inch laptop.
+- **Yellow asks for a fix**: findings only. What is worth noticing and asks nothing – `current`,
+  a ref, SEE – is a soft blue (`Tone.Accent`), and bars have their own colour (`Tone.Bar`).
+- **Partitions as distributions**: data files and bytes per partition, min, median, p90 and max,
+  and bars of each, with `default-spec-id` and the files by spec: what the partitioning is, and
+  what of the table is still under an older one.
+- **Deletes against their threshold**: the data files with deletes of their own, in two bands
+  either side of `delete-ratio-threshold`, counted exactly.
+- **`core`, `Health.scala`**: `Threshold` and its source, `Finding`, `Impact`, `CheckResult`
+  (applicable, not applicable, failed); `SizeBands`; `SizeSketch` and `Bars`;
+  `HealthPanels` – the index, a tab's details, bars.
+- **Iceberg**, split by purity as decision 13 splits it: `HealthReads` – the thresholds, from
+  `TableProperties` and the constants of the planners `rewrite_data_files` runs, never written out
+  here; `metadata.json`, the snapshots and the manifest list; `expire_snapshots` applied over
+  `StaticTableOperations`, never committed – and the counter the planning pass adds each file to.
+  `HealthChecks`, pure: the results, and which tab tells each. `HealthTabs`: the tabs.
+- **One pass, shared.** The planning pass of `partitions` counts sizes, sort orders, specs and
+  deletes as it sums the partitions, and each partition sums the files a rewrite
+  would take. On a million files: 4.1–4.6 s with the counts and without them, and the same
+  22 MiB kept. What `metadata.json` and the manifest list say: 0.1 s. The History and Metadata
+  tabs need no pass, and show at once.
+- **Who writes how** is the History tab's: each engine and operation's commits in the week to
+  the last, with the files a commit adds and their size, from the snapshots' summaries. A
+  finding no longer names the writers of the files it found: there can be many, and the line
+  grew with them.
+- **A table to look at**: `ProductionTable` writes one, metadata only, the ways a production
+  table is written – compacted, streamed in small files, overwritten with giants, under an old
+  spec, unsorted, with deletion vectors and equality deletes – since a fixture whose files are
+  all one size shows little of the health tabs.
+- **Not yet:** checks that read more than the manifests – sort-key overlap, a sample of footers,
+  the bytes `expire_snapshots` would free – which wait for `Node.requests`, and `File.findings`,
+  which no format implements yet.
+
 ## Not decided here
 
 - Views (Iceberg and others): still listing only, as in `model.md`.

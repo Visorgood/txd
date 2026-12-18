@@ -39,6 +39,8 @@ final case class Explorer(
     focus: Focus = Focus.Tree,
     /** Lines of the panel the screen shows at once, as it last said; 0 before it has. */
     viewport: Int = 0,
+    /** Columns of the panel, as the screen last said; 0 before it has, and prose counts unwrapped. */
+    panelWidth: Int = 0,
     /** Which answers stay in `loads` once nothing on screen reads them. */
     retained: Retained = Retained(),
     /** The panels built so far, shared by every state that came from this one. */
@@ -84,10 +86,12 @@ final case class Explorer(
     built(drawnFrom)(Panel(title(selected), selected.tabs(loads)))
 
   /** The furthest the current tab scrolls: its last screenful at the top, once the screen has
-    * said how much fits; until then, its last line.
+    * said how much fits; until then, its last line. Prose wraps, so its lines are counted at the
+    * panel's width.
     */
   def maxScroll: Int =
-    val height = panel.tabs.lift(currentTab).fold(0)(_.height)
+    val height =
+      panel.tabs.lift(currentTab).fold(0)(tab => if panelWidth > 0 then tab.height(panelWidth) else tab.height)
     if viewport > 0 then (height - viewport).max(0) else (height - 1).max(0)
 
   /** The tab on screen: the one last chosen, if this panel has it, or else its first. */
@@ -145,7 +149,7 @@ object Explorer:
     val (next, cmds) = step(state, msg)
     msg match
       case Msg.Pressed(_) | Msg.Loaded(_, _, _) => (within(forget(next)), cmds)
-      case Msg.Redraw | Msg.Viewport(_) => (next, cmds)
+      case Msg.Redraw | Msg.Viewport(_, _) => (next, cmds)
 
   private def step(state: Explorer, msg: Msg): (Explorer, List[Cmd]) = msg match
     case Msg.Pressed(key) =>
@@ -165,8 +169,8 @@ object Explorer:
       val open = next.rows.map(_.node).filter(next.expanded)
       ensureLoaded(next, next.needs(next.selected) ++ open.flatMap(next.feeds))
     case Msg.Redraw => (state, Nil)
-    case Msg.Viewport(lines) =>
-      val sized = state.copy(viewport = lines)
+    case Msg.Viewport(lines, width) =>
+      val sized = state.copy(viewport = lines, panelWidth = width)
       (sized.copy(scroll = sized.scroll.min(sized.maxScroll)), Nil)
 
   private def pressed(state: Explorer, key: Key): (Explorer, List[Cmd]) =
@@ -383,8 +387,10 @@ enum Msg:
   /** The terminal changed size: nothing in the state changes, but the frame has to be redrawn. */
   case Redraw
 
-  /** How many lines of the panel the screen shows, when that changes: what scrolling stops at. */
-  case Viewport(lines: Int)
+  /** How many lines and columns of the panel the screen shows, when that changes: what scrolling
+    * stops at, prose wrapped at the width.
+    */
+  case Viewport(lines: Int, width: Int)
 
 /** A load the state asks for, described rather than run. */
 enum Cmd:

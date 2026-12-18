@@ -162,22 +162,29 @@ class ExplorerProperties extends ScalaCheckSuite:
       align <- Gen.oneOf(Align.values.toSeq)
       shrink <- Gen.oneOf(Shrink.values.toSeq)
     yield Column(header, align, shrink)
+  // A note of a few words, which wraps when the pane is narrow.
+  private val words: Gen[String] = Gen.listOf(Gen.alphaStr.map(_.take(9))).map(_.mkString(" "))
   private val section: Gen[Section] = Gen.oneOf(
     for
       title <- Gen.alphaStr.map(_.take(8))
+      note <- words
       rows <- Gen.listOf(Gen.zip(Gen.alphaStr.map(_.take(6)), Gen.listOfN(2, cell)))
-    yield Section.Facts(title, "", rows.map((label, value) => Fact(label, value))),
+    yield Section.Facts(title, note, rows.map((label, value) => Fact(label, value))),
     for
       title <- Gen.alphaStr.map(_.take(8))
+      note <- words
       columns <- Gen.choose(1, 4).flatMap(Gen.listOfN(_, column))
       rows <- Gen.listOf(Gen.listOfN(columns.size, cell))
-    yield Section.Grid(title, "", columns, rows),
-    Gen.listOf(Gen.listOfN(2, cell)).map(Section.Text(_))
+    yield Section.Grid(title, note, columns, rows),
+    Gen.listOf(Gen.listOfN(2, cell)).map(Section.Text(_)),
+    Gen
+      .listOf(Gen.zip(Gen.listOfN(1, cell), Gen.listOf(Gen.alphaStr.map(word => Cell(word.take(12))))))
+      .map(lines => Section.Prose(lines.map(Wrapped(_, _))))
   )
 
-  property("a tab laid out at any width has the tab's height, line for line") {
+  property("a tab laid out at any width has the tab's height at that width, line for line") {
     forAll(Gen.listOf(section).map(Tab("t", _)), Gen.choose(1, 200))((tab, width) =>
-      View.layout(tab, width).height == tab.height
+      View.layout(tab, width).height == tab.height(width)
     )
   }
 

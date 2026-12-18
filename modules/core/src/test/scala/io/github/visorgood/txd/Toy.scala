@@ -46,6 +46,7 @@ object Toy:
   final case class Table(name: TableName, session: Session) extends TableReader:
     def ref: TableRef = Ref(name)
     def root: Node = TableRoot(this)
+    override def health: Option[Node] = Some(HealthNode(this))
 
   /** A one-line description: what the table's own panel shows. */
   final case class Summary(table: Table) extends Source[String]:
@@ -60,6 +61,49 @@ object Toy:
   final case class Log(table: Table) extends Source[List[String]]:
     def fetch(): List[String] = Nil
     def failure(error: Throwable): Failure = table.session.failure(error, table.name.toString)
+
+  /** The toy's own checks: what its health shows, in tabs that are not Iceberg's. */
+  final case class Checks(table: Table) extends Source[List[CheckResult]]:
+    def fetch(): List[CheckResult] = Nil
+    def failure(error: Throwable): Failure = table.session.failure(error, table.name.toString)
+
+  /** A health of the toy's own (decision 14): its checks, and its log's length. */
+  final case class HealthNode(table: Table) extends Node:
+    def label(loads: Loads): String = "health"
+    def title(loads: Loads): String = s"${table.name.toString} · health"
+    def needs(loads: Loads): List[Source[?]] = List(Checks(table), Log(table))
+    def tabs(loads: Loads): List[Tab] =
+      Panels.from(loads, Checks(table))(results =>
+        List(
+          Tab("Checks", HealthPanels.details(results)),
+          Tab(
+            "Log",
+            Panels
+              .from(loads, Log(table))(entries =>
+                Panels.single(Section.text(Cell(s"${entries.size.toString} entries")))
+              )
+              .flatMap(_.sections)
+          )
+        )
+      )
+
+  /** A finding in the toy's terms: its log against a length it declares. */
+  def longLog(entries: Int): CheckResult =
+    CheckResult.Applicable(
+      "toy.log.max-entries",
+      Threshold("3", Threshold.Source.Default("toy")),
+      List(
+        Finding(
+          "toy.log.max-entries",
+          Threshold("3", Threshold.Source.Default("toy")),
+          Finding.Table,
+          headline = s"${entries.toString} log entries, 3 kept",
+          what = s"${entries.toString} entries, 3 kept",
+          remedy = Some("toy trim")
+        )
+      ),
+      s"no more than 3 log entries"
+    )
 
   final case class TableRoot(table: Table) extends Node:
     def label(loads: Loads): String = table.name.name

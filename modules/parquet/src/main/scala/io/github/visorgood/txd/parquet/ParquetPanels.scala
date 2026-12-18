@@ -111,7 +111,7 @@ object ParquetPanels:
     */
   private def check(footer: ParquetFooter, hints: FileHints): List[Section] =
     if hints.records.isEmpty && hints.columns.isEmpty then
-      List(Section.text(Cell("CHECK", Tone.Heading), Cell.dim("  no table to check the footer against")))
+      List(Section.titled("CHECK", "no table to check the footer against"))
     else
       def agree(table: Option[Long], file: Option[Long]): Cell = (table, file) match
         case (Some(expected), Some(found)) =>
@@ -301,8 +301,7 @@ object ParquetPanels:
     * filter's value instead of checking them all.
     */
   def pages(index: PageIndex): List[Section] =
-    if !index.hasOffsets then
-      List(Section.text(Cell("PAGES", Tone.Heading), Cell.dim("  no page index: the writer did not write one")))
+    if !index.hasOffsets then List(Section.titled("PAGES", "no page index: the writer did not write one"))
     else
       val largest = index.pages.map(_.compressedSize.toLong).maxOption.getOrElse(0L)
       val unencoded = index.pages.exists(_.unencodedBytes.isDefined)

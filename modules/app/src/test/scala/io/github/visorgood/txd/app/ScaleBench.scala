@@ -32,6 +32,14 @@ object ScaleBench:
         f"  ${index.partitions.size}%,d partitions, ${index.total.dataFiles}%,d data files, " +
           f"${index.total.deleteFiles}%,d delete files, ${index.deletesOf.size}%,d data files with deletes"
       )
+      val health = measured("health: metadata, the manifest list, expire_snapshots applied")(
+        IcebergSource.Health(table).fetch()
+      )
+      val withHealth = Loads.empty
+        .updated(IcebergSource.Partitions(table), Loadable.Loaded(index))
+        .updated(IcebergSource.Health(table), Loadable.Loaded(health))
+      val tabs = timed("  its tabs, built")(IcebergNode.Health(table).tabs(withHealth))
+      println(f"  ${tabs.map(_.height).sum}%,d lines in ${tabs.size}%,d tabs")
       val biggest = index.partitions.maxBy(_.dataFiles)
       val files = measured(s"one partition's files: ${biggest.label}")(
         Read.partitionFiles(table.loaded, biggest.key)

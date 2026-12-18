@@ -170,7 +170,8 @@ final case class NamespaceNode(session: Session, namespace: Namespace) extends L
 final case class TableNode(session: Session, table: TableName) extends Node:
 
   private def opened = Opened(session, table)
-  private def root(loads: Loads): Option[Node] = loads.loaded(opened).map(_.root)
+  private def reader(loads: Loads): Option[TableReader] = loads.loaded(opened)
+  private def root(loads: Loads): Option[Node] = reader(loads).map(_.root)
 
   def label(loads: Loads): String = table.name
   def title(loads: Loads): String = table.toString
@@ -179,5 +180,8 @@ final case class TableNode(session: Session, table: TableName) extends Node:
   def needs(loads: Loads): List[Source[?]] = opened :: root(loads).fold(Nil)(_.needs(loads))
   override def feeds(loads: Loads): Option[Source[?]] = root(loads).flatMap(_.feeds(loads)).orElse(Some(opened))
   override def isExpandable(loads: Loads): Boolean = true
-  override def children(loads: Loads): List[Node] = root(loads).fold(Nil)(_.children(loads))
+
+  /** The format's health first, whatever the format (decision 14), then its own way down. */
+  override def children(loads: Loads): List[Node] =
+    reader(loads).fold(Nil)(opened => opened.health.toList ::: opened.root.children(loads))
   def tabs(loads: Loads): List[Tab] = Panels.from(loads, opened)(_.root.tabs(loads))

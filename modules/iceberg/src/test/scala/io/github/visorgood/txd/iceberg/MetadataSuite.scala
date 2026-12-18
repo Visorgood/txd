@@ -293,7 +293,7 @@ class MetadataSuite extends munit.FunSuite:
     val lines = text(List(Tab("Entries", MetadataPanels.entries(rows))), "Entries")
     assertEquals(lines.count(_.contains(".parquet")), Panels.Shown)
     val note = s"the first ${Render.count(Panels.Shown.toLong)} of ${Render.count(rows.size.toLong)}"
-    assert(lines.head.contains(note), lines.take(3).mkString("\n"))
+    assert(lines(1).contains(note), lines.take(3).mkString("\n"))
   }
 
   test("a snapshot's panel has its facts and summary, its changes, its manifests") {

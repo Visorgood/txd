@@ -3,6 +3,8 @@
 
 package io.github.visorgood.txd.iceberg
 
+import io.github.visorgood.txd.{SizeBands, SizeSketch, Threshold}
+
 import java.time.{Duration, Instant}
 import java.util.Locale
 
@@ -309,7 +311,12 @@ final case class PartitionTotals(
     /** Rows deleted by position, through files and deletion vectors alike. */
     positionDeletes: Long,
     /** Predicates, not rows: the records of the equality-delete files. */
-    equalityDeletes: Long
+    equalityDeletes: Long,
+    /** Data files `rewrite_data_files` would take by their size alone: outside its
+      * `min-file-size-bytes` to `max-file-size-bytes`, with its defaults (R17).
+      */
+    candidates: Int = 0,
+    candidateBytes: Long = 0L
 ):
   def deleteFiles: Int = positionDeleteFiles + deletionVectors + equalityDeleteFiles
 
@@ -322,7 +329,9 @@ final case class PartitionTotals(
       deletionVectors + other.deletionVectors,
       equalityDeleteFiles + other.equalityDeleteFiles,
       positionDeletes + other.positionDeletes,
-      equalityDeletes + other.equalityDeletes
+      equalityDeletes + other.equalityDeletes,
+      candidates + other.candidates,
+      candidateBytes + other.candidateBytes
     )
 
 object PartitionTotals:
@@ -358,7 +367,9 @@ final case class PartitionIndex(
     /** By spec, then by label. */
     partitions: Vector[PartitionSummary],
     /** Data file path → the delete files a reader merges into it, as planning matched them. */
-    deletesOf: Map[String, List[String]]
+    deletesOf: Map[String, List[String]],
+    /** The live data files' sizes, orders, specs and deletes, counted in the same pass (R17). */
+    layout: Option[FileLayout] = None
 ):
 
   lazy val byKey: Map[PartitionKey, PartitionSummary] = partitions.map(p => p.key -> p).toMap
@@ -741,4 +752,168 @@ final case class PuffinBlob(
     /** `lz4` or `zstd`; none when the blob is stored as it is. */
     compression: Option[String],
     properties: Map[String, String]
+)
+
+// ---------------------------------------------------------------- health (R17)
+
+/** A value the table is measured against, and where it came from: the table's own, or Iceberg's
+  * documented default (docs/diagnostics.md).
+  */
+final case class Declared[A](key: String, value: A, source: Threshold.Source)
+
+/** What the table's health measures it against, each as the table declares it, and the defaults of
+  * `rewrite_data_files` that turn its target into a range: Iceberg's own numbers, read from
+  * Iceberg's constants, so they move when Iceberg moves them.
+  */
+final case class HealthThresholds(
+    target: Declared[Long],
+    openFileCost: Declared[Long],
+    manifestTarget: Declared[Long],
+    manifestMinCountToMerge: Declared[Int],
+    /** `commit.manifest-merge.enabled`: whether appends merge manifests at all. */
+    manifestMergeEnabled: Declared[Boolean],
+    /** `write.delete.mode`, `write.update.mode`, `write.merge.mode`: how row-level changes are to
+      * be written, `copy-on-write` or `merge-on-read`.
+      */
+    deleteMode: Declared[String],
+    updateMode: Declared[String],
+    mergeMode: Declared[String],
+    previousVersionsMax: Declared[Int],
+    maxSnapshotAgeMs: Declared[Long],
+    /** `rewrite_data_files`' `min-file-size-bytes` and `max-file-size-bytes`, by default 75 % and
+      * 180 % of the target.
+      */
+    minFileSize: Long,
+    maxFileSize: Long,
+    minRatio: Double,
+    maxRatio: Double,
+    /** `rewrite_data_files`' `min-input-files` and `max-file-group-size-bytes`. */
+    minInputFiles: Int,
+    maxGroupBytes: Long,
+    /** `rewrite_data_files`' `delete-ratio-threshold`. */
+    deleteRatio: Double
+):
+  def isCandidate(size: Long): Boolean = size < minFileSize || size > maxFileSize
+
+  /** The bands sizes are counted in: below the cost of opening a file, below the range a rewrite
+    * leaves alone, in it, above it.
+    */
+  def edges: Vector[Long] = Vector(openFileCost.value, minFileSize, maxFileSize)
+
+/** The live data files of the current snapshot, counted as planning goes by, none kept
+  * (decision 6): their sizes two ways, the sort orders and specs they were written in, and the
+  * deletes Iceberg matched to them.
+  */
+final case class FileLayout(
+    /** Against the table's own thresholds: [[HealthThresholds.edges]]. */
+    sizes: SizeBands,
+    /** Finely, to be drawn as bars of whatever width the spread asks for. */
+    sketch: SizeSketch,
+    /** Data files and bytes by `sort_order_id`; none when the writer recorded none. */
+    sortOrders: Map[Option[Int], (Long, Long)],
+    /** Data files and bytes by spec id. */
+    specs: Map[Int, (Long, Long)],
+    withDeletes: Long,
+    withEqualityDeletes: Long,
+    /** Data files whose file-scoped deletes – deletion vectors, position deletes that name one
+      * file – remove at least `rewrite_data_files`' `delete-ratio-threshold` of their rows, as its
+      * planner counts them.
+      */
+    highDeleteRatio: Long,
+    highDeleteRatioBytes: Long,
+    /** Data files with deletes scoped to them, whose share of rows deleted is known: the whole the
+      * high ratios are counted out of.
+      */
+    withScopedDeletes: Long,
+    withScopedDeletesBytes: Long
+):
+  def dataFiles: Long = sizes.totalFiles
+  def dataBytes: Long = sizes.totalBytes
+
+/** Commits of one engine and operation, over a stretch of history. */
+final case class Commits(
+    engine: Option[String],
+    operation: String,
+    count: Int,
+    /** The median of `added-data-files`, over the commits that record it. */
+    medianAddedFiles: Option[Long],
+    /** `added-files-size` over `added-data-files`, summed over the same commits. */
+    meanAddedFileBytes: Option[Long]
+):
+  def label: String = engine.fold(operation)(name => s"$name $operation")
+
+/** The commits kept of one engine and operation that wrote delete files – merge-on-read, whatever
+  * the table declares – from their summaries: `added-delete-files`, of which `added-dvs`,
+  * `added-position-delete-files` and `added-equality-delete-files`.
+  */
+final case class DeleteWrites(
+    engine: Option[String],
+    operation: String,
+    commits: Int,
+    deleteFiles: Long,
+    dvs: Long,
+    positionFiles: Long,
+    equalityFiles: Long,
+    lastMs: Long
+):
+  def label: String = engine.getOrElse("engine not named")
+
+/** What the snapshots `metadata.json` keeps say about how the table is written, at no read. */
+final case class HistoryFacts(
+    snapshots: Int,
+    oldestMs: Option[Long],
+    newestMs: Option[Long],
+    branches: Int,
+    tags: Int,
+    /** The commits of the week before the newest, by engine and operation, most first. */
+    recent: List[Commits],
+    /** The newest `replace` kept: a rewrite of data files or manifests. */
+    lastReplaceMs: Option[Long],
+    /** Every commit kept that wrote delete files, by engine and operation, most first. */
+    deleteWrites: List[DeleteWrites] = Nil
+)
+
+/** What `expire_snapshots` would remove now, by Iceberg's own computation, or why it would not run. */
+enum Expiry:
+  case Removes(snapshots: Int, oldestMs: Option[Long])
+  case Refuses(reason: String)
+
+/** The current snapshot's manifests, from its manifest list. */
+final case class ManifestFacts(
+    dataManifests: Int,
+    deleteManifests: Int,
+    medianBytes: Long,
+    /** Data manifests under `commit.manifest.target-size-bytes`. */
+    underTarget: Int,
+    /** What a merging commit would merge, spec by spec: Iceberg merges each spec's apart. */
+    merges: List[ManifestMerge],
+    reach: Option[ManifestReach]
+)
+
+/** One spec's data manifests, and how many of them a merging commit would merge, into how many. */
+final case class ManifestMerge(spec: Int, manifests: Int, merged: Int, into: Int)
+
+/** How many data manifests a filter on one partition value still reads: its value within their
+  * partition bounds. The newest value of the spec's first field, which is what most queries ask for.
+  */
+final case class ManifestReach(partition: String, read: Int, of: Int)
+
+/** What the table's metadata, its snapshots and its current manifest list say, before any manifest
+  * is read: the cheap part of its health.
+  */
+final case class HealthFacts(
+    description: TableDescription,
+    thresholds: HealthThresholds,
+    nowMs: Long,
+    history: HistoryFacts,
+    expiry: Expiry,
+    /** `metadata.json`'s own size; none where storage cannot be asked. */
+    metadataBytes: Option[Long],
+    metadataLog: Int,
+    manifests: Option[ManifestFacts],
+    /** Columns whose bounds `write.metadata.metrics.*` keeps, of all the leaf columns. */
+    columnsWithBounds: Int,
+    columns: Int,
+    /** Commits since the newest snapshot with column statistics; none when there are none. */
+    statisticsBehind: Option[Int]
 )

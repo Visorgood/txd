@@ -3,6 +3,8 @@
 
 package io.github.visorgood.txd
 
+import scala.annotation.unused
+
 // The file format axis: Parquet, later ORC, Avro, Puffin (docs/architecture.md).
 
 /** A file format, and the factory for its files.
@@ -24,6 +26,12 @@ trait File:
   def feeds(loads: Loads): Option[Source[?]]
   def parts(loads: Loads): List[Node]
   def tabs(loads: Loads): List[Tab]
+
+  /** What the file's format finds in it against what its table declares, passed in the hints'
+    * properties: a file format has no thresholds of its own (decision 14). None by default, and
+    * none where the table declares nothing.
+    */
+  def findings(@unused loads: Loads): List[Finding] = Nil
 
 /** What the table knows about a file before anyone reads it.
   *

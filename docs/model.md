@@ -214,7 +214,7 @@ Not in the spec. Computed by the tool, and marked as such wherever they surface.
 | **Partition** | a FileSet grouped by partition tuple **under a given spec** | `R7` |
 | **Size distribution** | percentiles over a FileSet | `R6`, `R9` |
 | **Commit history** | snapshot log joined to snapshot summaries | `R10` |
-| **Finding** | a check applied to any of the above – see [diagnostics.md](diagnostics.md) | `R9` |
+| **Finding** | a check applied to any of the above – see [diagnostics.md](diagnostics.md) | `R9`, `R17` |
 
 Two of these carry warnings worth stating in the model itself:
 
