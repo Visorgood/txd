@@ -1,8 +1,9 @@
 # Copyright 2026 Viacheslav Inozemtsev
 # SPDX-License-Identifier: Apache-2.0
 
-"""Records the README's animation: `explore` walked from the catalog down to a column chunk, one
-frame per key, each drawn as render.py draws a screenshot, the key pressed in the title bar.
+"""Records the README's animation: `explore` walked from the catalog to a table and its health,
+then down to a column chunk, one frame per key, each drawn as render.py draws a screenshot, the key
+pressed in the title bar.
 
     python3 demo.py /tmp/wh demo.gif
 
@@ -33,6 +34,8 @@ WALK = [
     (["Right"], "→  open", 900),
     (["Down"], "↓  move", 700),
     (["Right"], "→  open the table", 2400),
+    (["Down"], "↓  its health", 3600),
+    (["]", "]"], "]  next tab: Data", 3600),
     (["Down"] * 4, "↓  move", 1600),
     (["Right"], "→  open", 900),
     (["Down"] * 6, "↓  move", 2000),

@@ -23,7 +23,7 @@ object ParquetPanels:
     val largest = footer.rowGroups.map(_.compressedSize).maxOption.getOrElse(0L)
     val groups = Grid(
       "ROW GROUPS",
-      s"${footer.rowGroups.size} groups, ${Render.count(footer.rowCount)} rows",
+      s"${Panels.counted(footer.rowGroups.size.toLong, "group", "groups")}, ${Panels.counted(footer.rowCount, "row", "rows")}",
       List(
         right("#"),
         right("ROWS"),

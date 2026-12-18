@@ -25,7 +25,7 @@ object OrcPanels:
     val largest = tail.stripes.map(_.dataLength).maxOption.getOrElse(0L)
     val stripes = Grid(
       "STRIPES",
-      s"${tail.stripes.size} stripes, ${Render.count(tail.rowCount)} rows",
+      s"${Panels.counted(tail.stripes.size.toLong, "stripe", "stripes")}, ${Panels.counted(tail.rowCount, "row", "rows")}",
       List(
         right("#"),
         right("ROWS"),
@@ -85,7 +85,11 @@ object OrcPanels:
         ),
         Fact("footer", Cell.bytes(tail.footerLength), Cell.dim("  "), share(tail.footerLength, tail.fileSize)),
         Fact("postscript", Cell.bytes(tail.postscriptLength.toLong)),
-        Fact("rows", num(tail.rowCount), Cell.dim(s"  in ${Render.count(tail.stripes.size.toLong)} stripes")),
+        Fact(
+          "rows",
+          num(tail.rowCount),
+          Cell.dim(s"  in ${Panels.counted(tail.stripes.size.toLong, "stripe", "stripes")}")
+        ),
         Fact("columns", num(tail.leaves.size.toLong)),
         Fact("calendar", Cell.dim(tail.calendar)),
         Fact("encryption", if tail.encrypted then Cell("columns encrypted", Tone.Warn) else Cell.dim("none"))

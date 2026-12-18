@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/Visorgood/txd)](https://github.com/Visorgood/txd/releases)
 [![License](https://img.shields.io/github/license/Visorgood/txd)](LICENSE)
 
-![txd explore, walked from the catalog to a table, a partition, a data file and its Check tab, a row group and a column chunk](docs/images/demo.gif)
+![txd explore, walked from the catalog to a table and its health – the Summary of every check, then the Data tab – then to a partition, a data file and its Check tab, a row group and a column chunk](docs/images/demo.gif)
 
 `txd` opens tables in a catalog as a tree you can walk: from the catalog to a table, through the
 table's metadata and history, down to its data files and what is inside them. It reads only what
@@ -22,6 +22,11 @@ file formats and stores are planned behind the same tree ([architecture](docs/ar
 
 ## An Iceberg table, from the catalog to a Parquet page
 
+- **The table's health** – every check a line, each against what the table declares or Iceberg's
+  documented default: file sizes against the target and what `rewrite_data_files` would rewrite,
+  files outside the sort order or under an old spec, deleted rows, write modes against the
+  commits, snapshots past retention, manifests a merge would merge. No score
+  ([health](docs/health.md)).
 - **The table as Iceberg keeps it** – schema, partition spec and sort order with their history,
   every snapshot's summary, refs, the manifests and their partition summaries.
 - **What a commit changed** – the files a snapshot added and removed: a compaction, an
