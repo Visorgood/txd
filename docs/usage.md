@@ -292,6 +292,10 @@ has the bright frame, and the status line lists its keys.
 | ↑ ↓ `j` `k`, Page Up, Page Down, Home, End | scroll |
 | ← → `h` `l`, `[` `]` | previous and next tab |
 | Tab, Esc | back to the tree |
+| `r` | read again, as in the tree |
+| `q`, Ctrl-C | quit |
+
+The letters act on the same keys in a Cyrillic layout too: `й` quits, `к` reloads.
 
 **Big tables.** Moving is cheap: a node waits a moment before it reads, and one the selection
 leaves in that time reads nothing, so holding ↓ through a thousand partitions reads none of them.

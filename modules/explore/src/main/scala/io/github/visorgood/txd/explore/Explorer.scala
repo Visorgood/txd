@@ -178,7 +178,8 @@ object Explorer:
     val at = rows.indexWhere(_.node == state.selected).max(0)
     def moveTo(index: Int) = select(state, rows(index.max(0).min(rows.size - 1)).node)
     key match
-      case Key.Char(letter) =>
+      case Key.Char(typed) =>
+        val letter = latin(typed)
         letters.get(letter) match
           case Some(meant) => pressed(state, meant)
           case None if letter == '/' => (state.copy(search = Some(Search("", state.selected))), Nil)
@@ -220,6 +221,28 @@ object Explorer:
     */
   private val letters = Map('q' -> Key.Quit, 'k' -> Key.Up, 'j' -> Key.Down, 'h' -> Key.Left, 'l' -> Key.Right)
 
+  /** A letter typed as the key it is on a Latin keyboard: a Cyrillic layout – Russian,
+    * Ukrainian, Belarusian – types `й` where `q` is and `к` where `r` is. A terminal sends the
+    * letter, not the key, so without this every letter that acts does nothing until the layout is
+    * switched back, while the arrows and Esc, which are no letters, still work. A search is typed
+    * as it is.
+    */
+  private def latin(letter: Char): Char = Latin.getOrElse(letter, letter)
+
+  private val Latin = Map(
+    'й' -> 'q',
+    'к' -> 'r',
+    'р' -> 'h',
+    'о' -> 'j',
+    'л' -> 'k',
+    'д' -> 'l',
+    'т' -> 'n',
+    'Т' -> 'N',
+    'х' -> '[',
+    'ъ' -> ']',
+    'ї' -> ']'
+  )
+
   /** With the panel in focus the arrows scroll it and switch its tabs; Tab and Esc give the
     * focus back to the tree. The selection stays where it is.
     */
@@ -229,7 +252,8 @@ object Explorer:
     case Key.Right => (switchTab(state, +1), Nil)
     case Key.NextTab | Key.PreviousTab | Key.Escape => (state.copy(focus = Focus.Tree), Nil)
     case Key.Quit => (state.copy(running = false), Nil)
-    case Key.Char(letter) =>
+    case Key.Char(typed) =>
+      val letter = latin(typed)
       letters.get(letter) match
         case Some(meant) => inPanel(state, meant)
         case None if letter == 'r' => reload(state)

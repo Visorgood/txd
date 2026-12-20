@@ -465,6 +465,17 @@ class ExplorerSuite extends munit.FunSuite:
     assertEquals(run(atEvents, press(Key.Char('x'))*)._1, atEvents)
   }
 
+  test("a Cyrillic layout's letters act as the Latin ones on the same keys: й quits, к reloads, о л move") {
+    assertEquals(run(atEvents, press(Key.Char('о'))*)._1.selected, clicks)
+    assertEquals(run(atEvents, press(Key.Char('о'), Key.Char('л'))*)._1.selected, events)
+    assertEquals(run(atEvents, press(Key.Char('й'))*)._1.running, false)
+    assertEquals(run(atEvents, press(Key.NextTab, Key.Char('й'))*)._1.running, false)
+    assertEquals(run(onFile, Msg.Pressed(Key.Char('к'))), run(onFile, Msg.Pressed(Key.Char('r'))))
+    assertEquals(run(atEvents, press(Key.Char('ъ'))*), run(atEvents, press(Key.Char(']'))*))
+    // A search is typed as it is.
+    assertEquals(run(atEvents, press(Key.Char('/'), Key.Char('й'))*)._1.search.map(_.text), Some("й"))
+  }
+
   // -- search ------------------------------------------------------------------
 
   test("/ and a few letters move the selection to the first row whose name holds them, whatever the case") {

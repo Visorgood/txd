@@ -253,6 +253,10 @@ bright frame, and the status line lists its keys.
 | `r` | read again what the selected node reads, and close what is open below it; on a table, open it again as its catalog has it now |
 | `q`, Esc, Ctrl-C | quit; while a search is typed, `q` is a letter and Esc gives the search up |
 
+The letters act on the same keys in a Cyrillic layout – Russian, Ukrainian, Belarusian: `й` quits,
+`к` reloads, `о` `л` move. A terminal sends the letter, not the key, so the explorer reads `й` as
+`q`; a search is typed as it is.
+
 | In the panel | Does |
 |---|---|
 | ↑ ↓ `j` `k` | scroll a line |
