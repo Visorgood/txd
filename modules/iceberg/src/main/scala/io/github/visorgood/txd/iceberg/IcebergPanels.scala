@@ -8,6 +8,8 @@ import io.github.visorgood.txd.Panels.{Shown, bars, gridOr, left, num, opt, righ
 import io.github.visorgood.txd.Section.{Facts, Grid}
 import org.apache.iceberg.DataOperations
 
+import java.util.Locale
+
 /** What each Iceberg node's panel holds: the domain values, arranged as tabs, sections and cells.
   *
   * Iceberg's vocabulary throughout – the headings and labels are the names of fields in its
@@ -278,34 +280,105 @@ object IcebergPanels:
             Fact("data files", num(total.dataFiles)),
             Fact("records", num(total.recordCount)),
             Fact("data size", Cell.bytes(total.dataSizeInBytes)),
-            Fact("delete files", deleteFiles(total)),
-            Fact("deleted", deletedRows(total))
+            Fact("delete files", deleteFiles(total.totals)),
+            Fact("deleted", deletedRows(total.totals))
           ) ::: index.specs.toList.sorted.map((id, fields) =>
             Fact(s"spec $id", Cell(fields, if all.exists(_.key.specId == id) then Tone.Plain else Tone.Dim))
           )
         )
-        val listed = all.take(Shown)
-        val largest = listed.map(_.dataSizeInBytes).maxOption.getOrElse(0L)
-        val evolved = index.isEvolved
-        val columns = List(Column("PARTITION", shrink = Shrink.KeepStart)) :::
-          (if evolved then List(right("SPEC")) else Nil) :::
-          List(right("DATA FILES"), right("RECORDS"), right("SIZE"), bars, left("DELETE FILES"), left("DELETED"))
-        val rows = listed.toList.map { partition =>
-          val values =
-            if partition.key.isUnpartitioned then Cell.dim("unpartitioned")
-            else Cell(partition.values.map(value => s"${value.field}=${value.value}").mkString("/"), Tone.Accent)
-          List(values) :::
-            (if evolved then List(Cell(partition.key.specId.toString, Tone.Number)) else Nil) :::
-            List(
-              num(partition.dataFiles),
-              num(partition.recordCount),
-              Cell.bytes(partition.dataSizeInBytes),
-              Cell.bar(partition.dataSizeInBytes, largest),
-              deleteFiles(partition),
-              deletedRows(partition)
-            )
+        if index.isEvolved then single(summary, specsGrid(index))
+        else
+          single(
+            summary :: index.specsWithFiles.headOption.toList.map(spec =>
+              groupsGrid(index, PartitionPrefix(spec, Vector.empty))
+            )*
+          )
+
+  /** A spec's partitions, or those that share their first values: the values fixed so far, their
+    * sums, and the next field's values below.
+    */
+  def level(index: PartitionIndex, prefix: PartitionPrefix): List[Tab] =
+    val (partitions, totals) = index.within(prefix)
+    val fixed = (1 to prefix.values.size).toList.flatMap { n =>
+      index.groupAt.get(PartitionPrefix(prefix.specId, prefix.values.take(n))).map { group =>
+        val value = group.value
+        Fact(value.field, Cell(value.value, Tone.Accent), Cell.dim(s"  ${value.transform}(${value.source})"))
+      }
+    }
+    val unpartitioned = index.partitions.find(p => p.key.specId == prefix.specId && p.key.isUnpartitioned)
+    val sum = unpartitioned.fold(totals)(_.totals)
+    val facts = Facts(
+      "PARTITIONS",
+      "",
+      Fact(
+        "spec",
+        Cell(prefix.specId.toString, Tone.Number),
+        Cell.dim(s"  ${index.specs.getOrElse(prefix.specId, "")}")
+      ) :: fixed ::: List(
+        Fact("partitions", num(unpartitioned.fold(partitions)(_ => 1))),
+        Fact("data files", num(sum.dataFiles)),
+        Fact("records", num(sum.recordCount)),
+        Fact("data size", Cell.bytes(sum.dataSizeInBytes)),
+        Fact("delete files", deleteFiles(sum)),
+        Fact("deleted", deletedRows(sum))
+      )
+    )
+    single(facts, groupsGrid(index, prefix))
+
+  /** The specs with live files, each a row: once files are under two. */
+  private def specsGrid(index: PartitionIndex): Section =
+    val rows = index.specsWithFiles.toList.map { spec =>
+      val prefix = PartitionPrefix(spec, Vector.empty)
+      val unpartitioned = index.partitions.find(p => p.key.specId == spec && p.key.isUnpartitioned)
+      val (partitions, totals) = unpartitioned.fold(index.within(prefix))(p => (1, p.totals))
+      (List(Cell(s"spec $spec", Tone.Accent)), Some(partitions), totals)
+    }
+    sumsGrid("SPECS", "by id, each with its partitions", List(left("SPEC")), rows)
+
+  /** The groups below a prefix – or an unpartitioned spec's one partition – each a row. */
+  private def groupsGrid(index: PartitionIndex, prefix: PartitionPrefix): Section =
+    index.levels.get(prefix) match
+      case Some(groups) =>
+        val field = groups.head.value.field
+        val leaves = groups.forall(_.key.isDefined)
+        val rows = groups.take(Shown).toList.map { group =>
+          (List(Cell(group.value.value, Tone.Accent)), Option.unless(leaves)(group.partitions), group.totals)
         }
-        single(summary, gridOr("no live files")("PARTITIONS", shown(all.size, "by spec, then by value"), columns, rows))
+        sumsGrid(
+          "PARTITIONS",
+          shown(groups.size, if leaves then s"by $field" else s"by $field, each with the partitions below it"),
+          List(Column(field.toUpperCase(Locale.ROOT), shrink = Shrink.KeepStart)),
+          rows
+        )
+      case None =>
+        val rows = index.partitions.toList
+          .filter(p => p.key.specId == prefix.specId && p.key.isUnpartitioned)
+          .map(p => (List(Cell.dim("unpartitioned")), None, p.totals))
+        sumsGrid("PARTITIONS", "", List(left("PARTITION")), rows)
+
+  /** Rows of what some partitions add up to, after the cells that name them. */
+  private def sumsGrid(
+      title: String,
+      note: String,
+      naming: List[Column],
+      rows: List[(List[Cell], Option[Int], PartitionTotals)]
+  ): Section =
+    val largest = rows.map(_._3.dataSizeInBytes).maxOption.getOrElse(0L)
+    val counted = rows.exists(_._2.isDefined)
+    val columns = naming ::: (if counted then List(right("PARTITIONS")) else Nil) :::
+      List(right("DATA FILES"), right("RECORDS"), right("SIZE"), bars, left("DELETE FILES"), left("DELETED"))
+    val cells = rows.map { (names, partitions, sum) =>
+      names ::: (if counted then List(partitions.fold(Cell.Dash)(n => num(n))) else Nil) :::
+        List(
+          num(sum.dataFiles),
+          num(sum.recordCount),
+          Cell.bytes(sum.dataSizeInBytes),
+          Cell.bar(sum.dataSizeInBytes, largest),
+          deleteFiles(sum),
+          deletedRows(sum)
+        )
+    }
+    gridOr("no live files")(title, note, columns, cells)
 
   /** A grid the tree lists in full, cut at [[Panels.Shown]] rows. */
   private def shown(total: Int, order: String): String =
@@ -316,7 +389,7 @@ object IcebergPanels:
     val parts = counts.collect { case (tag, n) if n > 0 => s"${Render.count(n)} $tag" }
     if parts.isEmpty then Cell.Dash else Cell(parts.mkString(", "), Tone.Bad)
 
-  private def deleteFiles(sum: PartitionSummary): Cell =
+  private def deleteFiles(sum: PartitionTotals): Cell =
     tagged(
       List(
         Content.PositionDeletes.tag -> sum.positionDeleteFiles.toLong,
@@ -325,7 +398,7 @@ object IcebergPanels:
       )
     )
 
-  private def deletedRows(sum: PartitionSummary): Cell =
+  private def deletedRows(sum: PartitionTotals): Cell =
     tagged(List("pos" -> sum.positionDeletes, "eq" -> sum.equalityDeletes))
 
   /** The partition's sums at once, from the index; its files once they are read. */
@@ -344,8 +417,8 @@ object IcebergPanels:
             Fact("data files", num(s.dataFiles)),
             Fact("records", num(s.recordCount)),
             Fact("data size", Cell.bytes(s.dataSizeInBytes)),
-            Fact("delete files", deleteFiles(s)),
-            Fact("deleted", deletedRows(s))
+            Fact("delete files", deleteFiles(s.totals)),
+            Fact("deleted", deletedRows(s.totals))
           )
         }
     )

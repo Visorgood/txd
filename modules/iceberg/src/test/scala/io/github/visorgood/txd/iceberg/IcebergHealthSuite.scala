@@ -21,6 +21,7 @@ import scala.jdk.CollectionConverters.*
 class IcebergHealthSuite extends munit.FunSuite:
 
   private val MiB = 1024L * 1024
+  private val KiB = 1024L
 
   private var dir: Path = scala.compiletime.uninitialized
   private var catalog: HadoopCatalog = scala.compiletime.uninitialized
@@ -129,18 +130,87 @@ class IcebergHealthSuite extends munit.FunSuite:
 
   // -- findings ----------------------------------------------------------------
 
+  /** A table of files of the sizes given, by the partition they are in – `p`, an identity
+    * partition, or none – with a target of 1 MiB: the range is 768 KiB to 1.8 MiB.
+    */
+  private def sized(files: List[(Option[String], Long)]): Table =
+    val memory = InMemoryCatalog()
+    memory.initialize("memory", Map.empty[String, String].asJava)
+    memory.createNamespace(IcebergNamespace.of("db"))
+    val schema = Schema(
+      Types.NestedField.required(1, "id", Types.LongType.get),
+      Types.NestedField.required(2, "p", Types.StringType.get)
+    )
+    val spec =
+      if files.exists(_._1.isDefined) then PartitionSpec.builderFor(schema).identity("p").build
+      else PartitionSpec.unpartitioned
+    val table = memory.createTable(
+      TableIdentifier.of("db", "s"),
+      schema,
+      spec,
+      Map(TableProperties.WRITE_TARGET_FILE_SIZE_BYTES -> MiB.toString).asJava
+    )
+    val append = table.newAppend()
+    files.zipWithIndex.foreach { case ((partition, size), i) =>
+      val builder = DataFiles
+        .builder(table.spec)
+        .withPath(s"memory://db/s/data/${i.toString}.parquet")
+        .withFileSizeInBytes(size)
+        .withRecordCount(1)
+        .withFormat(FileFormat.PARQUET)
+      append.appendFile(partition.fold(builder)(p => builder.withPartitionPath(s"p=$p")).build())
+    }
+    append.commit()
+    table
+
+  private def sizeCheck(table: Table): CheckResult =
+    val context = TableContext(table)
+    byCheck(
+      HealthChecks.results(
+        HealthReads.facts(context, "db.s", System.currentTimeMillis),
+        PartitionReads.partitions(context),
+        "db.s"
+      )
+    )("write.target-file-size-bytes")
+
   test("a finding tells how much, how widely, and what rewrite_data_files would do") {
-    val finding = found(byCheck(results(Warehouse.configured)).get("write.target-file-size-bytes")).head
-    assertEquals(finding.threshold, Threshold("128.0 MiB", Threshold.Source.TableProperty))
-    assertEquals(finding.headline, "100.0 % of data files outside 75–180 % of the target, 128.0 MiB")
-    assertEquals(finding.what, "5 of 5 data files, 36.0 MiB, outside 96.0 MiB – 230.4 MiB")
-    assertEquals(finding.where, Some("in 2 of 2 partitions"))
+    // Partition a holds 1 000 KiB, enough for a file in the range; b holds 30 KiB, which is not.
+    val table = sized(List.fill(10)(Some("a") -> 100 * KiB) ::: List.fill(3)(Some("b") -> 10 * KiB))
+    val finding = found(Some(sizeCheck(table))).head
+    assertEquals(finding.threshold, Threshold("1.0 MiB", Threshold.Source.TableProperty))
+    assertEquals(finding.headline, "76.9 % of data files outside 75–180 % of the target, 1.0 MiB")
+    assertEquals(
+      finding.what,
+      s"10 of 13 data files, ${Render.bytes(1000 * KiB)}, outside 768.0 KiB – 1.8 MiB; " +
+        "3 more in 1 partition of less than 768.0 KiB, where no file can reach the range; " +
+        "13 under read.split.open-file-cost, 4.0 MiB"
+    )
+    assertEquals(finding.where, Some("in 1 of 2 partitions"))
     assertEquals(
       finding.remedy,
-      Some("none by rewrite_data_files' defaults: no partition has enough such files to take"),
-      "a rewrite with its defaults would leave them be"
+      Some(s"rewrite_data_files would rewrite ≈ 10 files, ${Render.bytes(1000 * KiB)}, in 1 partition")
     )
-    assertEquals(finding.impact, Impact(bytes = Some(36 * MiB), files = Some(5L)))
+    assertEquals(finding.impact, Impact(bytes = Some(1000 * KiB), files = Some(10L)))
+  }
+
+  test("files a rewrite cannot bring into the range are no finding: their partitions are smaller than it") {
+    sizeCheck(sized(List.fill(3)(None -> 10 * KiB))) match
+      case CheckResult.Applicable(_, _, Nil, seen) =>
+        assertEquals(
+          seen,
+          "3 of 3 data files outside 75–180 % of the target, 1.0 MiB, all in a table of 30.0 KiB, " +
+            "too small for any file to reach the range"
+        )
+      case other => fail(other.toString)
+    // The fixture's two partitions hold 36 MiB, under 96 MiB; rewrite_data_files would leave them be.
+    byCheck(results(Warehouse.configured))("write.target-file-size-bytes") match
+      case CheckResult.Applicable(_, _, Nil, seen) =>
+        assertEquals(
+          seen,
+          "5 of 5 data files outside 75–180 % of the target, 128.0 MiB, all in 2 partitions of less than " +
+            "96.0 MiB, where no file can reach the range"
+        )
+      case other => fail(other.toString)
   }
 
   test("the sort order a table declares is checked against the order its files say they are in") {
@@ -225,8 +295,8 @@ class IcebergHealthSuite extends munit.FunSuite:
     assert(summary.contains("  delete mode  copy-on-write  iceberg-default"), summary.mkString("\n"))
     val checks = summary.dropWhile(_ != "CHECKS")
     // Every check a line: findings, then what passed, then what had nothing to check.
-    assertEquals(checks.drop(3).takeWhile(_.nonEmpty).map(_.trim.take(1)), List("!", "!", "✓", "✓", "✓", "✓", "✓", "–"))
-    assert(checks(4).matches("  !  5 data files do not record sort order 1 .* Sorting"), checks.mkString("\n"))
+    assertEquals(checks.drop(3).takeWhile(_.nonEmpty).map(_.trim.take(1)), List("!", "✓", "✓", "✓", "✓", "✓", "✓", "–"))
+    assert(checks(3).matches("  !  5 data files do not record sort order 1 .* Sorting"), checks.mkString("\n"))
   }
 
   // -- expire_snapshots, asked ---------------------------------------------

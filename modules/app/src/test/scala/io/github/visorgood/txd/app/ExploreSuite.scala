@@ -179,7 +179,9 @@ class ExploreSuite extends CatsEffectSuite:
       Step(at { case IcebergNode.Snapshots(_) => true }, Key.Down),
       Step(at { case IcebergNode.Manifests(_) => true }, Key.Down),
       Step(at { case IcebergNode.Partitions(_) => true }, Key.Right), // open them
-      Step(state => indexed(name)(state) && state.expanded(state.selected), Key.Right), // country=DE
+      Step(state => indexed(name)(state) && state.expanded(state.selected), Key.Right), // spec 0, of two
+      Step(at { case IcebergNode.SpecPartitions(_, 0) => true }, Key.Right), // open it
+      Step(state => state.expanded(state.selected), Key.Right), // country=DE
       Step(at { case IcebergNode.Partition(_, key) => key == deKey }, Key.Right),
       // Its files are read when it is selected; → steps in once they are listed.
       Step(state => state.expanded(state.selected) && state.children(state.selected).nonEmpty, Key.Right),

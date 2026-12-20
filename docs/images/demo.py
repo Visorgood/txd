@@ -7,8 +7,8 @@ pressed in the title bar.
 
     python3 demo.py /tmp/wh demo.gif
 
-over the warehouse the tests build (docs/usage.md, "Something to try it on"). Runs `txd` from
-the PATH, or $TXD, in a tmux window of its own. Needs tmux, Pillow, Playwright with a Chrome or
+over the warehouse the tests build, with `Lake` at 20 000 files in it (AGENTS.md, "Tables to try
+things on"). Runs `txd` from the PATH, or $TXD, in a tmux window of its own. Needs tmux, Pillow, Playwright with a Chrome or
 Chromium ($CHROME, if Playwright has none of its own) and the DejaVu Sans Mono font.
 """
 import html
@@ -23,7 +23,7 @@ from playwright.sync_api import sync_playwright
 
 from render import BG, FG, to_html
 
-COLUMNS, ROWS = 120, 30
+COLUMNS, ROWS = 144, 32  # wide enough that the Summary's findings are not cut
 SCALE = 1.5  # sharp at the README's width on a 2x screen, at a GIF's size
 
 # The walk: keys to send, the caption the frame shows, how long it stays (ms). A key may be
@@ -33,17 +33,21 @@ WALK = [
     (["Down"], "↓  move", 700),
     (["Right"], "→  open", 900),
     (["Down"], "↓  move", 700),
-    (["Right"], "→  open the table", 2400),
-    (["Down"], "↓  its health", 3600),
-    (["]", "]"], "]  next tab: Data", 3600),
-    (["Down"] * 4, "↓  move", 1600),
-    (["Right"], "→  open", 900),
-    (["Down"] * 6, "↓  move", 2000),
-    (["Right"], "→  open the partition", 900),
+    (["Right"], "→  open the table", 2000),
+    (["Down"], "↓  its health", 4200),
+    (["["], "[  previous tab: History", 3600),
+    (["Down"] * 4, "↓  move", 1400),
+    (["Right"], "→  open the partitions", 2400),
+    (["Down"] * 2, "↓  the current spec", 900),
+    (["Right"], "→  open: a day at a time", 2600),
+    (["Down"] * 3, "↓  move", 900),
+    (["Right"], "→  open the day: its countries", 1200),
+    (["Right", "Down", "Down", "Down", "Down"], "↓  a partition", 2600),
+    (["Right"], "→  open it: its files", 2600),
     (["Down"], "↓  a data file", 2200),
     (["]"] * 5, "]  next tab: Check", 2800),
     (["Right"], "→  open the file", 700),
-    (["Down"], "↓  a row group", 2600),
+    (["Down"], "↓  a row group", 2400),
     (["Right"], "→  open", 700),
     (["Down", "Down"], "↓  a column chunk", 3600),
 ]

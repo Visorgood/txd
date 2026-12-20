@@ -3,7 +3,10 @@
 
 package io.github.visorgood.txd.iceberg
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.apache.hadoop.conf.Configuration
+import org.apache.hadoop.fs.Path as HadoopPath
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 import org.apache.iceberg.data.parquet.GenericParquetWriter
 import org.apache.iceberg.data.{GenericRecord, Record}
@@ -12,6 +15,7 @@ import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.parquet.Parquet as IcebergParquet
 import org.apache.iceberg.puffin.{Blob, Puffin}
 import org.apache.iceberg.types.Types
+import org.apache.iceberg.util.JsonUtil
 import org.apache.iceberg.{
   DataFile,
   DataFiles,
@@ -30,6 +34,7 @@ import org.apache.iceberg.{
 import java.nio.ByteBuffer
 import java.nio.file.attribute.FileTime
 import java.nio.file.{Files, Path}
+import java.time.temporal.ChronoUnit
 import java.time.{Duration, Instant, OffsetDateTime, ZoneOffset}
 import java.util.UUID
 import java.util.concurrent.{Callable, ExecutorService, Executors}
@@ -49,7 +54,8 @@ import scala.util.Using
   * history a table of web events gathers in three months.
   *
   *   - Streaming appends, about sixty files each, every one its own manifest, never merged:
-  *     hundreds of snapshots and manifests, each spanning the partitions of its day.
+  *     hundreds of snapshots and manifests, each spanning the partitions of its day. The three
+  *     months end yesterday, and each commit is dated in them as a stream would have made it.
   *   - Partitioned by `day(event_ts)` for 30 days, then by `day(event_ts), identity(country)`
   *     too: a tag `before-country` marks the last snapshot under the old spec, and the table's
   *     partitions are under two specs – about 1 200, for twenty countries.
@@ -91,8 +97,8 @@ object Lake:
   private val paths = Vector("/", "/search", "/product", "/cart", "/checkout", "/help", "/account", "/blog")
   private val referrers = Vector("google", "direct", "newsletter", "partner", "social")
 
-  private val start = OffsetDateTime.of(2026, 9, 1, 0, 0, 0, 0, ZoneOffset.UTC)
   private val Days = 90
+  private val start = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.DAYS).minusDays(Days.toLong)
   private val CountryFrom = 30
   private val Compacted = 4
   private val Rows = 500
@@ -144,6 +150,8 @@ object Lake:
 
   def create(catalog: Catalog & SupportsNamespaces, files: Int): Table =
     if !catalog.namespaceExists(id.namespace) then catalog.createNamespace(id.namespace)
+    val story = Story()
+    story.at(start.toInstant)
     val table = catalog
       .buildTable(id, schema)
       .withPartitionSpec(PartitionSpec.builderFor(schema).day("event_ts").build())
@@ -160,6 +168,8 @@ object Lake:
       val early = mutable.Map.empty[Int, Vector[(DataFile, Planned)]]
       for commit <- 0 until commits do
         val day = commit * Days / commits
+        // Its data's days written, half an hour before the next would start.
+        story.at(start.toInstant.plusMillis((commit + 1).toLong * Days * DayMs / commits - HalfHourMs))
         if day >= CountryFrom && table.spec.fields.size == 1 then
           table.manageSnapshots().createTag("before-country", table.currentSnapshot.snapshotId).commit()
           table.updateSpec().addField("country").commit()
@@ -173,13 +183,17 @@ object Lake:
         if day < Compacted then early(day) = early.getOrElse(day, Vector.empty) ++ written.zip(planned)
         if commit % 20 == 19 then deletePositions(table, written.take(3))
         if commit == commits * 2 / 3 then deleteByEquality(table, written.head, planned.head)
+      story.at(start.toInstant.plusMillis(Days * DayMs - 10 * 60_000L)) // the compaction, ten minutes later
       table.manageSnapshots().createTag("before-compaction", table.currentSnapshot.snapshotId).commit()
       compact(table, early.toMap, pool)
-      val stats = PartitionStatsHandler.computeAndWriteStatsFile(table)
-      table.updatePartitionStatistics().setPartitionStatistics(stats).commit()
-      addStatistics(table, table.currentSnapshot, "txd demo")
-      leaveOrphans(table)
-      table
+      backdate(table, story)
+      // The statistics are computed now, on the history as dated.
+      val dated = catalog.loadTable(id)
+      val stats = PartitionStatsHandler.computeAndWriteStatsFile(dated)
+      dated.updatePartitionStatistics().setPartitionStatistics(stats).commit()
+      addStatistics(dated, dated.currentSnapshot, "txd demo")
+      leaveOrphans(dated)
+      dated
     finally pool.shutdown()
 
   /** `event_ts_day=2026-09-01`, or with the country after it once the spec has one. */
@@ -341,9 +355,49 @@ object Lake:
       val _ = Files.createDirectories(file.getParent)
       val _ = Files.write(file, Array.fill[Byte](bytes)(0))
       Files.setLastModifiedTime(file, FileTime.from(Instant.now.minus(age))): Unit
-    leave("data/event_ts_day=2026-10-15/country=DE/99999-failed-task.parquet", 4096, Duration.ofDays(20))
+    def day(n: Int) = start.plusDays(n.toLong).toLocalDate.toString
+    leave(s"data/event_ts_day=${day(Days - 20)}/country=DE/99999-failed-task.parquet", 4096, Duration.ofDays(20))
     leave("metadata/snap-0-1-failed-commit.avro", 1024, Duration.ofDays(20))
-    leave("data/event_ts_day=2026-11-29/country=US/99998-in-flight.parquet", 2048, Duration.ZERO)
+    leave(s"data/event_ts_day=${day(Days - 1)}/country=US/99998-in-flight.parquet", 2048, Duration.ZERO)
+
+  private val DayMs = 86_400_000L
+  private val HalfHourMs = 1_800_000L
+
+  /** When each step of the story happened. Iceberg stamps a commit's snapshot and metadata with
+    * the clock, and three months take seconds to write: each step is marked as it starts, with
+    * its time in the story, and [[backdate]] moves every stamp written during it by as much.
+    */
+  private final class Story:
+    private val steps = mutable.ArrayBuffer.empty[(Long, Long)]
+
+    def at(told: Instant): Unit = steps += (System.currentTimeMillis -> told.toEpochMilli)
+
+    /** A stamp's time in the story: its step's, and as long after it as it was written. */
+    def told(written: Long): Long =
+      steps.findLast(_._1 <= written).orElse(steps.headOption).fold(written)((at, story) => story + (written - at))
+
+  /** Every `metadata.json` of the table with its stamps moved to the story's times – the
+    * snapshots', the logs' and its own – and written again where it was, its checksum with it.
+    * The steps are hours apart and take seconds, so the order stays as Iceberg checks it.
+    */
+  private def backdate(table: Table, story: Story): Unit =
+    val metadata = new HadoopPath(table.location, "metadata")
+    val fs = metadata.getFileSystem(new Configuration())
+    val files = fs.listStatus(metadata).map(_.getPath).filter(_.getName.endsWith(".metadata.json"))
+    files.foreach { file =>
+      val json = Using.resource(fs.open(file))(JsonUtil.mapper().readTree(_)).asInstanceOf[ObjectNode]
+      def move(node: JsonNode, field: String): Unit = node match
+        case entry: ObjectNode if entry.has(field) =>
+          val _ = entry.put(field, story.told(entry.get(field).asLong))
+        case _ => ()
+      move(json, "last-updated-ms")
+      for
+        key <- List("snapshots", "snapshot-log", "metadata-log")
+        entry <- Option(json.get(key)).toList.flatMap(_.asScala)
+      do move(entry, "timestamp-ms")
+      val bytes = JsonUtil.mapper().writeValueAsBytes(json)
+      Using.resource(fs.create(file, true))(_.write(bytes))
+    }
 
   private def inParallel[A, B](pool: ExecutorService, items: Vector[A])(f: A => B): Vector[B] =
     pool.invokeAll(items.map(item => (() => f(item)): Callable[B]).asJava).asScala.toVector.map(_.get)

@@ -84,13 +84,12 @@ sbt "app/Test/runMain io.github.visorgood.txd.app.ScaleBench /tmp/big/big/events
 - `README.md` – the product page. Images in `docs/images/` are rendered from `explore` in tmux by
   `render.py`, the GIF by `demo.py`, the coverage card by `coverage.py` (its axes mirror
   architecture.md's table).
-- `docs/usage.md` – what works today. `docs/health.md` – every check; a new check is added there
-  with its code.
+- `docs/usage.md` – what works today. `docs/diagnostics.md` – the rule checks follow, and every
+  check of the health screen; a new check is added there with its code.
 - `docs/roadmap.md` – what comes next, briefly. `docs/architecture.md` – the axes and decisions
   1–14; code refers to decisions by number.
-- `docs/diagnostics.md` – the rule checks follow. `docs/model.md` – Iceberg's entities as `txd`
-  reads them. `docs/tui.md` – how `explore` is built. `docs/cli.md` – the commands planned for
-  scripts. `docs/releasing.md` – a release is a tag.
+- `docs/model.md` – Iceberg's entities as `txd` reads them. `docs/tui.md` – how `explore` is
+  built.
 - `dev/lakekeeper-aws/`, `dev/hive-metastore/` – test stands, step by step. Without Docker,
   `sbt "hive/Test/runMain io.github.visorgood.txd.hive.Metastore 9083"` runs the tests' metastore.
 
@@ -99,9 +98,9 @@ sbt "app/Test/runMain io.github.visorgood.txd.app.ScaleBench /tmp/big/big/events
 - **Each format in its own terms** (decision 1): nothing is translated into another format's
   vocabulary. The axes – catalog, table format, file format, storage – are traits with one
   implementation per case, wired in `Modules`.
-- **Iceberg's names, spelled exactly.** Commands are named after its metadata tables and
-  procedures (`docs/cli.md`). Before introducing a noun, check whether the format has one;
-  `diagnostics.md` lists the three the tool adds.
+- **Iceberg's names, spelled exactly.** A command that reads a table is named after Iceberg's
+  metadata table (`snapshots`, `refs`), one that writes after its procedure. Before introducing a
+  noun, check whether the format has one.
 - **Conformance only**: every threshold is the table's own or its format's default, and a finding
   says which (`docs/diagnostics.md`). No thresholds of the tool's own, no score.
 - **Iceberg Java is the metadata layer**: prefer its APIs to reimplementing the spec.
@@ -112,6 +111,17 @@ sbt "app/Test/runMain io.github.visorgood.txd.app.ScaleBench /tmp/big/big/events
   bought nothing; it and fs2 came back on 2026-12-10 for `explore` alone, because a load the user
   walked away from has to stop. The one-shot commands are plain Scala. A new dependency needs a
   reason beyond being current.
+
+## Releasing
+
+A release is a tag: `git tag v0.6.0`, `git push origin v0.6.0`. `.github/workflows/release.yml`
+tests the commit, builds four archives (macOS arm64 and x64, Linux x64 and arm64), publishes them,
+writes the formula into `Visorgood/homebrew-tap` – edit `packaging/homebrew/txd.rb`, never the tap –
+and installs from the tap on each platform. The tap token is the Actions secret
+`HOMEBREW_TAP_TOKEN`, a fine-grained token with *Contents: Read and write* on `homebrew-tap` alone.
+A failure before "Publish the release" published nothing: delete the tag, fix, tag again. A
+published version is never replaced: fix, and release the next patch. Before a release that
+changes authentication or S3, run the checks of `dev/lakekeeper-aws`.
 
 ## Working with the author
 
@@ -164,6 +174,8 @@ Things that have cost time.
 
 **The explorer**
 - A table's first child is its health: tests that walk the tree by keys step past it.
+- Partitions open a field at a time (`PartitionIndex.levels`), under a node per spec once files are
+  under two: a walk to a partition steps through those. `docs/images/demo.py`'s walk does too.
 - A panel is kept for what it reads (`PanelKey`): a node whose panel reads a source it does not
   name in `needs` or `feeds` shows a stale panel.
 - Answers no open node reads are dropped past `Retained`'s budgets; a tree label that reads a load
@@ -192,6 +204,9 @@ Things that have cost time.
   is an orphan.
 - Hadoop's local file system starts a process per file listed: local paths are read with
   `LocalStorage` (77 s against 3 s).
+- `Lake` dates its commits over the three months up to yesterday: Iceberg stamps a commit with the
+  clock, so `Lake.backdate` moves every stamp of each `metadata.json` afterwards, by the step it
+  was written in, and writes it again with its checksum.
 - Only `staging.pageviews` and `Lake` write real Parquet; other fixture tables name files that do
   not exist. `iceberg-data` and `iceberg-parquet` are main dependencies for `Lake` alone (+2.9 MB);
   every footer read is parquet-hadoop's.
@@ -218,6 +233,11 @@ Things that have cost time.
 - The archive carries a jlinked Java of the modules `jlinkModules` lists. A missing one fails only
   from the archive: check a new dependency from `stage` with no other Java on the `PATH`.
   `jdk.crypto.ec` and `jdk.security.auth` are loaded by name.
+- `THIRD-PARTY-LICENSES.md` in the archive is sbt-license-report's list of what is in `lib/`; the
+  texts of licences other than Apache 2.0 are vendored in `packaging/licenses/`. A new dependency
+  under another licence needs its text added there by hand.
+- The launcher passes every argument to txd: `set -- --` in `bashScriptExtraDefines` ends the
+  native-packager script's own options (`-h`, `-v`, `-D…`, `-J…`). JVM options go in `JAVA_OPTS`.
 - The version comes from git (sbt-dynver); CI checks out with `fetch-depth: 0`. From classes it
   is `unknown`.
 - `%,d`, `%.1f`, `toLowerCase` follow the locale: format by hand, name `Locale.ROOT`

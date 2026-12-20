@@ -432,10 +432,18 @@ class ExplorerSuite extends munit.FunSuite:
     assertEquals(run(bottom, Msg.Viewport(20, 80))._1.scroll, 8)
   }
 
-  test("in the panel, / n N and [ ] work as in the tree, and give the focus back to it") {
+  test("in the panel, / n N search the tree and give the focus back to it") {
     val (inPanel, _) = run(atEvents, press(Key.NextTab)*)
     val (searching, _) = run(inPanel, press(Key.Char('/'), Key.Char('c'))*)
     assertEquals((searching.focus, searching.selected), (Focus.Tree, clicks))
+  }
+
+  test("the README's keys: Tab, ] and ↓ scroll the next tab, Esc goes back to the tree and quits nothing") {
+    assert(onFile.panel.tabs.size > 1)
+    val (inPanel, _) = run(onFile, press(Key.NextTab, Key.Char(']'), Key.Down)*)
+    assertEquals((inPanel.focus, inPanel.selected, inPanel.currentTab), (Focus.Panel, onFile.selected, 1))
+    val (back, _) = run(inPanel, press(Key.Escape, Key.Escape)*)
+    assertEquals((back.focus, back.running, back.selected), (Focus.Tree, true, onFile.selected))
   }
 
   test("a panel is built once for what it reads: another load answering, or a scroll, keeps it") {
@@ -455,12 +463,12 @@ class ExplorerSuite extends munit.FunSuite:
 
   // -- keys as typed -----------------------------------------------------------
 
-  test("letters do what vi and less have them do: j k h l move, q and Esc quit, Enter opens like →") {
+  test("letters do what vi and less have them do: j k h l move, q quits, Enter opens like →") {
     assertEquals(run(atEvents, press(Key.Char('j'))*)._1.selected, clicks)
     assertEquals(run(atEvents, press(Key.Char('j'), Key.Char('k'))*)._1.selected, events)
     assertEquals(run(atEvents, press(Key.Char('h'))*)._1.expanded(events), false)
     assertEquals(run(atEvents, press(Key.Char('q'))*)._1.running, false)
-    assertEquals(run(atEvents, press(Key.Escape)*)._1.running, false)
+    assertEquals(run(atEvents, press(Key.Escape)*)._1, atEvents)
     assertEquals(run(atEvents, press(Key.Down, Key.Enter)*), run(atEvents, press(Key.Down, Key.Right)*))
     assertEquals(run(atEvents, press(Key.Char('x'))*)._1, atEvents)
   }

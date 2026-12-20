@@ -191,7 +191,7 @@ object Explorer:
               .fold((state, Nil))(select(state, _))
           case None => (state, Nil)
       case Key.Enter => pressed(state, Key.Right)
-      case Key.Escape => pressed(state, Key.Quit)
+      case Key.Escape => (state, Nil) // quitting is `q`: Esc gives the panel back, and must not quit one press later
       case Key.Backspace => (state, Nil)
       case Key.Up => moveTo(at - 1)
       case Key.Down => moveTo(at + 1)
@@ -243,8 +243,9 @@ object Explorer:
     'ї' -> ']'
   )
 
-  /** With the panel in focus the arrows scroll it and switch its tabs; Tab and Esc give the
-    * focus back to the tree. The selection stays where it is.
+  /** With the panel in focus the arrows scroll it, and they and `[` `]` switch its tabs; Tab and
+    * Esc give the focus back to the tree. The selection stays where it is; a search goes to the
+    * tree.
     */
   private def inPanel(state: Explorer, key: Key): (Explorer, List[Cmd]) = key match
     case Key.Up | Key.Down | Key.PageUp | Key.PageDown | Key.Home | Key.End => (scrolled(state, key), Nil)
@@ -257,7 +258,8 @@ object Explorer:
       letters.get(letter) match
         case Some(meant) => inPanel(state, meant)
         case None if letter == 'r' => reload(state)
-        case None if "/nN[]".contains(letter) => pressed(state.copy(focus = Focus.Tree), key)
+        case None if letter == '[' || letter == ']' => (switchTab(state, if letter == ']' then 1 else -1), Nil)
+        case None if "/nN".contains(letter) => pressed(state.copy(focus = Focus.Tree), key)
         case None => (state, Nil)
     case Key.Enter | Key.Backspace => (state, Nil)
 

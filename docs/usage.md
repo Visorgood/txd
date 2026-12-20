@@ -5,7 +5,7 @@
 - [The catalogs file](#the-catalogs-file)
 - [Credentials](#credentials)
 - [explore](#explore)
-- [Commands](#commands)
+- [Other commands](#other-commands)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Limits](#limits)
 
@@ -17,8 +17,8 @@ txd demo --at ~/txd-demo     # kept somewhere else
 txd explore -c demo          # every command takes -c demo
 ```
 
-One table, `lake.pageviews`: three months of web events in about 3 000 real Parquet files – a
-partition spec changed on day 30, a column added, position and equality deletes, a compaction,
+One table, `lake.pageviews`: three months of web events, up to yesterday, in about 3 000 real
+Parquet files, each commit dated as a stream would have made it – a partition spec changed on day 30, a column added, position and equality deletes, a compaction,
 tags, statistics and orphan files. Made on this machine the first time, in under a minute and
 about 43 MB, under `~/.cache/txd/demo` (or `$XDG_CACHE_HOME/txd/demo`). It is made, not downloaded,
 because an Iceberg table names its files by absolute paths.
@@ -155,16 +155,16 @@ Not yet: remote signing.
 
 A tree on the left, the selected node on the right, in tabs.
 
-![A partition of lake.pageviews, its 240 small files and the delete file that applies to them](images/partition.png)
+![A partition of lake.pageviews – a day, then a country – its 12 small files and the position delete file that applies to three of them](images/partition.png)
 
 | Under a table | What it shows |
 |---|---|
-| `health` | every check against what the table declares, in seven tabs ([health](health.md)) |
+| `health` | every check against what the table declares, in seven tabs ([diagnostics](diagnostics.md#health)) |
 | the table | format version, location, partitioning, sort order, refs, totals; schema and properties |
 | `metadata` | earlier `metadata.json` files, schemas with what changed, specs, sort orders, statistics files |
 | `snapshots` | every snapshot: its summary, the files it added and removed, its manifests |
 | `manifests` | the current manifests, their partition summaries and entries |
-| `partitions` | files, records, bytes and deletes per partition; which delete applies to which file |
+| `partitions` | a field at a time – a day, then its countries – each with files, records, bytes and deletes; under each spec once files are under two; which delete applies to which file |
 | a data file | its manifest record and metrics, its deletes, its footer; **Check** – the table's record and the footer side by side |
 | below a Parquet file | row groups, column chunks – codec, encodings, statistics, dictionary, bloom filter – and pages from the page index |
 | below an ORC file | stripes, columns, streams, the row index |
@@ -183,7 +183,7 @@ A tree on the left, the selected node on the right, in tabs.
 | Page Up, Page Down | scroll the panel |
 | `/` and text, `n`, `N` | find a row by name, the next, the previous |
 | `r` | read again; on a table, load it again |
-| `q`, Esc, Ctrl-C | quit |
+| `q`, Ctrl-C | quit |
 
 | In the panel | Does |
 |---|---|
@@ -194,9 +194,10 @@ A tree on the left, the selected node on the right, in tabs.
 
 The letters work in a Cyrillic layout too: `й` quits, `к` reloads.
 
-## Commands
+## Other commands
 
-`ls`, `describe`, `snapshots` and `refs` print what `explore` shows:
+`txd demo` and `txd explore` are the tool. Four more print what `explore` shows, for a quick look –
+`ls`, `describe`, `snapshots`, `refs` – and may change:
 
 ```bash
 txd ls -c lake                        # namespaces and tables at the top
@@ -206,7 +207,7 @@ txd snapshots -c lake prod.events.clicks -n 5
 txd refs /tmp/wh/staging/pageviews
 ```
 
-`-n` keeps that many rows (10 by default, `0` for all). `txd <command> --help` lists the flags.
+`-n` keeps that many rows (10 by default, `0` for all). `txd <command> --help`, or `-h`, lists the flags.
 
 ## When something goes wrong
 

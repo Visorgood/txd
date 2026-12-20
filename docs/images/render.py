@@ -3,8 +3,8 @@
 
 """Renders a capture of `explore` into a screenshot for the docs: a terminal window, PNG, 2x.
 
-The screenshots in this directory were made this way, over the warehouse the tests build
-(docs/usage.md, "Something to try it on"):
+The screenshots in this directory were made this way, over the warehouse the tests build, with
+`Lake` at 20 000 files in it (AGENTS.md, "Tables to try things on"):
 
     LANG=C.UTF-8 tmux -u new-session -d -s s -x 150 -y 32 "txd explore /tmp/wh"
     tmux send-keys -t s Down Right …            # walk to the node, as a user would

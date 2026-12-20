@@ -4,6 +4,9 @@ Copyright 2026 Viacheslav Inozemtsev
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 https://github.com/Visorgood/txd
 
-Its release archives also carry a Java runtime, made from an OpenJDK build (Eclipse Temurin):
+Its release archives carry the libraries it is built on, each under its own licence: they are
+listed in THIRD-PARTY-LICENSES.md, and the texts of those that are not Apache 2.0 are in licenses/.
+
+They also carry a Java runtime, made from an OpenJDK build (Eclipse Temurin):
 the GNU General Public License, version 2, with the Classpath Exception. Its licences and notices
 are in jre/legal/.

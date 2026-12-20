@@ -231,13 +231,13 @@ object Cli:
       name = Txd.ProgramName,
       header = "Interactively explore and diagnose lakehouse tables in the terminal. Apache Iceberg, so far."
     )(
-      Opts.flag("version", "Print the version.").as(Request.Version) orElse
-        (ls orElse describe orElse snapshots orElse refs orElse explore).map(Request.Run(_)) orElse
-        demo
+      Opts.flag("version", "Print the version.").as(Request.Version) orElse demo orElse
+        (explore orElse ls orElse describe orElse snapshots orElse refs).map(Request.Run(_))
     )
 
   /** With no arguments at all, the help: what someone typing `txd` to see what it is wants, rather
-    * than an error about the command they did not give.
+    * than an error about the command they did not give. `-h` is `--help`, as most tools have it.
     */
   def parse(args: List[String]): Either[Help, Request] =
-    if args.isEmpty then Left(Help.fromCommand(command)) else command.parse(args, sys.env)
+    if args.isEmpty then Left(Help.fromCommand(command))
+    else command.parse(args.map(arg => if arg == "-h" then "--help" else arg), sys.env)

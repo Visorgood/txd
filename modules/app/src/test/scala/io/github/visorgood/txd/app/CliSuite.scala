@@ -116,9 +116,16 @@ class CliSuite extends munit.FunSuite:
     assert(help.errors.nonEmpty, help.toString)
   }
 
-  test("--help is not an error, so it must not exit non-zero") {
-    val help = parse(List("--help")).left.getOrElse(fail("expected help"))
-    assert(help.errors.isEmpty, help.toString)
+  test("--help is not an error, so it must not exit non-zero; -h is the same") {
+    for args <- List(List("--help"), List("-h"), List("explore", "-h")) do
+      val help = parse(args).left.getOrElse(fail(s"expected help: ${args.mkString(" ")}"))
+      assert(help.errors.isEmpty, help.toString)
+  }
+
+  test("the help lists demo and explore first") {
+    val help = parse(List("--help")).left.getOrElse(fail("expected help")).toString
+    val commands = List("demo", "explore", "ls", "describe").map(name => help.indexOf(s"\n    $name"))
+    assert(commands.forall(_ >= 0) && commands == commands.sorted, help)
   }
 
   test("ls takes an optional namespace and a limit") {

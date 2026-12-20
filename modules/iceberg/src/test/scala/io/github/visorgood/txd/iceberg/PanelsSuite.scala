@@ -43,21 +43,31 @@ class PanelsSuite extends munit.FunSuite:
       case Section.Prose(lines) => lines.flatMap(line => line.lead ::: line.text)
     }
 
-  test("the partitions panel sums the files and lists each partition with its spec, since the table has two") {
+  test("the partitions panel sums the files and lists the specs, since the table has files under two") {
     val lines = text(IcebergPanels.partitions(files.index), "")
     assert(lines.exists(_.matches("  partitions +3")), lines.mkString("\n"))
     assert(lines.exists(_.matches("  records +1 300")), lines.mkString("\n"))
     assert(lines.exists(_.matches("  delete files +1 pos, 1 eq")), lines.mkString("\n"))
-    val header = lines.indexWhere(_.trim.startsWith("PARTITION "))
-    assert(lines(header).contains("SPEC"), lines(header))
+    val header = lines.indexWhere(_.trim.startsWith("SPEC "))
+    assert(header >= 0, lines.mkString("\n"))
+    assert(lines(header).contains("PARTITIONS"), lines(header))
     assertEquals(
-      lines.drop(header + 1).map(_.trim.split(" +").take(2).toList),
-      List(
-        List("country=DE", "0"),
-        List("country=US", "0"),
-        List("country=US/event_ts_day=2026-09-07", "1")
-      )
+      lines.drop(header + 1).map(_.trim.split(" +").take(3).toList),
+      List(List("spec", "0", "2"), List("spec", "1", "1"))
     )
+  }
+
+  test("a spec's panel lists its first field's values; a level below, the next field's") {
+    val spec = text(IcebergPanels.level(files.index, PartitionPrefix(0, Vector.empty)), "")
+    val header = spec.indexWhere(_.trim.startsWith("COUNTRY "))
+    assert(header >= 0, spec.mkString("\n"))
+    assertEquals(spec.drop(header + 1).map(_.trim.split(" +").head), List("DE", "US"))
+    val us = text(IcebergPanels.level(files.index, PartitionPrefix(1, Vector("US"))), "")
+    assert(us.exists(_.matches("  country +US +identity\\(country\\)")), us.mkString("\n"))
+    assert(us.exists(_.matches("  partitions +1")), us.mkString("\n"))
+    val days = us.indexWhere(_.trim.startsWith("EVENT_TS_DAY "))
+    assert(days >= 0 && !us(days).contains("PARTITIONS"), us.mkString("\n"))
+    assertEquals(us.drop(days + 1).map(_.trim.split(" +").head), List("2026-09-07"))
   }
 
   test("a partition lists its files with what each one is, and how many deletes touch it") {

@@ -38,6 +38,8 @@ class Txd < Formula
   def install
     libexec.install "bin", "lib", "jre"
     rm libexec/"bin/txd.bat"
+    # LICENSE and NOTICE Homebrew keeps on its own; the libraries' licences go beside them.
+    prefix.install "THIRD-PARTY-LICENSES.md", "licenses"
     # The launcher finds jre/ beside its own directory, and prefers it to any JAVA_HOME.
     bin.write_exec_script libexec/"bin/txd"
   end

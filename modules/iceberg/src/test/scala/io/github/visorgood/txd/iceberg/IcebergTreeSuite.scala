@@ -128,6 +128,9 @@ class IcebergTreeSuite extends munit.FunSuite:
   private val deMetrics = metricsOf(dePath)
 
   private val partitions = IcebergNode.Partitions(table)
+  private def spec(id: Int) = IcebergNode.SpecPartitions(table, id)
+  private def level(specId: Int, values: Any*) =
+    IcebergNode.PartitionLevel(table, PartitionPrefix(specId, values.toVector))
   private def partition(key: PartitionKey) = IcebergNode.Partition(table, key)
   private def at(path: String) = IcebergNode.ContentFile(table, de, path)
 
@@ -141,7 +144,7 @@ class IcebergTreeSuite extends munit.FunSuite:
       .updated(deMetrics, Loadable.Loaded(List(idMetrics)))
       .updated(metricsOf(eqPath), Loadable.Loaded(Nil))
       .updated(metricsOf(dvPath), Loadable.Loaded(Nil))
-    Explorer(root, loads, Set(root, partitions, partition(de)), partitions, None, 0, running = true)
+    Explorer(root, loads, Set(root, partitions, spec(0), partition(de)), partitions, None, 0, running = true)
 
   private def select(node: Node, from: Explorer = opened): (Explorer, List[Cmd]) =
     val rows = from.rows.map(_.node)
@@ -218,8 +221,41 @@ class IcebergTreeSuite extends munit.FunSuite:
     assertEquals(snapshot.needs(loads), List(IcebergSource.Snapshot(table, 7)))
   }
 
-  test("partitions are listed by spec, then by value, each once however many files it has") {
-    assertEquals(opened.children(partitions), List(partition(de), partition(us)))
+  test("partitions open a field at a time, under each spec once files are under two") {
+    assertEquals(opened.children(partitions), List(spec(0), spec(1)))
+    assertEquals(opened.children(spec(0)), List(partition(de)))
+    assertEquals(opened.children(spec(1)), List(level(1, "US")))
+    assertEquals(opened.children(level(1, "US")), List(partition(us)))
+    assertEquals(opened.label(spec(1)), "spec 1")
+    assertEquals(opened.hint(spec(1)), Some("identity(country), day(event_ts)"))
+    assertEquals(opened.label(level(1, "US")), "country=US")
+    assertEquals(opened.title(level(1, "US")), "staging.pageviews · country=US")
+    assertEquals(opened.feeds(level(1, "US")), Some(IcebergSource.Partitions(table)))
+  }
+
+  test("under one spec, the first field's values are the partitions' first level, each once") {
+    def day(country: String, date: String, days: Int) =
+      val key = PartitionKey(1, PartitionTuple(Vector[Any](country, days)))
+      PartitionSummary(
+        key,
+        List(
+          PartitionValue("country", "identity", "country", country),
+          PartitionValue("event_ts_day", "day", "event_ts", date)
+        ),
+        PartitionTotals.empty.copy(dataFiles = 2, recordCount = 10, dataSizeInBytes = 100)
+      )
+    val keys = Vector(day("DE", "2026-09-07", 20703), day("DE", "2026-09-08", 20704), day("US", "2026-09-07", 20703))
+    val one = index.copy(partitions = keys, deletesOf = Map.empty)
+    val loads = Loads.empty.updated(IcebergSource.Partitions(table), Loadable.Loaded(one))
+    val state = opened.copy(loads = loads)
+    assertEquals(state.children(partitions), List(level(1, "DE"), level(1, "US")))
+    assertEquals(state.children(level(1, "DE")), keys.take(2).toList.map(p => partition(p.key)))
+    assertEquals(
+      one.within(PartitionPrefix(1, Vector("DE"))),
+      (2, PartitionTotals.empty.copy(dataFiles = 4, recordCount = 20, dataSizeInBytes = 200))
+    )
+    assertEquals(state.label(partition(keys(1).key)), "event_ts_day=2026-09-08")
+    assertEquals(state.title(partition(keys(1).key)), "staging.pageviews · country=DE/event_ts_day=2026-09-08")
   }
 
   test("a partition lists its files as its read hands them over, once they are read") {
@@ -230,7 +266,8 @@ class IcebergTreeSuite extends munit.FunSuite:
 
   test("a partition's files are read when it is selected, with the values the index keeps for it") {
     // On the way down, past DE's files, each asked its format for its footer.
-    val (_, cmds) = select(partition(us))
+    val usOpen = opened.copy(expanded = opened.expanded ++ Set(spec(1), level(1, "US")))
+    val (_, cmds) = select(partition(us), usOpen)
     assertEquals(cmds.last, Cmd.Load(IcebergSource.Partition(table, us)))
   }
 
@@ -250,13 +287,11 @@ class IcebergTreeSuite extends munit.FunSuite:
     assertEquals(lines(Panel("", gone.tabs(opened.loads)), 0), List("no longer a live file of the current snapshot"))
   }
 
-  test("a partition is labelled by its values, unescaped, with the spec once the table has two") {
-    assertEquals(opened.label(partition(us)), "country=US/event_ts_day=2026-09-07")
+  test("a partition is labelled by its last value, and titled by all of them, unescaped") {
+    assertEquals(opened.label(partition(us)), "event_ts_day=2026-09-07")
     assertEquals(opened.title(partition(us)), "staging.pageviews · country=US/event_ts_day=2026-09-07")
-    assertEquals(opened.hint(partition(us)), Some("spec 1"))
-    val single = index.copy(partitions = index.partitions.filter(_.key == de))
-    val one = opened.copy(loads = Loads.empty.updated(IcebergSource.Partitions(table), Loadable.Loaded(single)))
-    assertEquals(one.hint(partition(de)), None)
+    assertEquals(opened.label(partition(de)), "country=DE")
+    assertEquals(opened.hint(partition(us)), None)
   }
 
   test("a delete file is tagged in the tree with its kind, and coloured as one") {

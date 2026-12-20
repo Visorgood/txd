@@ -8,6 +8,8 @@ import io.github.visorgood.txd.{SizeBands, SizeSketch, Threshold}
 import java.time.{Duration, Instant}
 import java.util.Locale
 
+import scala.collection.mutable
+
 // Iceberg's own model (docs/architecture.md, decision 1): the values its reads produce, in its
 // own vocabulary. Nothing outside this module sees them.
 
@@ -384,7 +386,49 @@ final case class PartitionIndex(
       .toMap
 
   /** More than one spec has live files, so a partition's path alone does not say which. */
-  lazy val isEvolved: Boolean = partitions.map(_.key.specId).distinct.size > 1
+  lazy val isEvolved: Boolean = specsWithFiles.size > 1
+
+  /** The specs that have live files, in the partitions' order. */
+  lazy val specsWithFiles: Vector[Int] = partitions.map(_.key.specId).distinct
+
+  /** The partitions one field at a time: below a spec and the values of its first fields, the
+    * next field's values, each with what its partitions add up to, in the partitions' order.
+    * A spec of one field has its partitions right below it; an unpartitioned spec has none.
+    */
+  lazy val levels: Map[PartitionPrefix, Vector[PartitionGroup]] =
+    val below = mutable.LinkedHashMap.empty[PartitionPrefix, mutable.LinkedHashMap[PartitionPrefix, PartitionGroup]]
+    for
+      partition <- partitions
+      depth <- 1 to partition.values.size
+    do
+      val values = partition.key.tuple.values
+      val parent = PartitionPrefix(partition.key.specId, values.take(depth - 1))
+      val at = PartitionPrefix(partition.key.specId, values.take(depth))
+      val complete = depth == partition.values.size
+      val groups = below.getOrElseUpdate(parent, mutable.LinkedHashMap.empty)
+      val group = groups.getOrElse(
+        at,
+        PartitionGroup(at, partition.values(depth - 1), 0, PartitionTotals.empty, Option.when(complete)(partition.key))
+      )
+      groups(at) = group.copy(partitions = group.partitions + 1, totals = group.totals |+| partition.totals)
+    below.view.mapValues(_.values.toVector).toMap
+
+  /** Every group by its prefix: what the tree labels a level with. */
+  lazy val groupAt: Map[PartitionPrefix, PartitionGroup] =
+    levels.valuesIterator.flatten.map(group => group.prefix -> group).toMap
+
+  /** `event_ts_day=2026-09-07/country=US`: the values a prefix fixes. */
+  def path(prefix: PartitionPrefix): String =
+    (1 to prefix.values.size)
+      .flatMap(n => groupAt.get(PartitionPrefix(prefix.specId, prefix.values.take(n))))
+      .map(group => s"${group.value.field}=${group.value.value}")
+      .mkString("/")
+
+  /** How many partitions are below a prefix, and what they add up to: its groups combined. */
+  def within(prefix: PartitionPrefix): (Int, PartitionTotals) =
+    levels.getOrElse(prefix, Vector.empty).foldLeft((0, PartitionTotals.empty)) { case ((n, sum), group) =>
+      (n + group.partitions, sum |+| group.totals)
+    }
 
   /** The whole table, summed the way each partition is: one fold of the partitions' totals. */
   lazy val total: PartitionSummary =
@@ -393,6 +437,23 @@ final case class PartitionIndex(
       Nil,
       partitions.foldLeft(PartitionTotals.empty)(_ |+| _.totals)
     )
+
+/** Where in a spec's partitions: the spec, and the values of its first fields as Iceberg stores
+  * them. No values is the whole spec; all of them, one partition.
+  */
+final case class PartitionPrefix(specId: Int, values: Vector[Any])
+
+/** The partitions that share a prefix: `event_ts_day=2026-09-07` under spec 1, say, with what
+  * they add up to. `value` is the prefix's last field, as shown; `key` is set when the prefix is
+  * a whole partition.
+  */
+final case class PartitionGroup(
+    prefix: PartitionPrefix,
+    value: PartitionValue,
+    partitions: Int,
+    totals: PartitionTotals,
+    key: Option[PartitionKey]
+)
 
 /** One partition's live files, read when it is opened: data files first, then delete files,
   * each by path. Without column metrics – those are read per manifest, for a file opened.

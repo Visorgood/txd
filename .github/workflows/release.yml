@@ -1,4 +1,4 @@
-# A tag `v<version>` is a release (docs/releasing.md): the tests, an archive per platform with its
+# A tag `v<version>` is a release (AGENTS.md, Releasing): the tests, an archive per platform with its
 # own Java runtime, the release on GitHub with all four, the formula in Visorgood/homebrew-tap,
 # and an install from it on every platform, to prove the formula.
 name: Release

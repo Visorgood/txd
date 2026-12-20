@@ -175,6 +175,20 @@ sealed trait IcebergNode extends Node:
   /** Where a partition's files come from: its key says all that is needed to find them. */
   protected def filesOf(key: PartitionKey): IcebergSource.Partition = IcebergSource.Partition(table, key)
 
+  /** What is below a prefix: the next field's values, a whole partition as its own node – or an
+    * unpartitioned spec's one partition.
+    */
+  protected def below(index: PartitionIndex, prefix: PartitionPrefix): List[Node] =
+    index.levels.get(prefix) match
+      case Some(groups) =>
+        groups.toList.map(group =>
+          group.key.fold[Node](IcebergNode.PartitionLevel(table, group.prefix))(IcebergNode.Partition(table, _))
+        )
+      case None =>
+        index.partitions.toList
+          .filter(p => p.key.specId == prefix.specId && p.key.isUnpartitioned)
+          .map(p => IcebergNode.Partition(table, p.key))
+
 object IcebergNode:
 
   /** The table: its description, and the ways down, in the order Iceberg's layers stack –
@@ -205,8 +219,9 @@ object IcebergNode:
     def needs(loads: Loads): List[Source[?]] = List(facts, index)
     def tabs(loads: Loads): List[Tab] = HealthTabs.tabs(table.name, loads(facts), loads(index))
 
-  /** The current snapshot's partitions, as Iceberg's `partitions` table sums them. Their files
-    * are read one partition at a time, when it is selected (decision 6).
+  /** The current snapshot's partitions, as Iceberg's `partitions` table sums them, a field at a
+    * time: a day, then the countries of that day. Under each spec first, once files are under
+    * two. Their files are read one partition at a time, when it is selected (decision 6).
     */
   final case class Partitions(table: IcebergTable) extends IcebergNode:
     def label(loads: Loads): String = "partitions"
@@ -217,21 +232,59 @@ object IcebergNode:
     override def isExpandable(loads: Loads): Boolean = true
 
     override def children(loads: Loads): List[Node] =
-      loadedIndex(loads).fold(Nil)(_.partitions.toList.map(partition => Partition(table, partition.key)))
+      loadedIndex(loads).fold(Nil) { found =>
+        if found.isEvolved then found.specsWithFiles.toList.map(SpecPartitions(table, _))
+        else found.specsWithFiles.headOption.fold(Nil)(spec => below(found, PartitionPrefix(spec, Vector.empty)))
+      }
 
     def tabs(loads: Loads): List[Tab] = Panels.from(loads, index)(IcebergPanels.partitions)
 
+  /** One spec's partitions, once the table has files under two: the same values under two specs
+    * are two partitions.
+    */
+  final case class SpecPartitions(table: IcebergTable, specId: Int) extends IcebergNode:
+    private def prefix = PartitionPrefix(specId, Vector.empty)
+
+    def label(loads: Loads): String = s"spec ${specId.toString}"
+    def title(loads: Loads): String = s"${table.name} · partitions of spec ${specId.toString}"
+    override def hint(loads: Loads): Option[String] = loadedIndex(loads).flatMap(_.specs.get(specId))
+    override def tone(loads: Loads): Tone = Tone.Heading
+    def needs(loads: Loads): List[Source[?]] = List(index)
+    override def feeds(loads: Loads): Option[Source[?]] = Some(index)
+    override def isExpandable(loads: Loads): Boolean = true
+    override def children(loads: Loads): List[Node] = loadedIndex(loads).fold(Nil)(below(_, prefix))
+    def tabs(loads: Loads): List[Tab] = Panels.from(loads, index)(IcebergPanels.level(_, prefix))
+
+  /** The partitions that share their first values: `event_ts_day=2026-09-07`, and below it that
+    * day's countries.
+    */
+  final case class PartitionLevel(table: IcebergTable, prefix: PartitionPrefix) extends IcebergNode:
+    private def group(loads: Loads): Option[PartitionGroup] = loadedIndex(loads).flatMap(_.groupAt.get(prefix))
+
+    def label(loads: Loads): String = group(loads).fold("…")(g => s"${g.value.field}=${g.value.value}")
+
+    def title(loads: Loads): String =
+      val path = loadedIndex(loads).fold("…")(_.path(prefix))
+      s"${table.name} · $path"
+
+    override def tone(loads: Loads): Tone = Tone.Heading
+    def needs(loads: Loads): List[Source[?]] = List(index)
+    override def feeds(loads: Loads): Option[Source[?]] = Some(index)
+    override def isExpandable(loads: Loads): Boolean = true
+    override def children(loads: Loads): List[Node] = loadedIndex(loads).fold(Nil)(below(_, prefix))
+    def tabs(loads: Loads): List[Tab] = Panels.from(loads, index)(IcebergPanels.level(_, prefix))
+
   final case class Partition(table: IcebergTable, key: PartitionKey) extends IcebergNode:
 
-    /** `country=US/event_ts_day=2026-09-07`, once the index has spelled the values out. */
+    /** Its last value – `country=US` below `event_ts_day=2026-09-07` – once the index has spelled
+      * the values out.
+      */
     def label(loads: Loads): String =
-      if key.isUnpartitioned then "unpartitioned" else summary(loads, key).fold("…")(_.label)
+      if key.isUnpartitioned then "unpartitioned"
+      else summary(loads, key).flatMap(_.values.lastOption).fold("…")(value => s"${value.field}=${value.value}")
 
-    def title(loads: Loads): String = s"${table.name} · ${label(loads)}"
-
-    /** The spec, once the table has files under two: the same values under two specs are two partitions. */
-    override def hint(loads: Loads): Option[String] =
-      loadedIndex(loads).filter(_.isEvolved).map(_ => s"spec ${key.specId.toString}")
+    def title(loads: Loads): String =
+      s"${table.name} · ${if key.isUnpartitioned then "unpartitioned" else summary(loads, key).fold("…")(_.label)}"
 
     override def tone(loads: Loads): Tone = Tone.Heading
     def needs(loads: Loads): List[Source[?]] = List(index, filesOf(key))

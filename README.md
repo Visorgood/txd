@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/Visorgood/txd)](https://github.com/Visorgood/txd/releases)
 [![License](https://img.shields.io/github/license/Visorgood/txd)](LICENSE)
 
-![txd explore, walked from the catalog to a table and its health – the Summary of every check, then the Data tab – then to a partition, a data file and its Check tab, a row group and a column chunk](docs/images/demo.gif)
+![txd explore, walked from the catalog to a table and its health – the Summary of every check, then the History tab – then through its partitions, a day and then a country, to a data file and its Check tab, a row group and a column chunk](docs/images/demo.gif)
 
 `txd` opens tables in a catalog as a tree you can walk: from the catalog to a table, through the
 table's metadata and history, down to its data files and what is inside them. It reads only what
@@ -26,13 +26,13 @@ file formats and stores are planned behind the same tree ([architecture](docs/ar
   documented default: file sizes against the target and what `rewrite_data_files` would rewrite,
   files outside the sort order or under an old spec, deleted rows, write modes against the
   commits, snapshots past retention, manifests a merge would merge. No score
-  ([health](docs/health.md)).
+  ([diagnostics](docs/diagnostics.md#health)).
 - **The table as Iceberg keeps it** – schema, partition spec and sort order with their history,
   every snapshot's summary, refs, the manifests and their partition summaries.
 - **What a commit changed** – the files a snapshot added and removed: a compaction, an
   overwrite, a delete.
-- **Partitions and files** – files, records, bytes and deletes per partition, and which delete
-  files apply to which data file. The small-file tail is one screen away.
+- **Partitions and files** – partitions opened a field at a time, a day and then its countries,
+  each with its files, records, bytes and deletes; which delete files apply to which data file.
 - **Inside a Parquet file** – row groups; column chunks with their codec, encodings, statistics,
   dictionary and bloom filter; pages from the page index; and the footer checked against what the
   table records about the file.
@@ -41,8 +41,8 @@ file formats and stores are planned behind the same tree ([architecture](docs/ar
   sees.
 - **Storage against metadata** – orphan files in S3 or on disk that nothing names, and files
   named but missing.
-- **Big tables** – a million files explore in a few seconds and a few dozen MiB, because nothing
-  is read until it is selected.
+- **Big tables** – a million files explore in seconds, because nothing is read until it is
+  selected: what stays in memory is a few dozen MiB, though reading takes a few hundred.
 
 ## Install
 
@@ -112,17 +112,18 @@ Other tools look into Iceberg tables from the terminal. What each is built on, w
 
 Where `txd` goes further:
 
-- **Iceberg's reference library.** `txd` reads with Apache Iceberg's Java library; the others
-  with PyIceberg or iceberg-rust, which trail it – neither supports all of format v3 yet. Iceberg's
-  [implementation status](https://iceberg.apache.org/status/) marks ORC data files and Puffin
-  files – statistics, deletion vectors – as Java's alone.
+- **Iceberg's own Java library.** The others read with PyIceberg or iceberg-rust, which trail it:
+  by Iceberg's [implementation status](https://iceberg.apache.org/status/), only Java reads ORC
+  data files and plans with Puffin statistics, and neither of the two writes deletion vectors yet.
+  PyIceberg 0.12 cannot plan a scan that meets an equality delete; `txd` shows which data files
+  each delete applies to.
 - **Health by Iceberg's own rules.** A check fires only against what the table declares, or
   Iceberg's default: what `rewrite_data_files` would rewrite by its planner's rule, what
   `expire_snapshots` would remove, computed by Iceberg and never committed, what a merging
   commit would merge, packed as Iceberg packs. No threshold of its own, no score.
 - **Down to the bytes.** A Parquet file to its page index and bloom filters, an ORC file to its row
   index, each checked against what the table records about it; storage against the metadata.
-- **A million files** explore in a few seconds and a few dozen MiB.
+- **A million files** explore in seconds, keeping a few dozen MiB of them in memory.
 - **One archive with its own Java** – no Python environment to set up, nothing else to install.
 
 `txd` is young too: its first release was on 12 December 2026.
@@ -131,17 +132,17 @@ Where `txd` goes further:
 
 - [Usage](docs/usage.md) – naming a catalog, the catalogs file, credentials, `explore`'s keys, the
   commands, errors.
-- [Health](docs/health.md) – every check: what it measures, against what, the fix.
+- [Diagnostics](docs/diagnostics.md) – the rule every check follows, and each check of a table's
+  health: what it measures, against what, the fix.
 - [Roadmap](docs/roadmap.md) – what comes next.
 
 For the curious: [architecture](docs/architecture.md), [the TUI](docs/tui.md),
-[the model](docs/model.md) of Iceberg's metadata, [diagnostics](docs/diagnostics.md),
-[commands for scripts](docs/cli.md), [releasing](docs/releasing.md).
+[the model](docs/model.md) of Iceberg's metadata.
 
 ## Status
 
-Early: `explore`, `demo`, and four commands that print what `explore` shows – `ls`, `describe`,
-`snapshots`, `refs`. Written in Scala 3.
+Early: `demo` and `explore`. Four more commands print what `explore` shows – `ls`, `describe`,
+`snapshots`, `refs` – and may change. Written in Scala 3.
 
 ## Contributing
 

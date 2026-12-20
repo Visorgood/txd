@@ -154,6 +154,21 @@ lazy val app = (project in file("modules/app"))
     Universal / mappings ++= Seq("LICENSE", "NOTICE").map { name =>
       fileConverter.value.toVirtualFile(((ThisBuild / baseDirectory).value / name).toPath) -> name
     },
+    // And so do the libraries' licences: every jar in lib/ is listed with its licence in
+    // THIRD-PARTY-LICENSES.md, written by sbt-license-report from the resolved dependencies; the
+    // texts of those that are not Apache 2.0 – whose text is LICENSE – are under licenses/, from
+    // packaging/licenses/. The JRE's own are in jre/legal/, put there by jlink.
+    licenseConfigurations := Set("compile", "runtime"),
+    licenseDepExclusions := { case DepModuleInfo("io.github.visorgood", _, _) => true },
+    licenseReportTitle := "THIRD-PARTY-LICENSES",
+    licenseReportTypes := Seq(MarkDown),
+    Universal / mappings ++= {
+      val converter = fileConverter.value
+      val report = dumpLicenseReport.value / "THIRD-PARTY-LICENSES.md"
+      val texts = ((ThisBuild / baseDirectory).value / "packaging" / "licenses").listFiles.toSeq.sortBy(_.getName)
+      (converter.toVirtualFile(report.toPath) -> "THIRD-PARTY-LICENSES.md") +:
+        texts.map(text => converter.toVirtualFile(text.toPath) -> s"licenses/${text.getName}")
+    },
     // Text out as UTF-8 whatever the locale says. With LANG unset – a container, an ssh session –
     // the JDK writes ASCII, and every frame, arrow and dash on screen is a `?`. In the launcher
     // script, not conf/application.ini, which the Homebrew formula does not install.
@@ -171,9 +186,13 @@ lazy val app = (project in file("modules/app"))
       "jdk.naming.dns", "jdk.management"
     ),
     jlinkOptions ++= Seq("--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-6"),
+    // Every argument is txd's: the launcher's own options – `-h`, `-v`, `-d`, `-D…`, `-J…`, `-main` –
+    // would otherwise be taken from anywhere on the command line, so `txd -h` printed the launcher's
+    // help. A `--` first ends its options; JAVA_OPTS still reaches the JVM.
     bashScriptExtraDefines ++= Seq(
       """addJava "-Dstdout.encoding=UTF-8"""",
-      """addJava "-Dstderr.encoding=UTF-8""""
+      """addJava "-Dstderr.encoding=UTF-8"""",
+      """set -- -- "$@""""
     ),
     libraryDependencies ++= Seq(
       // Argument parsing. `decline` (not `decline-effect`) brings only cats-core;
