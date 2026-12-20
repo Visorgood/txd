@@ -11,13 +11,10 @@ import org.apache.iceberg.{
   DeleteFile,
   FileFormat,
   FileMetadata,
-  GenericBlobMetadata,
-  GenericStatisticsFile,
   PartitionData,
   PartitionSpec,
   PartitionStatsHandler,
   Schema,
-  Snapshot,
   SortOrder,
   Table,
   TableProperties
@@ -29,10 +26,8 @@ import org.apache.iceberg.deletes.PositionDelete
 import org.apache.iceberg.expressions.{Expressions, Literal}
 import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.parquet.Parquet as IcebergParquet
-import org.apache.iceberg.puffin.{Blob, Puffin}
 import org.apache.iceberg.types.Types
 
-import java.nio.ByteBuffer
 import java.nio.file.attribute.FileTime
 import java.nio.file.{Files, Path}
 import java.time.{Duration, Instant, OffsetDateTime, ZoneOffset}
@@ -235,37 +230,7 @@ object Warehouse:
     table.newAppend().appendFile(dayFile("2026-09-08")).commit()
     val rolledBack = table.currentSnapshot
     table.manageSnapshots().rollbackTo(kept.snapshotId).commit()
-    List(kept, rolledBack).foreach(addStatistics(table, _))
-
-  /** A Puffin file with one blob of the kind engines write for distinct counts. The sketch is a
-    * stand-in: nothing here reads it, only the metadata that points at it.
-    */
-  private[iceberg] def addStatistics(table: Table, snapshot: Snapshot): Unit =
-    val path = s"${table.location}/metadata/stats-${snapshot.snapshotId}.puffin"
-    val writer = Puffin.write(table.io.newOutputFile(path)).createdBy("txd fixture").build()
-    Using.resource(writer)(
-      _.add(
-        Blob(
-          "apache-datasketches-theta-v1",
-          List(Integer.valueOf(1)).asJava,
-          snapshot.snapshotId,
-          snapshot.sequenceNumber,
-          ByteBuffer.wrap(Array[Byte](1, 2, 3, 4))
-        )
-      )
-    )
-    table
-      .updateStatistics()
-      .setStatistics(
-        GenericStatisticsFile(
-          snapshot.snapshotId,
-          path,
-          writer.fileSize,
-          writer.footerSize,
-          GenericBlobMetadata.from(writer.writtenBlobsMetadata)
-        )
-      )
-      .commit()
+    List(kept, rolledBack).foreach(Lake.addStatistics(table, _, "txd fixture"))
 
   /** What a failed write leaves under a table: files nothing names. Two old enough to call
     * orphans, one too new to tell from a commit still being written.

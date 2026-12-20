@@ -3,24 +3,31 @@
 
 package io.github.visorgood.txd.iceberg
 
+import org.apache.hadoop.conf.Configuration
 import org.apache.iceberg.catalog.{Catalog, Namespace, SupportsNamespaces, TableIdentifier}
 import org.apache.iceberg.data.parquet.GenericParquetWriter
 import org.apache.iceberg.data.{GenericRecord, Record}
 import org.apache.iceberg.deletes.PositionDelete
+import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.parquet.Parquet as IcebergParquet
+import org.apache.iceberg.puffin.{Blob, Puffin}
 import org.apache.iceberg.types.Types
 import org.apache.iceberg.{
   DataFile,
   DataFiles,
+  GenericBlobMetadata,
+  GenericStatisticsFile,
   PartitionSpec,
   PartitionStatsHandler,
   Schema,
+  Snapshot,
   SortOrder,
   StructLike,
   Table,
   TableProperties
 }
 
+import java.nio.ByteBuffer
 import java.nio.file.attribute.FileTime
 import java.nio.file.{Files, Path}
 import java.time.{Duration, Instant, OffsetDateTime, ZoneOffset}
@@ -30,10 +37,10 @@ import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
-/** A table that looks lived in, big enough to explore at scale, with every file real: added to an
-  * existing warehouse, so it is explored through its catalog, next to the fixture's tables.
+/** A table that looks lived in, big enough to explore at scale, with every file real: what
+  * `txd demo` makes, and what the fixture's warehouse gets next to its own tables.
   *
-  * Not a test. Built by hand:
+  * In main, not in tests, for `txd demo`. Also built by hand:
   * {{{
   * sbt "iceberg/Test/runMain io.github.visorgood.txd.iceberg.Lake /tmp/wh 20000"
   * txd explore /tmp/wh
@@ -105,7 +112,7 @@ object Lake:
       case dir :: rest if rest.size <= 1 && rest.forall(_.toIntOption.exists(_ > 0)) =>
         val files = rest.headOption.fold(20_000)(_.toInt)
         val path = Files.createDirectories(Path.of(dir))
-        Using.resource(Warehouse.open(path)) { catalog =>
+        Using.resource(open(path)) { catalog =>
           if catalog.tableExists(id) then
             val shown = path.resolve("lake/pageviews").toString
             System.err.println(s"lake.pageviews is already in ${path.toString}. To build it again:  rm -rf $shown")
@@ -122,6 +129,13 @@ object Lake:
       case _ =>
         System.err.println("usage: Lake <warehouse directory> [files, 20000 by default]")
         sys.exit(1)
+
+  /** A warehouse directory as a Hadoop catalog: namespaces are directories, tables too. */
+  def open(warehouse: Path): HadoopCatalog =
+    val catalog = new HadoopCatalog()
+    catalog.setConf(new Configuration())
+    catalog.initialize("lake", Map("warehouse" -> warehouse.toString).asJava)
+    catalog
 
   /** One data file's place in the story: which file it is, of which day, and for which country
     * once the table is partitioned by one. Its rows follow from these alone.
@@ -163,7 +177,7 @@ object Lake:
       compact(table, early.toMap, pool)
       val stats = PartitionStatsHandler.computeAndWriteStatsFile(table)
       table.updatePartitionStatistics().setPartitionStatistics(stats).commit()
-      Warehouse.addStatistics(table, table.currentSnapshot)
+      addStatistics(table, table.currentSnapshot, "txd demo")
       leaveOrphans(table)
       table
     finally pool.shutdown()
@@ -288,6 +302,36 @@ object Lake:
     days.flatMap(early).foreach((file, _) => rewrite.deleteFile(file))
     rewritten.foreach(rewrite.addFile)
     rewrite.commit()
+
+  /** A Puffin file with one blob of the kind engines write for distinct counts. The sketch is a
+    * stand-in: nothing reads it, only the metadata that points at it.
+    */
+  private[iceberg] def addStatistics(table: Table, snapshot: Snapshot, createdBy: String): Unit =
+    val path = s"${table.location}/metadata/stats-${snapshot.snapshotId}.puffin"
+    val writer = Puffin.write(table.io.newOutputFile(path)).createdBy(createdBy).build()
+    Using.resource(writer)(
+      _.add(
+        Blob(
+          "apache-datasketches-theta-v1",
+          List(Integer.valueOf(1)).asJava,
+          snapshot.snapshotId,
+          snapshot.sequenceNumber,
+          ByteBuffer.wrap(Array[Byte](1, 2, 3, 4))
+        )
+      )
+    )
+    table
+      .updateStatistics()
+      .setStatistics(
+        GenericStatisticsFile(
+          snapshot.snapshotId,
+          path,
+          writer.fileSize,
+          writer.footerSize,
+          GenericBlobMetadata.from(writer.writtenBlobsMetadata)
+        )
+      )
+      .commit()
 
   /** What failed writes leave: two files old enough to be orphans, one too new to tell. */
   private def leaveOrphans(table: Table): Unit =

@@ -46,9 +46,9 @@ lazy val iceberg = (project in file("modules/iceberg"))
       // The shaded client pair is two jars – hadoop-common declares 67 dependencies.
       "org.apache.hadoop"  %  "hadoop-client-api"      % hadoopVersion,
       "org.apache.hadoop"  %  "hadoop-client-runtime"  % hadoopVersion % Runtime,
-      // Real Parquet files for the fixture, written the way Iceberg writes them.
-      "org.apache.iceberg" %  "iceberg-data"           % icebergVersion % Test,
-      "org.apache.iceberg" %  "iceberg-parquet"        % icebergVersion % Test
+      // Real Parquet files for `txd demo` and the fixture, written the way Iceberg writes them.
+      "org.apache.iceberg" %  "iceberg-data"           % icebergVersion,
+      "org.apache.iceberg" %  "iceberg-parquet"        % icebergVersion
     )
   )
 

@@ -24,9 +24,12 @@ enum Target:
     */
   case Named(name: Option[String], overrides: Map[String, String])
 
-/** What the command line asks for: a command to run, or the version. */
+/** What the command line asks for: a command to run, the demo, or the version. */
 enum Request:
   case Run(invocation: Invocation[Target])
+
+  /** `txd demo`: a warehouse of its own to explore, in `at` or where the demo is kept. */
+  case Demo(at: Option[String])
   case Version
 
 /** A parsed command line. Kept separate from running it so parsing can be tested on its own.
@@ -215,13 +218,22 @@ object Cli:
       addressed(None).map((target, _) => Invocation.Explore(target))
     }
 
+  private val demo =
+    Opts.subcommand("demo", "Make a warehouse to try txd on, once, and explore it: no catalog needed.") {
+      Opts
+        .option[String]("at", "Where to keep it (default: txd/demo under ~/.cache).", metavar = "directory")
+        .orNone
+        .map(Request.Demo(_))
+    }
+
   private val command =
     DeclineCommand(
       name = Txd.ProgramName,
       header = "Interactively explore and diagnose lakehouse tables in the terminal. Apache Iceberg, so far."
     )(
       Opts.flag("version", "Print the version.").as(Request.Version) orElse
-        (ls orElse describe orElse snapshots orElse refs orElse explore).map(Request.Run(_))
+        (ls orElse describe orElse snapshots orElse refs orElse explore).map(Request.Run(_)) orElse
+        demo
     )
 
   /** With no arguments at all, the help: what someone typing `txd` to see what it is wants, rather

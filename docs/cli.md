@@ -1,313 +1,55 @@
-# CLI: the commands planned for scripts
+# Commands for scripts
 
-**What works today** – `explore`, `ls`, `describe`, `snapshots` and `refs`, the catalogs file,
-pointing a command at a catalog or a table – **is in [usage.md](usage.md).** This page is the
-command surface planned for when a script needs more than `explore` shows: the design, kept for
-then, not a description of the tool now. The reads below are walked in `explore` instead
-([architecture.md](architecture.md), decision 11, and [tui.md](tui.md)). Output samples show
-shape, not final formatting.
+What works today – `explore`, `demo`, `ls`, `describe`, `snapshots`, `refs` – is in
+[usage](usage.md). This page is the surface planned for when a script needs more than those: a
+plan, not a description of the tool now. Until then the reads grow in `explore`
+([architecture](architecture.md), decision 11).
 
-## Quick start
+## Names
 
-```bash
-txd ls                             # what namespaces exist
-txd ls prod.events                 # what is in one
-txd describe prod.events.clicks    # schema, spec, sort order, size
-txd diagnose prod.events.clicks    # what is wrong with it
-```
-
-## Commands
-
-Commands are named after the Iceberg metadata table or procedure they correspond to, so anything
-with a `=` below can also be reached with SQL.
+A read is named after the Iceberg metadata table it matches, and a write after the Iceberg
+procedure – so each can also be reached with SQL, and there is no second name to learn.
+`snake_case` is canonical, `kebab-case` an alias.
 
 ```
-catalogs                          configured catalogs
-ls [<namespace>]                  one level: namespaces, tables, views  R1
-
-describe   <table>                schema, spec, sort order, size        R2 R3
-properties <table>                table properties                      R2
-
-snapshots  <table>                = tbl.snapshots                       R4
-history    <table>                = tbl.history                         R4
-refs       <table>                = tbl.refs                            R5
-manifests  <table>                = tbl.manifests                       R3
-files      <table>                = tbl.files                           R6
-partitions <table>                = tbl.partitions                      R7
-metadata_log_entries <table>      = tbl.metadata_log_entries            R3
-
-commits    <table>                write pattern over the last N days    R10
-diagnose   <table>                conformance checks                    R9
+ls [<namespace>]                  one level: namespaces, tables, views
+describe   <table>                schema, spec, sort order, size
+snapshots  <table>                = tbl.snapshots
+refs       <table>                = tbl.refs
+manifests  <table>                = tbl.manifests
+files      <table>                = tbl.files
+partitions <table>                = tbl.partitions
+diagnose   <table>                the health checks, for a CI job
 ```
 
-`commits` and `diagnose` are the only two that compute something Iceberg does not store.
+Writes, once reading is trusted: `expire_snapshots`, `rewrite_manifests`,
+`rewrite_data_files`, `remove_orphan_files`, `rollback_to_snapshot`, `fast_forward`, setting
+properties and refs.
 
-`snake_case` is canonical; `kebab-case` works too.
+## Shared rules
 
-## Addressing a table
+- **Every command prints the snapshot it read**, so a result can be reproduced.
+- **`--snapshot`, `--ref`, `--as-of`** choose what to read at; `main` by default.
+- **`-n` trims the output, not the work**, and says how many rows it left out: Iceberg's Java
+  client follows every page of a REST listing before it returns.
+- **Names are printed in full**, so any row pastes into another command; namespaces sort above
+  tables, then by name, whatever order the catalog lists them in.
+- **`describe`, `snapshots` and `refs` print the panels `explore` shows** (decision 7), so a
+  format writes them once.
 
-As today: a location or `-c <name>` – see [usage.md](usage.md#pointing-it-at-a-catalog).
+## Output for machines
 
-## Options
+`--json` (one document) and `--ndjson` (one object per line), each with a `schema_version` and
+the snapshot read. Human output may change between releases; JSON is versioned.
 
-| Option | |
-|---|---|
-| `--catalog <name>` | which configured catalog; otherwise the default |
-| `--warehouse <name>` | which warehouse of a REST catalog; required there |
-| `--type <name>` | which connector, when the location does not say |
-| `-p`, `--property <key=value>` | a property for the catalog's client; repeatable |
-| `--snapshot <id>` · `--ref <name>` · `--as-of <ts>` | what to read at; `main` by default |
-| `--depth metadata\|manifest-lists\|manifests\|data` | how deep to read |
-| `--format human\|json\|ndjson` | `human` by default |
-| `--limit <n>` · `-n` · `--no-color` | default 10; `0` for all |
-
-Every command prints the snapshot id it read, so a result can be reproduced.
-
-`--limit` trims the output, not the work: the rows are fetched and then cut, and a note says how
-many were left out. Bounding the work itself needs the catalog to paginate. `HadoopCatalog`
-cannot; the REST spec can, but Iceberg's Java client follows every page to the end before
-`listTables` returns, so bounding it would mean calling the REST API below the `Catalog`
-interface.
-
-## Output
-
-### `ls`
-
-One level at a time, like `ls` itself – no recursion. Names are printed in full so that any row
-can be pasted straight into another command, and so that a truncated listing stays unambiguous.
-
-```
-$ txd ls prod
-prod.events   namespace
-prod.staging  namespace
-
-$ txd ls prod.events
-prod.events.archive          namespace
-prod.events.clicks           table
-prod.events.impressions      table
-prod.events.clicks_daily     view
-
-$ txd ls prod.events -n 2
-prod.events.archive   namespace
-prod.events.clicks    table
-showing 2 of 4 – raise --limit to see the rest
-```
-
-Namespaces sort above tables, then alphabetically. The order is ours, not the catalog's: a
-filesystem catalog returns directory order, which would change which rows `--limit` keeps
-between runs.
-
-### `describe`
-
-`describe`, `snapshots` and `refs` print the panels `explore` shows – for the table, and for its
-`snapshots` and `refs` nodes: the title, then the sections of every tab in turn
-([architecture.md](architecture.md), decision 7). A format's panels are written once, and a table
-whose format has no `snapshots` says so and points at `describe`.
-
-```
-$ txd describe prod.events.clicks
-prod.events.clicks
-
-TABLE
-  format version  2
-  location        s3://lake/warehouse/events/clicks
-  uuid            4b7c2a10-8f3e-4d2b-9a61-0c5e7d3f1a22
-  last updated    2026-09-06 08:14:22Z
-  partitioned by  day(event_ts), identity(country)
-  sorted by       event_ts asc, user_id asc
-  snapshots       1 204
-  refs            main, backfill, weekly-2026-08
-
-CURRENT SNAPSHOT  8231847263847
-  committed         2026-09-06 08:14:22Z
-  operation         overwrite
-  data files        4 812
-  delete files      127
-  records           1 204 882 113
-  position deletes  4 120
-  equality deletes  17
-  total size        38.4 GiB
-
-SCHEMA  schema-id 3, identifier event_id
-  ID  NAME      TYPE         NULLABILITY  DOC
-   1  event_id  string       required
-   2  user_id   long         required
-   3  event_ts  timestamptz  required
-   7  country   string       optional
-
-PARTITION SPEC  spec-id 1
-  FIELD ID  NAME          TRANSFORM  SOURCE
-      1000  event_ts_day  day        event_ts
-      1001  country       identity   country
-
-SORT ORDER  order-id 2
-  TERM      DIRECTION  NULLS
-  event_ts  asc        nulls last
-  user_id   asc        nulls last
-
-PROPERTIES
-  KEY                                 VALUE
-  gc.enabled                          true
-  history.expire.max-snapshot-age-ms  604800000
-  write.format.default                parquet
-  write.target-file-size-bytes        536870912
-```
-
-`--section schema` narrows it to one block; `--depth` will add what deeper reads find – manifests
-and their sizes – as a section of its own.
-
-Under merge-on-read, `records` still counts the rows a delete removed: Iceberg's `total-records`
-sums the data files, and the removed rows are counted again in `total-position-deletes`. The
-snapshot block therefore shows `position deletes` and `equality deletes` right under `records`,
-and never subtracts them – in a v2 table two position-delete files may delete the same row. For a
-v3 table the `TABLE` block adds `next-row-id`, the counter row lineage numbers new rows from.
-
-### `snapshots`
-
-```
-$ txd snapshots prod.events.clicks --limit 3
-prod.events.clicks · snapshots
-
-SNAPSHOTS  1204, newest first
-  SNAPSHOT ID    PARENT         COMMITTED             OPERATION  REFS  SEQ  DATA FILES     RECORDS  DELETE FILES  DELETES             ENGINE
-  8231847263847  8231847263801  2026-09-06 08:14:22Z  overwrite  main  412         +12  +1 204 882  +3 dv, +1 eq  +4 120 pos, +17 eq  spark 4.1.3
-  8231847263801  8231847263755  2026-09-06 07:14:19Z  delete           411           –           –  +5 dv         +9 310 pos          spark 4.1.3
-  8231847263755  8231847263702  2026-09-06 06:14:20Z  append           410         +11  +1 198 043  –             –                   spark 4.1.3
-showing 3 of 1204 – raise --limit to see the rest
-```
-
-Every count is the commit's own delta from its summary, not a running total. Deletes are split
-by kind and never summed: `pos` counts deleted rows, `eq` counts delete predicates, each of which
-may match any number of rows. In `DELETE FILES`, `dv` is a v3 deletion vector and `pos` a
-position-delete file; the rows a deletion vector removes are counted under `pos` in `DELETES`,
-as Iceberg's own summary counts them.
-
-### `refs`
-
-```
-$ txd refs prod.events.clicks
-prod.events.clicks · refs
-
-REFS
-  NAME            TYPE    SNAPSHOT ID    MIN SNAPSHOTS  MAX SNAPSHOT AGE  MAX REF AGE
-  main            branch  8231847263847              –                 –            –
-  backfill        branch  8231847001122              5               30d          90d
-  weekly-2026-08  tag     8230118273641              –                 –         365d
-```
-
-### `files`
-
-Summarised by default; `--list` prints rows.
-
-```
-$ txd files prod.events.clicks
-
-prod.events.clicks @ snapshot 8231847263847   depth manifests
-
-DATA FILES  4,812 · 38.4 GB
-  size      min 12 KB · p50 3.1 MB · p95 41 MB · max 512 MB
-  target    512 MB   ← write.target-file-size-bytes
-  under read.split.open-file-cost (4 MB)   2,904 files   60%
-  format    parquet 4,812
-
-DELETE FILES  127 · 1.2 GB
-  position 119 · equality 8 · deletion vectors 0
-```
-
-### `partitions`
-
-```
-$ txd partitions prod.events.clicks --top 3
-
-PARTITION                              FILES     RECORDS      SIZE  DELETES  AVG FILE
-event_ts_day=2026-09-06/country=US       412  41,204,882    3.2 GB       12    7.9 MB
-event_ts_day=2026-09-06/country=DE        88   6,102,441    486 MB        0    5.5 MB
-event_ts_day=2026-09-05/country=US       401  40,882,004    3.1 GB        9    7.9 MB
-
-grouped by spec 1 · 1,842 partitions
-12 further partitions under spec 0, written before the spec changed
-```
-
-### `commits`
-
-```
-$ txd commits prod.events.clicks --last 14d
-
-prod.events.clicks · 14 days · 336 commits · depth metadata
-
-PER DAY     2026-09-06  ████████████████████████  24
-            2026-09-05  ████████████████████████  24
-            2026-09-04  ██████████████████        18
-            …
-
-OPERATION   append 312 (93%) · overwrite 22 (7%) · delete 2
-ENGINE      spark-3.5 334 · trino-441 2
-PER COMMIT  +11 files · +1.2M rows · +142 MB          (p50)
-HOUR        68% of commits land 06:00-09:00 UTC
-```
-
-### `diagnose`
-
-```
-$ txd diagnose prod.events.clicks
-
-prod.events.clicks @ snapshot 8231847263847   depth manifests
-
-high    write.target-file-size-bytes
-        p50 3.1 MB against target 512 MB · 2,904 of 4,812 files under
-        read.split.open-file-cost
-        threshold  536870912         ← table-property
-        impact     38.2 GB below target · 2,904 excess file opens
-        remedy     txd rewrite_data_files prod.events.clicks
-        verify     SELECT file_path, file_size_in_bytes
-                     FROM prod.events.clicks.files WHERE content = 0
-
-medium  history.expire.max-snapshot-age-ms   ref main
-        1,204 snapshots, oldest 412 d
-        threshold  604800000 (7 d)   ← table-property
-        impact     210 GB retained beyond declared retention
-        remedy     txd expire_snapshots prod.events.clicks
-        verify     SELECT * FROM prod.events.clicks.snapshots
-
-ok      commit.manifest.min-count-to-merge    41 manifests, threshold 100
-ok      default-sort-order-id                 all files at sort order 2
-n/a     write.delete.target-file-size-bytes   no delete files at this snapshot
-
-2 findings · 1 high · 1 medium · exit 1
-```
-
-Design in [diagnostics.md](diagnostics.md).
-
-## Machine-readable output
-
-`--format json` emits one document, `--format ndjson` one object per line. Both carry
-`schema_version` and the snapshot read, so a downstream job can confirm the table has not moved.
+`diagnose` exits `0` with nothing at the gate, `1` with findings at or above it, `2` when the tool
+failed – the rule is in [diagnostics](diagnostics.md).
 
 ```json
 {"schema_version":1,"table":"prod.events.clicks","snapshot_id":8231847263847,
- "depth":"manifests","findings":[
-   {"property":"write.target-file-size-bytes","severity":"high",
+ "findings":[
+   {"check":"write.target-file-size-bytes",
     "threshold":{"value":536870912,"source":"table-property"},
-    "measurement":{"p50_bytes":3250585,"file_count":4812,"under_open_file_cost":2904},
-    "impact":{"bytes_below_target":41018654720,"excess_file_opens":2904},
-    "remedy":{"command":"rewrite_data_files"}}]}
-```
-
-Exit codes: `0` clean · `1` findings at or above the gate · `2` the tool failed.
-
-Human output may change between releases. JSON is versioned.
-
-## Later
-
-```
-properties set / unset <table>                W3
-refs create / drop <table>                    W1
-fast_forward <table> <from-ref> <to-ref>      W1
-rollback_to_snapshot <table> <snapshot>       W2
-expire_snapshots <table>                      W4
-rewrite_manifests <table>                     W5
-remove_orphan_files <table>                   W6
-rewrite_data_files <table>                    W7
-rewrite_position_delete_files <table>         W8
-diff <table> --from <snap> --to <snap>        R12
+    "what":{"files":4812,"outside":2904},
+    "fix":{"procedure":"rewrite_data_files"}}]}
 ```

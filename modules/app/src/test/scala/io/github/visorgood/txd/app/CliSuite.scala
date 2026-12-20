@@ -13,6 +13,7 @@ class CliSuite extends munit.FunSuite:
     Cli.parse(args).map {
       case Request.Run(invocation) => invocation
       case Request.Version => fail(s"asked for the version: ${args.mkString(" ")}")
+      case Request.Demo(_) => fail(s"asked for the demo: ${args.mkString(" ")}")
     }
 
   test("no arguments at all is the help, not an error") {
@@ -21,6 +22,12 @@ class CliSuite extends munit.FunSuite:
         assertEquals(help.errors, Nil)
         assert(help.toString.contains("Interactively explore"), help.toString)
       case Right(request) => fail(s"expected the help, got ${request.toString}")
+  }
+
+  test("demo needs no catalog; --at says where to keep it") {
+    assertEquals(Cli.parse(List("demo")), Right(Request.Demo(None)))
+    assertEquals(Cli.parse(List("demo", "--at", "/tmp/d")), Right(Request.Demo(Some("/tmp/d"))))
+    assert(Cli.parse(List("demo", "/tmp/wh")).isLeft)
   }
 
   test("--version asks for the version, and a build run from its jar knows it") {

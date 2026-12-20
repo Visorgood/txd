@@ -57,6 +57,19 @@ it and run `bin/txd`.
 
 ## Quick start
 
+To try it with no catalog of your own:
+
+```bash
+txd demo
+```
+
+makes a warehouse on this machine, once – one table, `lake.pageviews`: three months of web events
+in about 3 000 real Parquet files, with a partition spec changed halfway, deletes, a compaction,
+tags and orphan files – and opens it. It is kept under `~/.cache/txd/demo`; `txd demo` opens it
+again, and so does `txd explore -c demo` – every command takes `-c demo`.
+
+On your own tables:
+
 ```bash
 txd explore /path/to/warehouse            # a directory of Iceberg tables
 txd explore s3://bucket/path/to/table     # one table, by its location: no catalog needed
@@ -84,23 +97,51 @@ The arrows move and → opens; Tab moves to the panel and `[` `]` switch its tab
 `q` quits. Credentials, for the catalog and for the files, the other ways to name a catalog and
 the whole tree are in [docs/usage.md](docs/usage.md).
 
+## Next to other tools
+
+Other tools look into Iceberg tables from the terminal. What each is built on, what it does that
+`txd` does not, and when it last released, as of 20 December 2026:
+
+| Tool | Built on | What it has that `txd` has not | Last release |
+|---|---|---|---|
+| [TableSleuth](https://github.com/jamesbconner/TableSleuth) | Python: PyIceberg, PyArrow, DuckDB | Delta Lake; a web UI; data sampling; compaction advice by thresholds of its own. No REST catalog | 0.6.1, Feb 2026 |
+| [iceberg-meta](https://github.com/MandlaSibanda196/iceberg-meta) | Python: PyIceberg | JSON and CSV output; a diff of two snapshots; a health report of its own | 0.2.5, Mar 2026 (all seven releases in two days) |
+| [icepeek](https://github.com/manfredcml/icepeek) | Rust: iceberg-rust | rows, filtered; time travel. Of catalogs, REST only | 0.1.0, Feb 2026 (the only one) |
+| [icefloor](https://github.com/gkoenig/icefloor) | Python: PyIceberg, PyArrow | Azure storage; a Unity Catalog guide | 0.2.0, Oct 2026 |
+| [PyIceberg CLI](https://py.iceberg.apache.org/cli/) | Python: PyIceberg | writes – create, drop, rename, properties; JSON output. No interactive mode, nothing inside a file | 0.12.0, Sep 2026 |
+
+Where `txd` goes further:
+
+- **Iceberg's reference library.** `txd` reads with Apache Iceberg's Java library; the others
+  with PyIceberg or iceberg-rust, which trail it – neither supports all of format v3 yet. Iceberg's
+  [implementation status](https://iceberg.apache.org/status/) marks ORC data files and Puffin
+  files – statistics, deletion vectors – as Java's alone.
+- **Health by Iceberg's own rules.** A check fires only against what the table declares, or
+  Iceberg's default: what `rewrite_data_files` would rewrite by its planner's rule, what
+  `expire_snapshots` would remove, computed by Iceberg and never committed, what a merging
+  commit would merge, packed as Iceberg packs. No threshold of its own, no score.
+- **Down to the bytes.** A Parquet file to its page index and bloom filters, an ORC file to its row
+  index, each checked against what the table records about it; storage against the metadata.
+- **A million files** explore in a few seconds and a few dozen MiB.
+- **One archive with its own Java** – no Python environment to set up, nothing else to install.
+
+`txd` is young too: its first release was on 12 December 2026.
+
 ## Documentation
 
-- [Usage](docs/usage.md) – naming a catalog, the catalogs file, credentials of every kind,
-  `explore`'s tree and keys, the commands, errors.
-- [Roadmap](docs/roadmap.md) – who it is for, the use cases, what is built and what comes next.
+- [Usage](docs/usage.md) – naming a catalog, the catalogs file, credentials, `explore`'s keys, the
+  commands, errors.
+- [Health](docs/health.md) – every check: what it measures, against what, the fix.
+- [Roadmap](docs/roadmap.md) – what comes next.
 
-Design notes, for the curious: [architecture](docs/architecture.md) – catalog, table format, file
-format and storage as axes, and the decisions behind them; [the TUI](docs/tui.md);
-[the model](docs/model.md) of Iceberg's metadata; the planned [`diagnose`](docs/diagnostics.md)
-and [commands for scripts](docs/cli.md); [releasing](docs/releasing.md).
+For the curious: [architecture](docs/architecture.md), [the TUI](docs/tui.md),
+[the model](docs/model.md) of Iceberg's metadata, [diagnostics](docs/diagnostics.md),
+[commands for scripts](docs/cli.md), [releasing](docs/releasing.md).
 
 ## Status
 
-Early: `explore` and four commands that print what it shows – `ls`, `describe`, `snapshots`,
-`refs`. Written in Scala 3 on Apache Iceberg's Java library, the reference implementation – so
-what format v3 adds, such as deletion vectors, is read as it is written. What comes next is in the
-[roadmap](docs/roadmap.md#the-plan).
+Early: `explore`, `demo`, and four commands that print what `explore` shows – `ls`, `describe`,
+`snapshots`, `refs`. Written in Scala 3.
 
 ## Contributing
 

@@ -111,12 +111,17 @@ object Main:
     target match
       case Target.At(ref) => Right(ref)
       case Target.Named(name, overrides) =>
-        for
-          file <- CatalogsFile.load(env)
-          found <- file.toRight(Failure.CatalogNotGiven(name, CatalogsFile.location(env).toString))
-          ref <- found.catalog(name)
-          expanded <- CatalogsFile.expand(ref, env)
-        yield expanded.copy(properties = expanded.properties ++ overrides)
+        CatalogsFile.load(env).flatMap { file =>
+          // `-c demo` is the demo, unless the file has a catalog of its own by that name.
+          if name.contains(Demo.Name) && !file.exists(_.catalogs.contains(Demo.Name)) then
+            Demo.catalog(env).map(ref => ref.copy(properties = ref.properties ++ overrides))
+          else
+            for
+              found <- file.toRight(Failure.CatalogNotGiven(name, CatalogsFile.location(env).toString))
+              ref <- found.catalog(name)
+              expanded <- CatalogsFile.expand(ref, env)
+            yield expanded.copy(properties = expanded.properties ++ overrides)
+        }
 
   /** Runs a command and hands back what went wrong instead of printing it.
     *
@@ -139,6 +144,26 @@ object Main:
   def main(args: Array[String]): Unit =
     Cli.parse(args.toList) match
       case Right(Request.Version) => println(s"${Txd.ProgramName} $version")
+      case Right(Request.Demo(at)) =>
+        val dir = at.fold(Demo.location(sys.env))(java.nio.file.Path.of(_)).toAbsolutePath.normalize
+        val making = () =>
+          println(s"Making a demo warehouse in ${dir.toString}: one table, lake.pageviews, three months of it …")
+        Demo.ensure(dir, making = making) match
+          case Left(problem) =>
+            System.err.println(s"cannot make the demo: $problem")
+            sys.exit(2)
+          case Right(found) =>
+            found match
+              case Demo.Found.Made(seconds) =>
+                val again =
+                  if at.isEmpty then "txd demo, or txd explore -c demo"
+                  else s"txd demo --at ${dir.toString}, or txd explore ${dir.toString}"
+                println(s"Made in $seconds s, and kept: $again opens it again.")
+              case Demo.Found.Kept => ()
+            attempt(Invocation.Explore(Target.At(CatalogRef.at(dir.toString, None)))).left.foreach { failure =>
+              failure.lines.foreach(System.err.println)
+              sys.exit(2)
+            }
       case Right(Request.Run(invocation)) =>
         attempt(invocation).left.foreach { failure =>
           failure.lines.foreach(System.err.println)
