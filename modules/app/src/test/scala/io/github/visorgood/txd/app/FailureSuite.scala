@@ -138,14 +138,19 @@ class FailureSuite extends munit.FunSuite:
       case other => fail(other.toString)
   }
 
-  test("a file the metadata names but storage does not have is missing, not unreadable") {
+  test("a file the metadata names but storage does not have is missing, not unreadable, and named by its path") {
     val failure = Main.failure(new NotFoundException("Failed to open input stream for file: /wh/a.parquet"), describing)
-    assertEquals(failure, Failure.FileMissing("Failed to open input stream for file: /wh/a.parquet"))
+    assertEquals(failure, Failure.FileMissing("/wh/a.parquet"))
+    // A manifest read through Iceberg's Avro reader says it its own way.
+    assertEquals(
+      Main.failure(new NotFoundException("Failed to open file: /wh/m0.avro"), describing),
+      Failure.FileMissing("/wh/m0.avro")
+    )
     assertEquals(
       failure.lines,
       List(
         "error: the table names a file storage does not have",
-        "       Failed to open input stream for file: /wh/a.parquet",
+        "       /wh/a.parquet",
         "       it was deleted outside the table format, or the table was copied without its data"
       )
     )

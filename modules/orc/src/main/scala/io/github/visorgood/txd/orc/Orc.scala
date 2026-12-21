@@ -3,7 +3,7 @@
 
 package io.github.visorgood.txd.orc
 
-import io.github.visorgood.txd.{Failure, FailureException, Render, SeekableInputStream, Storage}
+import io.github.visorgood.txd.{Bounds, Failure, FailureException, Render, SeekableInputStream, Storage}
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.fs.permission.FsPermission
 import org.apache.hadoop.fs.{
@@ -180,14 +180,14 @@ object Orc:
             for
               min <- Option(s.getMinimum)
               max <- Option(s.getMaximum)
-            yield min.toString -> max.toString
+            yield Bounds.decimal(min.bigDecimalValue) -> Bounds.decimal(max.bigDecimalValue)
           case s: DateColumnStatistics => Some(s.getMinimumLocalDate.toString -> s.getMaximumLocalDate.toString)
           case s: TimestampColumnStatistics =>
             def render(at: java.sql.Timestamp) =
               val instant = at.toInstant
               // An instant, in UTC; a timestamp without a zone, as the wall time it is.
-              if t.getCategory == TypeDescription.Category.TIMESTAMP_INSTANT then instant.toString
-              else instant.atOffset(ZoneOffset.UTC).toLocalDateTime.toString
+              if t.getCategory == TypeDescription.Category.TIMESTAMP_INSTANT then Bounds.instant(instant)
+              else Bounds.timestamp(instant.atOffset(ZoneOffset.UTC).toLocalDateTime)
             for
               min <- Option(s.getMinimumUTC)
               max <- Option(s.getMaximumUTC)

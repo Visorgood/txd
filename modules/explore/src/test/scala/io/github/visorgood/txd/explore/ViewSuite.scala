@@ -41,15 +41,16 @@ class ViewSuite extends munit.FunSuite:
   }
 
   test("when a grid is too wide, the widest shrinkable column gives way first, and a path keeps its end") {
-    // 48 columns inside the indent; naturally 33 + 7 + 16 and two gaps make 60, so FILE gives 12.
+    // 48 columns inside the indent; naturally 33 + 7 + 16 and two gaps make 60, so FILE gives 9,
+    // down to the 24 the column that names the row keeps, and NOTE the other 3.
     assertEquals(
       laid(Tab("", List(sizes)), width = 50),
       List(
         "FILES",
         "2 files",
-        "  FILE                   RECORDS  NOTE",
-        "  …DE/00000-0-a.parquet      600  written by spark",
-        "  …US/00001-0-b.parquet   12 000  compacted"
+        "  FILE                      RECORDS  NOTE",
+        "  …ry=DE/00000-0-a.parquet      600  written by s…",
+        "  …ry=US/00001-0-b.parquet   12 000  compacted"
       )
     )
   }
@@ -57,20 +58,37 @@ class ViewSuite extends munit.FunSuite:
   test("columns never shrink below their floor, and numbers never shrink at all") {
     val widths = View.columnWidths(sizes.columns, sizes.rows, width = 10)
     assertEquals(widths(1), "RECORDS".length)
-    assertEquals(widths(0), 8)
+    // The first column names the row: it keeps 24 of its 33.
+    assertEquals(widths(0), 24)
     assertEquals(widths(2), 8)
   }
 
   test("the widest shrinkable column is taken from until it is no longer the widest") {
-    val columns = List(Column("A", shrink = Shrink.KeepStart), Column("B", shrink = Shrink.KeepStart))
-    val rows = List(List(Cell("x" * 30), Cell("y" * 20)))
-    assertEquals(View.columnWidths(columns, rows, width = 42), List(20, 20))
-    assertEquals(View.columnWidths(columns, rows, width = 32), List(15, 15))
+    val columns = List(Column("ID"), Column("A", shrink = Shrink.KeepStart), Column("B", shrink = Shrink.KeepStart))
+    val rows = List(List(Cell("1"), Cell("y" * 20), Cell("x" * 30)))
+    assertEquals(View.columnWidths(columns, rows, width = 46), List(2, 20, 20))
+    assertEquals(View.columnWidths(columns, rows, width = 36), List(2, 15, 15))
+  }
+
+  test("the column that names the row gives up its width last, and optional columns are left out") {
+    val columns = List(
+      Column("REGION", shrink = Shrink.KeepStart),
+      Column("NOTE", shrink = Shrink.KeepStart),
+      Column("VS LARGEST", optional = true),
+      Column("SIZE", Align.Right)
+    )
+    val rows = List(List(Cell("region-00"), Cell("x" * 30), Cell("█" * 10), Cell("26.0 KiB")))
+    assertEquals(View.columnWidths(columns, rows, width = 60), List(9, 27, 10, 8))
+    // At 41 the bars would fit only with NOTE at 8; without them, NOTE keeps 19.
+    assertEquals(View.columnWidths(columns, rows, width = 40), List(9, 19, -1, 8))
+    val lines = laid(Tab("", List(Grid("G", "", columns, rows))), width = 32)
+    assertEquals(lines.drop(1), List("  REGION     NOTE           SIZE", "  region-00  xxxxxxxx…  26.0 KiB"))
   }
 
   test("a cut value says it was cut, at the end it gave up") {
     assertEquals(View.cut("abcdefghij", 6, Shrink.KeepStart), "abcde…")
     assertEquals(View.cut("abcdefghij", 6, Shrink.KeepEnd), "…fghij")
+    assertEquals(View.cut("abcdefghij", 6, Shrink.Middle), "ab…hij")
     assertEquals(View.cut("abcdefghij", 6, Shrink.Never), "abcdefghij")
     assertEquals(View.cut("abc", 6, Shrink.KeepStart), "abc")
   }

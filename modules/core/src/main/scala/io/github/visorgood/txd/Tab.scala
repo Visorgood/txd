@@ -145,9 +145,20 @@ enum Align:
 /** Which end of a value to give up when its column has to shrink.
   *
   * A path keeps its end – the file name is what tells files apart – and anything else keeps its
-  * start. A column that does not shrink is never cut: numbers and ids are useless half-shown.
+  * start; a file name keeps both, since the files of one write share their ends. A column that
+  * does not shrink is never cut: numbers and ids are useless half-shown.
   */
 enum Shrink:
-  case Never, KeepStart, KeepEnd
+  case Never, KeepStart, KeepEnd, Middle
 
-final case class Column(header: String, align: Align = Align.Left, shrink: Shrink = Shrink.Never)
+/** A grid's column. The first names the row, so it gives up its width last: other shrinking
+  * columns go down first, and an `optional` one – bars, a constant – is left out when the grid
+  * still does not fit. `min` keeps another column readable the same way.
+  */
+final case class Column(
+    header: String,
+    align: Align = Align.Left,
+    shrink: Shrink = Shrink.Never,
+    optional: Boolean = false,
+    min: Int = 0
+)

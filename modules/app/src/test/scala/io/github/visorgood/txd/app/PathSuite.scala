@@ -77,15 +77,34 @@ class PathSuite extends munit.FunSuite:
   test("a metadata file opens that version of the table, whatever is newer") {
     val metadata = directoryOf(Warehouse.configured).resolve("metadata")
     val first = metadata.resolve("v1.metadata.json").toString
+    val newest = opened(CatalogRef.at(metadata.getParent.toString)) { table =>
+      assertEquals(table.loaded.snapshots.asScala.size, 2)
+      assertEquals(TableContext(table.loaded).newerMetadata, None)
+      metadataLocation(table.loaded)
+    }
     opened(CatalogRef.at(first)) { table =>
       assertEquals(table.name, "clicks")
       assertEquals(metadataLocation(table.loaded), first)
       assertEquals(table.loaded.currentSnapshot, null)
+      // And it knows it is not the table now: what it says of the table has to say so.
+      assertEquals(TableContext(table.loaded).newerMetadata, Some(newest))
     }
-    opened(CatalogRef.at(metadata.getParent.toString))(table => assertEquals(table.loaded.snapshots.asScala.size, 2))
   }
 
-  test("the version hint names the current version; without one, the highest number is current") {
+  test("opened at an older metadata file, its storage counts the newest's files as named, not as orphans") {
+    val table = directoryOf(Warehouse.parquet)
+    def report(location: String) = opened(CatalogRef.at(location)) { opened =>
+      StorageReads.report(TableContext(opened.loaded), LocalStorage, Instant.now, Duration.ofDays(3))
+    }
+    val now = report(table.toString)
+    val first = report(table.resolve("metadata/v1.metadata.json").toString)
+    assert(now.orphans.nonEmpty)
+    assertEquals(first.orphans.map(_.path), now.orphans.map(_.path))
+    assertEquals(first.recent.map(_.path), now.recent.map(_.path))
+    assertEquals((now.newerMetadata, first.newerMetadata.map(_.split('/').last)), (None, Some("v7.metadata.json")))
+  }
+
+  test("the version hint names the current version, or the versions after it; without one, the highest") {
     val copy = Files.createTempDirectory("txd-path-")
     try
       val source = directoryOf(Warehouse.configured).resolve("metadata")
@@ -99,11 +118,17 @@ class PathSuite extends munit.FunSuite:
         .flatMap(name => IcebergPath.version(name).filter(_ => name.endsWith(".metadata.json")))
         .max
       val table = copy.resolve("clicks").toString
-      opened(CatalogRef.at(table))(t => assert(metadataLocation(t.loaded).endsWith(s"/v$newest.metadata.json")))
+      def current = opened(CatalogRef.at(table))(t => metadataLocation(t.loaded).split('/').last)
+      assertEquals(current, s"v$newest.metadata.json")
+      // A hint written before the last commits is behind: the versions after it are read, as
+      // Iceberg reads them – up to the first one missing, so a stray file past a gap is not.
       Files.writeString(metadata.resolve("version-hint.text"), "1", UTF_8)
-      opened(CatalogRef.at(table))(t => assert(metadataLocation(t.loaded).endsWith("/v1.metadata.json")))
+      assertEquals(current, s"v$newest.metadata.json")
+      val stray = newest + 2
+      Files.copy(metadata.resolve(s"v$newest.metadata.json"), metadata.resolve(s"v$stray.metadata.json"))
+      assertEquals(current, s"v$newest.metadata.json")
       Files.delete(metadata.resolve("version-hint.text"))
-      opened(CatalogRef.at(table))(t => assert(metadataLocation(t.loaded).endsWith(s"/v$newest.metadata.json")))
+      assertEquals(current, s"v$stray.metadata.json")
     finally Warehouse.deleteRecursively(copy)
   }
 

@@ -108,6 +108,12 @@ class IcebergOrcSuite extends munit.FunSuite:
       counts.last.trim.endsWith(s"differs by ${Render.count(Rows.toLong - (Rows - (0 until Rows).count(_ % 7 == 0)))}"),
       counts.mkString("\n")
     )
+    val bounds = check.dropWhile(!_.startsWith("BOUNDS")).drop(3).takeWhile(_.nonEmpty)
+    assertEquals(
+      bounds.map(_.trim.split(" +").toList.last),
+      List("same", "same", "same", "same", "same"),
+      bounds.mkString("\n")
+    )
   }
 
   test("the file opens in the tree as ORC: stripes, then every column, then its row index") {

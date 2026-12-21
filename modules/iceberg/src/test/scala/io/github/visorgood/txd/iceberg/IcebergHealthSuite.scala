@@ -9,7 +9,7 @@ import org.apache.iceberg.catalog.{Namespace as IcebergNamespace, TableIdentifie
 import org.apache.iceberg.hadoop.HadoopCatalog
 import org.apache.iceberg.inmemory.InMemoryCatalog
 import org.apache.iceberg.types.Types
-import org.apache.iceberg.{DataFiles, FileFormat, PartitionSpec, Schema, Table, TableProperties}
+import org.apache.iceberg.{DataFiles, FileFormat, FileMetadata, PartitionSpec, Schema, Table, TableProperties}
 
 import java.nio.file.Path
 import scala.jdk.CollectionConverters.*
@@ -193,13 +193,31 @@ class IcebergHealthSuite extends munit.FunSuite:
     assertEquals(finding.impact, Impact(bytes = Some(1000 * KiB), files = Some(10L)))
   }
 
-  test("files a rewrite cannot bring into the range are no finding: their partitions are smaller than it") {
+  test("files that cannot reach the range are still a finding when rewrite_data_files would merge them") {
+    val finding = found(Some(sizeCheck(sized(List.fill(10)(None -> 10 * KiB))))).head
+    assertEquals(
+      finding.headline,
+      "100.0 % of data files outside 75–180 % of the target, 1.0 MiB, which rewrite_data_files would merge"
+    )
+    assertEquals(
+      finding.what,
+      s"10 of 10 data files, ${Render.bytes(100 * KiB)}, in a table of ${Render.bytes(100 * KiB)}: merged into fewer " +
+        "files, which still cannot reach the range; 10 under read.split.open-file-cost, 4.0 MiB"
+    )
+    assertEquals(finding.where, None)
+    assertEquals(
+      finding.remedy,
+      Some(s"rewrite_data_files would rewrite ≈ 10 files, ${Render.bytes(100 * KiB)}, in 1 partition")
+    )
+  }
+
+  test("files that cannot reach the range, and that rewrite_data_files would not merge, are no finding") {
     sizeCheck(sized(List.fill(3)(None -> 10 * KiB))) match
       case CheckResult.Applicable(_, _, Nil, seen) =>
         assertEquals(
           seen,
           "3 of 3 data files outside 75–180 % of the target, 1.0 MiB, all in a table of 30.0 KiB, " +
-            "too small for any file to reach the range"
+            "too small for any file to reach the range, and none rewrite_data_files would merge"
         )
       case other => fail(other.toString)
     // The fixture's two partitions hold 36 MiB, under 96 MiB; rewrite_data_files would leave them be.
@@ -208,7 +226,7 @@ class IcebergHealthSuite extends munit.FunSuite:
         assertEquals(
           seen,
           "5 of 5 data files outside 75–180 % of the target, 128.0 MiB, all in 2 partitions of less than " +
-            "96.0 MiB, where no file can reach the range"
+            "96.0 MiB, where no file can reach the range, and none rewrite_data_files would merge"
         )
       case other => fail(other.toString)
   }
@@ -283,6 +301,63 @@ class IcebergHealthSuite extends munit.FunSuite:
     )
   }
 
+  test("a planning pass that fails – a manifest missing – fails the checks that wait for it, and no others") {
+    val missing = io.github.visorgood.txd.Failure.FileMissing("/wh/t/metadata/0001-m0.avro")
+    val tabs = HealthTabs.tabs(
+      Warehouse.configured.toString,
+      Some(Loadable.Loaded(facts(Warehouse.configured))),
+      Some(Loadable.Failed(missing))
+    )
+    val summary = View.lines(tabs.head, 160).toList.map(View.plain)
+    val checks = summary.dropWhile(_ != "CHECKS").drop(3).takeWhile(_.nonEmpty).map(_.trim.take(1))
+    assertEquals(checks.count(_ == "✗"), 4, summary.mkString("\n"))
+    assertEquals(checks.size, 8, summary.mkString("\n"))
+    val data = View.lines(tabs.find(_.name == "Data").get, 160).toList.map(View.plain)
+    assert(data.exists(_.contains("/wh/t/metadata/0001-m0.avro")), data.mkString("\n"))
+  }
+
+  test("delete files that apply to no live data file are counted, and said in the Summary") {
+    val memory = InMemoryCatalog()
+    memory.initialize("memory", Map.empty[String, String].asJava)
+    memory.createNamespace(IcebergNamespace.of("db"))
+    val table = memory.createTable(
+      TableIdentifier.of("db", "d"),
+      Schema(Types.NestedField.required(1, "id", Types.LongType.get)),
+      PartitionSpec.unpartitioned,
+      Map(TableProperties.FORMAT_VERSION -> "2").asJava
+    )
+    def data(name: String) = DataFiles
+      .builder(table.spec)
+      .withPath(s"memory://db/d/data/$name")
+      .withFileSizeInBytes(1000)
+      .withRecordCount(10)
+      .withFormat(FileFormat.PARQUET)
+      .build()
+    val (gone, kept) = (data("gone.parquet"), data("kept.parquet"))
+    table.newAppend().appendFile(gone).appendFile(kept).commit()
+    val deletes = FileMetadata
+      .deleteFileBuilder(table.spec)
+      .ofPositionDeletes()
+      .withPath("memory://db/d/data/pos.parquet")
+      .withFormat(FileFormat.PARQUET)
+      .withFileSizeInBytes(100)
+      .withRecordCount(2)
+      .withReferencedDataFile(gone.location)
+      .build()
+    table.newRowDelta().addDeletes(deletes).commit()
+    table.newDelete().deleteFile(gone).commit()
+    val tableContext = TableContext(table)
+    val index = PartitionReads.partitions(tableContext)
+    assertEquals((index.total.deleteFiles, index.dangling), (1, 1))
+    val tabs = HealthTabs.tabs(
+      "db.d",
+      Some(Loadable.Loaded(HealthReads.facts(tableContext, "db.d", 0L))),
+      Some(Loadable.Loaded(index))
+    )
+    val summary = View.lines(tabs.head, 160).toList.map(View.plain)
+    assert(summary.exists(_.contains("1 delete file applies to no live data file")), summary.mkString("\n"))
+  }
+
   test("the Summary weighs the checks by how much data there is and how it is written") {
     val tabs = HealthTabs.tabs(
       Warehouse.configured.toString,
@@ -290,8 +365,10 @@ class IcebergHealthSuite extends munit.FunSuite:
       Some(Loadable.Loaded(PartitionReads.partitions(context(Warehouse.configured))))
     )
     val summary = View.lines(tabs.head, 160).toList.map(View.plain)
-    assert(summary.contains("  data    36.0 MiB, 5 data files, 2 partitions"), summary.mkString("\n"))
-    assert(summary.exists(_.startsWith("  writes  2 commits in the week to the last")), summary.mkString("\n"))
+    assert(summary.contains("  data     36.0 MiB, 5 data files, 2 partitions"), summary.mkString("\n"))
+    // What storage holds is said once `storage` has listed it, and not before.
+    assert(summary.contains("  storage  not listed: storage compares it with the metadata"), summary.mkString("\n"))
+    assert(summary.exists(_.startsWith("  writes   2 commits in the week to the last")), summary.mkString("\n"))
     assert(summary.contains("  delete mode  copy-on-write  iceberg-default"), summary.mkString("\n"))
     val checks = summary.dropWhile(_ != "CHECKS")
     // Every check a line: findings, then what passed, then what had nothing to check.

@@ -58,6 +58,18 @@ class LocalStorageSuite extends munit.FunSuite:
     assertEquals(LocalStorage.length(file.toString), 10L)
   }
 
+  dir.test("a file: location is taken as written, not decoded: %3D is in the directory's name") { root =>
+    // How PyIceberg escapes the partition value x=y, Hive's way, in the path it writes and records.
+    val file = root.resolve("escaped/category=x%3Dy/b.parquet")
+    Files.createDirectories(file.getParent)
+    Files.writeString(file, "0123")
+    val path = file.toString
+    for location <- List(s"file://$path", s"file:$path", s"file://localhost$path") do
+      assertEquals(LocalStorage.length(location), 4L, location)
+    val data = root.resolve("escaped").toString
+    assertEquals(LocalStorage.list(s"file://$data").map(_.path).toList, List(path))
+  }
+
   private def session(storages: List[StorageProvider]) =
     val catalog = new CatalogConnection:
       def ref: CatalogRef = CatalogRef.at("/tmp/wh")

@@ -99,6 +99,30 @@ class IcebergParquetSuite extends munit.FunSuite:
     assertEquals(positions.columns.map(_.path), List("file_path", "pos"))
   }
 
+  test("a position-delete file's Check tab names its columns and compares their bounds, decoded") {
+    val session = Session(IcebergConnection(CatalogRef.at(dir.toString), catalog), Modules.registry)
+    val opened = IcebergTable(IcebergTableRef(TableName.parse(Warehouse.parquet.toString), table), session)
+    val hints = opened.openFile(rowOf("pos-deletes.parquet")) match
+      case Some(file: ParquetFile) => file.hints
+      case other => fail(s"not opened as Parquet: ${other.toString}")
+    val check = View
+      .lines(ParquetPanels.file(footerOf("pos-deletes.parquet"), hints).find(_.name == "Check").get, 400)
+      .toList
+      .map(View.plain)
+    val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(3).takeWhile(_.nonEmpty)
+    assertEquals(
+      counts.map(_.trim.split(" +").take(3).toList),
+      List(
+        List("file_path", "2147483546", "file_path"),
+        List("pos", "2147483545", "pos")
+      )
+    )
+    val bounds = check.dropWhile(!_.startsWith("BOUNDS")).drop(3).takeWhile(_.nonEmpty)
+    // The table keeps a path to its first 16 characters: wider than the file's, and no fault.
+    assertEquals(bounds.map(_.trim.split(" +").toList.last), List("wider", "same"), bounds.mkString("\n"))
+    assert(!bounds.exists(_.contains("bytes")), bounds.mkString("\n"))
+  }
+
   test("a file that is not there fails as missing, not as unreadable storage") {
     val error = intercept[Exception](Parquet.footer(storage, s"${table.location}/data/missing.parquet"))
     val failure =
@@ -164,6 +188,10 @@ class IcebergParquetSuite extends munit.FunSuite:
     val counts = check.dropWhile(!_.startsWith("COUNTS")).drop(3).takeWhile(_.nonEmpty)
     assertEquals(counts.map(_.trim.split(" +").head), List("id", "event_ts", "country", "url"))
     assert(counts.forall(_.trim.endsWith("same")), counts.mkString("\n"))
+    // Bounds by value, both sides spelled one way: a timestamp with a zone ends in Z on both.
+    val bounds = check.dropWhile(!_.startsWith("BOUNDS")).drop(3).takeWhile(_.nonEmpty)
+    assertEquals(bounds.map(_.trim.split(" +").toList.last), List("same", "same", "same", "–"), bounds.mkString("\n"))
+    assert(bounds(1).matches(" *event_ts +(\\S+Z +){4}same"), bounds.mkString("\n"))
   }
 
   test("statistics files open as files of their format: partition statistics as Parquet, sketches as Puffin") {

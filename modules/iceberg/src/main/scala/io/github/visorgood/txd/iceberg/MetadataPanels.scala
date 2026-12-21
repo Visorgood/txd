@@ -33,13 +33,14 @@ object MetadataPanels:
       title,
       Panels.shown(rows.size, note.getOrElse(rows.size.toString)),
       List(
-        Column("FILE", shrink = Shrink.KeepEnd),
-        left("CONTENT"),
-        Column("PARTITION", shrink = Shrink.KeepStart),
+        Column("FILE", shrink = Shrink.Middle),
+        // Left out last of the optional: a section's files are mostly of one content.
+        Column("CONTENT", optional = true),
+        Column("PARTITION", shrink = Shrink.KeepStart, min = 24),
         right("RECORDS"),
         right("SIZE"),
-        right("DATA SEQ"),
-        right("FILE SEQ")
+        Column("DATA SEQ", Align.Right, optional = true),
+        Column("FILE SEQ", Align.Right, optional = true)
       ),
       rows.sortBy(_.path).iterator.take(Panels.Shown).toList.map { file =>
         List(
@@ -97,16 +98,17 @@ object MetadataPanels:
       "MANIFESTS",
       s"${manifests.size}, as the manifest list orders them",
       List(
-        Column("MANIFEST", shrink = Shrink.KeepEnd),
+        Column("MANIFEST", shrink = Shrink.Middle),
         left("CONTENT"),
-        right("SPEC"),
-        right("SEQ"),
+        // In a narrow pane these go first, from the right: what is added, kept and deleted stays.
+        Column("SPEC", Align.Right, optional = true),
+        Column("SEQ", Align.Right, optional = true),
         right("SIZE"),
         bars,
         right("ADDED"),
         right("EXISTING"),
         right("DELETED"),
-        right("LIVE ROWS")
+        Column("LIVE ROWS", Align.Right, optional = true)
       ),
       manifests.toList.map { manifest =>
         val live = for
@@ -230,14 +232,14 @@ object MetadataPanels:
         Panels.shown(rows.size, counts),
         List(
           left("STATUS"),
-          Column("FILE", shrink = Shrink.KeepEnd),
-          left("CONTENT"),
+          Column("FILE", shrink = Shrink.Middle, min = 24),
+          Column("CONTENT", optional = true),
           Column("PARTITION", shrink = Shrink.KeepStart),
           right("RECORDS"),
           right("SIZE"),
-          left("SNAPSHOT"),
-          right("DATA SEQ"),
-          right("FILE SEQ")
+          Column("SNAPSHOT", optional = true),
+          Column("DATA SEQ", Align.Right, optional = true),
+          Column("FILE SEQ", Align.Right, optional = true)
         ),
         rows.iterator.take(Panels.Shown).toList.map { entry =>
           List(
@@ -269,7 +271,15 @@ object MetadataPanels:
       "METADATA FILE",
       "",
       List(
-        Fact("current", Cell(name(history.metadataFile), Tone.Path)),
+        history.newerMetadata match
+          case None => Fact("current", Cell(name(history.metadataFile), Tone.Path))
+          case Some(newer) =>
+            Fact(
+              "opened",
+              Cell(name(history.metadataFile), Tone.Path),
+              Cell(s"  as named – ${name(newer)} is newer", Tone.Warn)
+            )
+        ,
         Fact("written", Cell(Render.at(history.lastUpdatedMs))),
         Fact("earlier files kept", num(history.previousFiles.size.toLong))
       )
@@ -277,7 +287,7 @@ object MetadataPanels:
     val files = Grid(
       "METADATA LOG",
       "newest first",
-      List(left("WRITTEN"), Column("FILE", shrink = Shrink.KeepEnd)),
+      List(left("WRITTEN"), Column("FILE", shrink = Shrink.Middle)),
       (MetadataLogRow(history.lastUpdatedMs, history.metadataFile) :: history.previousFiles.reverse).map { entry =>
         List(Cell(Render.at(entry.timestampMs)), Cell(name(entry.file), Tone.Path))
       }
@@ -328,7 +338,7 @@ object MetadataPanels:
       List(
         left("SNAPSHOT"),
         left(""),
-        Column("FILE", shrink = Shrink.KeepEnd),
+        Column("FILE", shrink = Shrink.Middle),
         right("SIZE"),
         Column("BLOBS", shrink = Shrink.KeepStart)
       ),
@@ -345,7 +355,7 @@ object MetadataPanels:
     val partitionStatistics = gridOr("none")(
       "PARTITION STATISTICS FILES",
       "",
-      List(left("SNAPSHOT"), left(""), Column("FILE", shrink = Shrink.KeepEnd), right("SIZE")),
+      List(left("SNAPSHOT"), left(""), Column("FILE", shrink = Shrink.Middle), right("SIZE")),
       history.partitionStatistics.map { file =>
         List(
           Cell(file.snapshotId.toString),
@@ -419,7 +429,10 @@ object MetadataPanels:
       report.location,
       List(
         Fact("listed", num(report.listed.toLong), Cell.dim("  "), Cell.bytes(report.listedBytes)),
-        Fact("named by metadata", num(report.referenced.toLong), Cell.dim("  "), Cell.bytes(report.referencedBytes)),
+        Fact("named by metadata", num(report.referenced.toLong), Cell.dim("  "), Cell.bytes(report.referencedBytes))
+      ) ::: report.newerMetadata.toList.map(newer =>
+        Fact("named by", Cell(s"the version opened, and the newer ${name(newer)}", Tone.Warn))
+      ) ::: List(
         Fact(
           "orphans",
           Cell(Render.count(report.orphans.size.toLong), if report.orphans.isEmpty then Tone.Number else Tone.Warn),
@@ -473,7 +486,7 @@ object MetadataPanels:
       Panels.shown(files.size, note),
       List(
         Column("DIRECTORY", shrink = Shrink.KeepEnd),
-        Column("FILE", shrink = Shrink.KeepEnd),
+        Column("FILE", shrink = Shrink.Middle),
         right("SIZE"),
         left("MODIFIED")
       ),
@@ -487,7 +500,7 @@ object MetadataPanels:
     val missing = gridOr("none")(
       "MISSING",
       Panels.shown(report.missing.size, "named by the metadata, not in storage"),
-      List(left("NAMED AS"), Column("DIRECTORY", shrink = Shrink.KeepEnd), Column("FILE", shrink = Shrink.KeepEnd)),
+      List(left("NAMED AS"), Column("DIRECTORY", shrink = Shrink.KeepEnd), Column("FILE", shrink = Shrink.Middle)),
       report.missing.iterator
         .take(Panels.Shown)
         .toList

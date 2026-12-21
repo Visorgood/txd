@@ -52,7 +52,13 @@ object IcebergPanels:
       List(
         Fact("format version", Cell(layout.formatVersion.toString, Tone.Number)),
         Fact("location", Cell(layout.location, Tone.Path))
-      ) ::: layout.metadataFile.map(path => Fact("metadata file", Cell(name(path), Tone.Path))).toList ::: List(
+      ) ::: layout.metadataFile.map { path =>
+        Fact(
+          "metadata file",
+          Cell(name(path), Tone.Path) ::
+            layout.newerMetadata.map(newer => Cell(s"  opened as named – ${name(newer)} is newer", Tone.Warn)).toList*
+        )
+      }.toList ::: List(
         Fact("uuid", Cell.dim(layout.uuid)),
         Fact("last updated", Cell(Render.at(layout.lastUpdatedMs))),
         Fact("partitioned by", if spec.isUnpartitioned then Cell.dim("unpartitioned") else Cell(spec.text)),
@@ -237,9 +243,11 @@ object IcebergPanels:
       )
     ).orElse(signed(deletes.deleteFiles))
 
-  /** Deleted rows for `pos`, delete predicates for `eq` – which is why they are never summed. */
+  /** Deleted rows for `pos`, delete keys for `eq` – which is why they are never summed: one key
+    * can delete any number of rows, and which is not known without a scan.
+    */
   private[iceberg] def deletesChange(deletes: DeleteChanges): Option[String] =
-    byKind(List("pos" -> deletes.positionDeletes, "eq" -> deletes.equalityDeletes))
+    byKind(List("pos" -> deletes.positionDeletes, "eq keys" -> deletes.equalityDeletes))
 
   def refs(rows: List[RefRow]): List[Tab] =
     val columns =
@@ -398,8 +406,14 @@ object IcebergPanels:
       )
     )
 
+  /** Rows for position deletes; for equality deletes, keys – a key deletes every row that matches it. */
   private def deletedRows(sum: PartitionTotals): Cell =
-    tagged(List("pos" -> sum.positionDeletes, "eq" -> sum.equalityDeletes))
+    tagged(
+      List(
+        "pos" -> sum.positionDeletes,
+        (if sum.equalityDeletes == 1 then "eq key" else "eq keys") -> sum.equalityDeletes
+      )
+    )
 
   /** The partition's sums at once, from the index; its files once they are read. */
   def partition(index: PartitionIndex, key: PartitionKey, files: Option[Loadable[PartitionFiles]]): List[Tab] =
@@ -431,11 +445,11 @@ object IcebergPanels:
   private def filesGrid(index: PartitionIndex, listed: PartitionFiles): Section =
     val in = listed.files
     val first = in.take(Shown)
-    val largest = first.map(_.fileSizeInBytes).maxOption.getOrElse(0L)
+    val largest = first.map(_.size).maxOption.getOrElse(0L)
     val columns = List(
-      Column("FILE", shrink = Shrink.KeepEnd),
+      Column("FILE", shrink = Shrink.Middle),
       left("CONTENT"),
-      left("FORMAT"),
+      Column("FORMAT", optional = true),
       right("RECORDS"),
       right("SIZE"),
       bars,
@@ -448,12 +462,12 @@ object IcebergPanels:
         content(file.content),
         Cell.dim(file.format),
         num(file.recordCount),
-        Cell.bytes(file.fileSizeInBytes),
-        Cell.bar(file.fileSizeInBytes, largest),
+        Cell.bytes(file.size),
+        Cell.bar(file.size, largest),
         if file.content.isDelete then Cell("")
         else index.deletesOf.get(file.path).fold(Cell.Dash)(d => Cell(d.size.toString, Tone.Bad)),
         if !file.content.isDelete then Cell("")
-        else index.appliesTo.get(file.path).fold(Cell("0", Tone.Warn))(d => Cell(d.size.toString, Tone.Number))
+        else index.appliesTo.get(file.ref).fold(Cell("0", Tone.Warn))(d => Cell(d.size.toString, Tone.Number))
       )
     }
     gridOr("no live files")("FILES", shown(in.size, "data files first"), columns, rows)
@@ -487,7 +501,8 @@ object IcebergPanels:
       Fact("records", num(row.recordCount)),
       // Exact bytes beside the rounded size, once rounding has hidden them.
       Fact(
-        "size",
+        // A deletion vector's own size is its content size, below: this is its Puffin file's.
+        if row.content == Content.DeletionVector then "puffin size" else "size",
         Cell.bytes(row.fileSizeInBytes) :: (if row.fileSizeInBytes < 1024 then Nil
                                             else List(Cell.dim(s"  ${Render.count(row.fileSizeInBytes)} B")))*
       )
@@ -556,15 +571,15 @@ object IcebergPanels:
     * partition – an equality delete written unpartitioned applies everywhere – is named only.
     */
   private def linked(index: PartitionIndex, partition: PartitionFiles, row: FileRow): Tab =
-    val columns = List(left("CONTENT"), right("RECORDS"), right("SIZE"), Column("FILE", shrink = Shrink.KeepEnd))
-    def rows(paths: List[String]) = paths.map { path =>
-      partition.byPath.get(path) match
+    val columns = List(left("CONTENT"), right("RECORDS"), right("SIZE"), Column("FILE", shrink = Shrink.Middle))
+    def rows(refs: List[String]) = refs.map { ref =>
+      partition.byRef.get(ref) match
         case Some(other) =>
-          List(content(other.content), num(other.recordCount), Cell.bytes(other.fileSizeInBytes), Cell(other.name))
-        case None => List(Cell.Dash, Cell.Dash, Cell.Dash, Cell(name(path)))
+          List(content(other.content), num(other.recordCount), Cell.bytes(other.size), Cell(other.name))
+        case None => List(Cell.Dash, Cell.Dash, Cell.Dash, Cell(name(ref.replaceFirst("#[0-9]+$", ""))))
     }
     if row.content.isDelete then
-      val targets = index.appliesTo.getOrElse(row.path, Nil)
+      val targets = index.appliesTo.getOrElse(row.ref, Nil)
       val empty = Section.titled("DATA FILES", "applies to no live data file", Tone.Warn)
       Tab(
         "Applies to",

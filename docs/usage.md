@@ -165,7 +165,7 @@ A tree on the left, the selected node on the right, in tabs.
 | `snapshots` | every snapshot: its summary, the files it added and removed, its manifests |
 | `manifests` | the current manifests, their partition summaries and entries |
 | `partitions` | a field at a time – a day, then its countries – each with files, records, bytes and deletes; under each spec once files are under two; which delete applies to which file |
-| a data file | its manifest record and metrics, its deletes, its footer; **Check** – the table's record and the footer side by side |
+| a data file | its manifest record and metrics, its deletes, its footer; **Check** – the table's record against the footer: counts the same or not, bounds the same, wider (a string cut short) or narrower |
 | below a Parquet file | row groups, column chunks – codec, encodings, statistics, dictionary, bloom filter – and pages from the page index |
 | below an ORC file | stripes, columns, streams, the row index |
 | `storage` | orphan files by directory and age, and files named but missing |
@@ -182,7 +182,7 @@ A tree on the left, the selected node on the right, in tabs.
 | `[`, `]` | previous and next tab |
 | Page Up, Page Down | scroll the panel |
 | `/` and text, `n`, `N` | find a row by name, the next, the previous |
-| `r` | read again; on a table, load it again |
+| `r` | load the table again, and go back to where you were; above a table, read the listing again |
 | `q`, Ctrl-C | quit |
 
 | In the panel | Does |
@@ -193,6 +193,9 @@ A tree on the left, the selected node on the right, in tabs.
 | `r`, `q` | as in the tree |
 
 The letters work in a Cyrillic layout too: `й` quits, `к` reloads.
+
+Bounds are spelled one way wherever they are shown, the table's and a file's alike: bytes in hex,
+a time to the second, a timestamp with a zone in UTC ending `Z`, a decimal plain.
 
 ## Other commands
 

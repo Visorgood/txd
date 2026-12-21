@@ -50,11 +50,28 @@ object IcebergPath:
           .getOrElse(throw FailureException(Failure.Corrupt(root, "no Iceberg metadata file under metadata/")))
       )
 
-  /** The table at a located reference, as a catalog would have loaded it. */
+  /** The table at a located reference, as a catalog would have loaded it. Opened at a metadata
+    * file it names, it is that version, and knows whether its directory holds a newer one.
+    */
   def load(ref: LocatedTableRef, session: Session): IcebergTableRef =
     val storage = session.storage(ref.location, ref.properties)
-    val operations = StaticTableOperations(current(storage, ref.location), StorageFileIO(storage))
+    val file = current(storage, ref.location)
+    val newer =
+      if !PathConnector.isMetadataFile(ref.location) then None
+      else
+        val at = file.lastIndexOf("/metadata/")
+        Option
+          .when(at > 0)(file.take(at))
+          .flatMap(root => Try(current(storage, root)).toOption)
+          .filter(newest => version(newest).zip(version(file)).exists(_ > _))
+    val operations = PinnedOperations(file, StorageFileIO(storage), newer)
     IcebergTableRef(ref.name, BaseTable(operations, ref.name.toString))
+
+  /** A table read at one metadata file, and the newest of its directory when that is another:
+    * what is said of the table at the version opened has to say that it is not the table now.
+    */
+  final class PinnedOperations(location: String, files: org.apache.iceberg.io.FileIO, val newer: Option[String])
+      extends StaticTableOperations(location, files)
 
   def version(path: String): Option[Long] =
     Numbered.findFirstMatchIn(path.substring(path.lastIndexOf('/') + 1)).flatMap(_.group(1).toLongOption)
@@ -62,14 +79,26 @@ object IcebergPath:
   private def metadataFiles(storage: Storage, root: String): Iterator[FileInfo] =
     storage.list(s"${root.stripSuffix("/")}/metadata/").filter(file => PathConnector.isMetadataFile(file.path))
 
-  /** What `version-hint.text` names, when there is one and the file it names is there. */
+  /** What `version-hint.text` names, when there is one and the file it names is there – or the
+    * versions after it, as long as each is there: the hint is written after the commit, so it
+    * can be behind, and Iceberg's own Hadoop tables look past it the same way.
+    */
   private def hinted(storage: Storage, root: String): Option[String] =
+    def file(number: Int) =
+      List(s"v$number.metadata.json", s"v$number.gz.metadata.json")
+        .map(name => s"$root/metadata/$name")
+        .find(path => Try(storage.length(path)).isSuccess)
     Try(
       Using.resource(storage.open(s"$root/metadata/version-hint.text"))(in => String(in.readAllBytes, UTF_8))
     ).toOption
       .flatMap(_.trim.toIntOption)
       .flatMap(number =>
-        List(s"v$number.metadata.json", s"v$number.gz.metadata.json")
-          .map(name => s"$root/metadata/$name")
-          .find(path => Try(storage.length(path)).isSuccess)
+        file(number).map(found =>
+          Iterator
+            .iterate(number + 1)(_ + 1)
+            .map(file)
+            .takeWhile(_.isDefined)
+            .flatten
+            .foldLeft(found)((_, next) => next)
+        )
       )

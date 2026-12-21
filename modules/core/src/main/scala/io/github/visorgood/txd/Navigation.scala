@@ -75,6 +75,11 @@ trait Source[A]:
   /** Whether moving away may cancel it. A load that builds the tree is worth finishing. */
   def cancellable: Boolean = true
 
+  /** Whether reading it again opens anew what everything below was read from: a table, from its
+    * catalog as it is now. `r` anywhere below reads this again, not only what the selection reads.
+    */
+  def reopens: Boolean = false
+
 /** Everything asked for, by source: on its way, answered or failed. Absent means not asked for.
   *
   * A map whose value type depends on its key: a `Source[A]` maps to a `Loadable[A]`. Scala's
@@ -128,6 +133,7 @@ final case class Listing(session: Session, namespace: Namespace) extends Source[
 final case class Opened(session: Session, table: TableName) extends Source[TableReader]:
   def fetch(): TableReader = session.open(table)
   def failure(error: Throwable): Failure = session.failure(error, table.toString)
+  override def reopens: Boolean = true
 
 /** The warehouse, or a namespace in it: a listing, shown as its children and as its panel. */
 sealed trait Listed extends Node:

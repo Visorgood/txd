@@ -132,7 +132,9 @@ final case class TableLayout(
     /** v3 table encryption: the keys `metadata.json` keeps, by id, with the key that wraps each. */
     encryptionKeys: List[EncryptionKeyRow],
     /** The `metadata.json` this is read from: what a catalog points at, or a path chose (R13). */
-    metadataFile: Option[String] = None
+    metadataFile: Option[String] = None,
+    /** The newest `metadata.json` of the table's directory, when a path chose an older one. */
+    newerMetadata: Option[String] = None
 )
 
 final case class EncryptionKeyRow(keyId: String, encryptedBy: Option[String])
@@ -286,6 +288,18 @@ final case class FileRow(
 ):
   def name: String = path.substring(path.lastIndexOf('/') + 1)
 
+  /** What tells it from every other live file: its path – and, for a deletion vector, where in
+    * its Puffin file it is, since one Puffin file holds the vectors of many data files.
+    */
+  def ref: String = FileRow.ref(path, contentOffset)
+
+  /** Its size: a deletion vector's is its blob's, not the whole Puffin file's. */
+  def size: Long = if content == Content.DeletionVector then contentSizeInBytes.getOrElse(fileSizeInBytes)
+  else fileSizeInBytes
+
+object FileRow:
+  def ref(path: String, contentOffset: Option[Long]): String = contentOffset.fold(path)(offset => s"$path#$offset")
+
 /** A partition's values as Iceberg stores them – days since 1970 for `day(event_ts)`, not
   * `2026-09-07` – in the order of its spec's fields, a null where the value is null. What tells
   * two partitions apart, and what Iceberg's own code is given to find a partition's files again;
@@ -366,9 +380,11 @@ final case class PartitionIndex(
     snapshotId: Option[Long],
     /** Every spec the table has had, by id: `day(event_ts), identity(country)`. */
     specs: Map[Int, String],
-    /** By spec, then by label. */
+    /** By spec, then by value: see [[PartitionIndex.ByKey]]. */
     partitions: Vector[PartitionSummary],
-    /** Data file path → the delete files a reader merges into it, as planning matched them. */
+    /** Data file path → the delete files a reader merges into it, as planning matched them: each
+      * by its [[FileRow.ref]], so that a deletion vector is its own and not its Puffin file's.
+      */
     deletesOf: Map[String, List[String]],
     /** The live data files' sizes, orders, specs and deletes, counted in the same pass (R17). */
     layout: Option[FileLayout] = None
@@ -376,7 +392,7 @@ final case class PartitionIndex(
 
   lazy val byKey: Map[PartitionKey, PartitionSummary] = partitions.map(p => p.key -> p).toMap
 
-  /** Delete file path → the data files it applies to: [[deletesOf]] turned around. */
+  /** A delete file's [[FileRow.ref]] → the data files it applies to: [[deletesOf]] turned around. */
   lazy val appliesTo: Map[String, List[String]] =
     deletesOf.toList
       .flatMap((data, deletes) => deletes.map(_ -> data))
@@ -413,6 +429,11 @@ final case class PartitionIndex(
       groups(at) = group.copy(partitions = group.partitions + 1, totals = group.totals |+| partition.totals)
     below.view.mapValues(_.values.toVector).toMap
 
+  /** Delete files of the current snapshot that apply to no live data file: planning matched them to
+    * none, and every read still lists them.
+    */
+  lazy val dangling: Int = (total.deleteFiles - appliesTo.size).max(0)
+
   /** Every group by its prefix: what the tree labels a level with. */
   lazy val groupAt: Map[PartitionPrefix, PartitionGroup] =
     levels.valuesIterator.flatten.map(group => group.prefix -> group).toMap
@@ -438,6 +459,31 @@ final case class PartitionIndex(
       partitions.foldLeft(PartitionTotals.empty)(_ |+| _.totals)
     )
 
+object PartitionIndex:
+
+  /** Partition values in their own order: buckets 0, 1, 2 … 10, not 0, 1, 10 – and days, months
+    * and hours by their number, which is their order in time. A null goes last; values of
+    * different kinds, which one field never has, by their text.
+    */
+  val ByValue: Ordering[Any] = (a, b) =>
+    (a, b) match
+      case (null, null) => 0
+      case (null, _) => 1
+      case (_, null) => -1
+      case (x: Comparable[?], y) if x.getClass == y.getClass => x.asInstanceOf[Comparable[Any]].compareTo(y)
+      case _ => a.toString.compareTo(b.toString)
+
+  /** Partitions by spec, then by their values, field by field in [[ByValue]]'s order. */
+  val ByKey: Ordering[PartitionKey] = (a, b) =>
+    if a.specId != b.specId then a.specId.compareTo(b.specId)
+    else
+      a.tuple.values
+        .zip(b.tuple.values)
+        .iterator
+        .map((x, y) => ByValue.compare(x, y))
+        .find(_ != 0)
+        .getOrElse(a.tuple.values.size.compareTo(b.tuple.values.size))
+
 /** Where in a spec's partitions: the spec, and the values of its first fields as Iceberg stores
   * them. No values is the whole spec; all of them, one partition.
   */
@@ -459,7 +505,7 @@ final case class PartitionGroup(
   * each by path. Without column metrics – those are read per manifest, for a file opened.
   */
 final case class PartitionFiles(key: PartitionKey, files: Vector[FileRow]):
-  lazy val byPath: Map[String, FileRow] = files.map(file => file.path -> file).toMap
+  lazy val byRef: Map[String, FileRow] = files.map(file => file.ref -> file).toMap
 
 // ---------------------------------------------------------------- the metadata layer
 
@@ -564,6 +610,8 @@ final case class SnapshotDetail(
   */
 final case class MetadataHistory(
     metadataFile: String,
+    /** The newest `metadata.json` of the table's directory, when a path chose an older one. */
+    newerMetadata: Option[String],
     lastUpdatedMs: Long,
     /** Earlier `metadata.json` files, oldest first, as many as `write.metadata.previous-versions-max` keeps. */
     previousFiles: List[MetadataLogRow],
@@ -666,6 +714,8 @@ object NamedFile:
   */
 final case class StorageReport(
     location: String,
+    /** Opened at an older `metadata.json`: the newest, whose files count as named too. */
+    newerMetadata: Option[String],
     olderThanMs: Long,
     checkedAtMs: Long,
     /** How many files the location holds, and their bytes: counted, not kept. */
@@ -699,7 +749,8 @@ object StorageReport:
       versionHint: Option[String],
       listed: Iterator[StoredFile],
       now: Instant,
-      olderThan: Duration
+      olderThan: Duration,
+      newerMetadata: Option[String] = None
   ): StorageReport =
     val prefix = StorageLocation(location).path.stripSuffix("/") + "/"
     val byPath = named.reverseIterator.map(file => StorageLocation(file.path).path -> file).toMap
@@ -718,6 +769,7 @@ object StorageReport:
     }
     StorageReport(
       location = location,
+      newerMetadata = newerMetadata,
       olderThanMs = olderThan.toMillis,
       checkedAtMs = now.toEpochMilli,
       listed = tally.count,

@@ -105,9 +105,9 @@ object ParquetPanels:
   /** What the table records about the file, against what the footer says: the record count,
     * the size, and each column's counts and bounds.
     *
-    * Counts are compared, since both sides count the same values. Bounds are only set side by
-    * side: each side renders its own, and a table's bounds need only contain every value – a
-    * table format may keep them truncated, a string's to its first characters.
+    * Counts are compared, since both sides count the same values. Bounds are compared by value,
+    * both sides spelled as [[Bounds]] spells them: a table's need only contain every value, so
+    * wider is no fault – a table format may keep a string's cut to its first characters.
     */
   private def check(footer: ParquetFooter, hints: FileHints): List[Section] =
     if hints.records.isEmpty && hints.columns.isEmpty then
@@ -177,13 +177,14 @@ object ParquetPanels:
       )
       val bounds = Grid(
         "BOUNDS",
-        "the table's, then the footer's",
+        "the table's, then the footer's: the table's may be wider, never narrower",
         List(
           left("COLUMN"),
           Column("TABLE LOWER", shrink = Shrink.KeepStart),
           Column("FILE MIN", shrink = Shrink.KeepStart),
           Column("TABLE UPPER", shrink = Shrink.KeepStart),
-          Column("FILE MAX", shrink = Shrink.KeepStart)
+          Column("FILE MAX", shrink = Shrink.KeepStart),
+          left("")
         ),
         matched.map { (column, hint) =>
           List(
@@ -191,7 +192,8 @@ object ParquetPanels:
             text(hint.flatMap(_.lower)),
             text(column.min),
             text(hint.flatMap(_.upper)),
-            text(column.max)
+            text(column.max),
+            hint.fold(Cell.Dash)(h => Bounds.verdict(h.typeName, (h.lower, h.upper), (column.min, column.max)))
           )
         }
       )

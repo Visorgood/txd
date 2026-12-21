@@ -44,7 +44,9 @@ final case class Explorer(
     /** Which answers stay in `loads` once nothing on screen reads them. */
     retained: Retained = Retained(),
     /** The panels built so far, shared by every state that came from this one. */
-    built: PanelMemo = PanelMemo()
+    built: PanelMemo = PanelMemo(),
+    /** Where a reload left the selection from, while the tree it went back to is still answering. */
+    restoring: Option[Restore] = None
 ):
 
   /** The tree as it is drawn: every node whose ancestors are all expanded, depth first.
@@ -102,6 +104,12 @@ final case class Explorer(
 /** One line of the tree. */
 final case class Row(node: Node, depth: Int)
 
+/** The way back to a selection a reload took away: the node read again, and the steps from it
+  * down to where the selection was – each a label, and which of the children of that label it
+  * was: the deletion vectors of one Puffin file are labelled alike.
+  */
+final case class Restore(from: Node, steps: List[(String, Int)])
+
 /** A search being typed: the text so far, and where it started from, to go back to. */
 final case class Search(text: String, from: Node)
 
@@ -153,10 +161,12 @@ object Explorer:
 
   private def step(state: Explorer, msg: Msg): (Explorer, List[Cmd]) = msg match
     case Msg.Pressed(key) =>
-      state.search match
-        case Some(search) => searching(state, search, key)
-        case None if state.focus == Focus.Panel => inPanel(state, key)
-        case None => pressed(state, key)
+      // A key is the user's next move: the way back a reload was finding is given up.
+      val idle = state.copy(restoring = None)
+      idle.search match
+        case Some(search) => searching(idle, search, key)
+        case None if idle.focus == Focus.Panel => inPanel(idle, key)
+        case None => pressed(idle, key)
     case Msg.Loaded(source, result, tookMs) =>
       // Kept even if the user has moved on and the entry was dropped: a load that finished
       // before its cancellation landed is still a correct answer, and revisiting is free.
@@ -166,8 +176,12 @@ object Explorer:
       )
       // An answer can say what else is needed: a table, once opened, names what its panel and
       // its children are read from. Asked for now, as selecting and opening would have.
-      val open = next.rows.map(_.node).filter(next.expanded)
-      ensureLoaded(next, next.needs(next.selected) ++ open.flatMap(next.feeds))
+      // A reload on its way back goes first, so what is asked for is what the selection it
+      // arrives at reads.
+      val (restored, back) = restore(next)
+      val open = restored.rows.map(_.node).filter(restored.expanded)
+      val (loaded, cmds) = ensureLoaded(restored, restored.needs(restored.selected) ++ open.flatMap(restored.feeds))
+      (loaded, back ::: cmds)
     case Msg.Redraw => (state, Nil)
     case Msg.Viewport(lines, width) =>
       val sized = state.copy(viewport = lines, panelWidth = width)
@@ -346,9 +360,78 @@ object Explorer:
   /** Reads again what the selected node reads, answered or failed – on a table, the table itself,
     * as its catalog has it now – and closes what was open below it, which may not be there any
     * more. A load still on its way is left to answer.
+    *
+    * Below a node whose reads open what it holds – a table – that node is read again instead:
+    * everything below was read from the table as it was, so after a commit only the table read
+    * anew shows it. The selection then goes back down to where it was, by the labels on the way,
+    * as the new tree answers ([[restore]]).
     */
   private def reload(state: Explorer): (Explorer, List[Cmd]) =
-    val node = state.selected
+    val path = ancestry(state, state.selected)
+    path.init.findLast(node => state.needs(node).exists(_.reopens)) match
+      case Some(from) =>
+        val down = path.dropWhile(_ != from).drop(1)
+        val steps = path.dropWhile(_ != from).zip(down).map { (parent, node) =>
+          val label = state.label(node)
+          label -> state.children(parent).filter(state.label(_) == label).indexOf(node).max(0)
+        }
+        // What the way down read is read anew too, for a format whose table opened again is equal
+        // to the one before; an Iceberg table is not, and its old answers are only let go.
+        val stale = down
+          .flatMap(node => state.needs(node) ++ state.feeds(node))
+          .distinct
+          .filter(source => state.loads(source).exists(_ != Loadable.Loading))
+        val fresh = state.copy(
+          selected = from,
+          scroll = 0,
+          loads = stale.foldLeft(state.loads)(_.removed(_)),
+          retained = state.retained.removed(stale)
+        )
+        val (reloaded, cmds) = reloadAt(fresh, from)
+        val (restored, more) = restore(reloaded.copy(restoring = Some(Restore(from, steps))))
+        (restored, cmds ::: more)
+      case None => reloadAt(state, state.selected)
+
+  /** The nodes from the root down to `node`, as the tree is drawn: the nearest row above that sits
+    * one level shallower, and so on up.
+    */
+  private def ancestry(state: Explorer, node: Node): List[Node] =
+    val rows = state.rows
+    val at = rows.indexWhere(_.node == node)
+    if at < 0 then List(node)
+    else
+      val above = rows.take(at)
+      (0 until rows(at).depth).toList.flatMap(depth => above.findLast(_.depth == depth).map(_.node)) :+ node
+
+  /** As far down the way back as the tree has answered: from the node read again, each label in
+    * turn, opening the node it names. Until a node's children are read, the selection waits on
+    * it; where a label is not there any more, it stays on the last node found.
+    */
+  private def restore(state: Explorer): (Explorer, List[Cmd]) =
+    state.restoring.fold((state, Nil)) { case Restore(from, steps) =>
+      @annotation.tailrec
+      def walk(at: Node, rest: List[(String, Int)], current: Explorer, cmds: List[Cmd]): (Explorer, List[Cmd]) =
+        // Selected where it got to: still on the way back while what lists the next label is
+        // still being read.
+        def stop(state: Explorer, waiting: Boolean, opening: List[Cmd]) =
+          val (selected, more) = select(state, at)
+          (selected.copy(restoring = Option.when(waiting)(Restore(at, rest))), cmds ::: opening ::: more)
+        rest match
+          case Nil => stop(current, waiting = false, Nil)
+          case _ if !current.isExpandable(at) => stop(current, waiting = false, Nil)
+          case (label, nth) :: below =>
+            val opened = current.copy(expanded = current.expanded + at)
+            val (open, opening) = ensureLoaded(opened, opened.feeds(at).toList)
+            open.children(at).filter(child => open.label(child) == label).lift(nth) match
+              case Some(child) => walk(child, below, open, cmds ::: opening)
+              case None =>
+                val listing = open.feeds(at).exists(open.loads(_).contains(Loadable.Loading))
+                stop(open, waiting = listing, opening)
+      walk(from, steps, state, Nil)
+    }
+
+  /** [[reload]] at one node. */
+  private def reloadAt(state: Explorer, node: Node): (Explorer, List[Cmd]) =
     val below = openBelow(state, node)
     // What an open node above lists its children from is that node's to reload: dropped here, the
     // selection would leave the tree until it answered.

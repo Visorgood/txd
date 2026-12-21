@@ -7,7 +7,7 @@ import io.github.visorgood.txd.{Failure, FailureException}
 import org.apache.iceberg.io.FileIO
 import org.apache.iceberg.types.{Type, TypeUtil}
 import org.apache.iceberg.util.ThreadPools
-import org.apache.iceberg.{HasTableOperations, PartitionSpec, Snapshot, Table, TableMetadata}
+import org.apache.iceberg.{HasTableOperations, MetadataColumns, PartitionSpec, Snapshot, Table, TableMetadata}
 
 import java.util.concurrent.ExecutorService
 import scala.jdk.CollectionConverters.*
@@ -37,6 +37,16 @@ final class TableContext(val table: Table, val pool: ExecutorService = ThreadPoo
 
   lazy val columns: ColumnIndex = ColumnIndex(table)
 
+  /** The newest metadata file of the table's directory, when the table was opened at an older
+    * one by its path.
+    */
+  lazy val newerMetadata: Option[String] = table match
+    case withOperations: HasTableOperations =>
+      withOperations.operations match
+        case pinned: IcebergPath.PinnedOperations => pinned.newer
+        case _ => None
+    case _ => None
+
   def name: String = table.name
   def io: FileIO = table.io
   def specs: java.util.Map[Integer, PartitionSpec] = table.specs
@@ -51,10 +61,21 @@ final class TableContext(val table: Table, val pool: ExecutorService = ThreadPoo
   */
 private[iceberg] final class ColumnIndex(table: Table):
   private val schemas = table.schemas.asScala.values.toList.sortBy(_.schemaId) :+ table.schema
-  private val fields = schemas.flatMap(schema => TypeUtil.indexById(schema.asStruct).asScala).toMap
-  private val names = schemas.flatMap(schema => TypeUtil.indexNameById(schema.asStruct).asScala).toMap
+  // The columns no schema lists that files still keep metrics for: a position-delete file's
+  // `file_path` and `pos`, and v3's row lineage.
+  private val reserved = List(
+    MetadataColumns.DELETE_FILE_PATH,
+    MetadataColumns.DELETE_FILE_POS,
+    MetadataColumns.ROW_ID,
+    MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER
+  ).map(field => Integer.valueOf(field.fieldId) -> field).toMap
+  private val fields =
+    reserved ++ schemas.flatMap(schema => TypeUtil.indexById(schema.asStruct).asScala).toMap
+  private val names =
+    reserved.view.mapValues(_.name).toMap ++ schemas.flatMap(schema => TypeUtil.indexNameById(schema.asStruct).asScala)
   private val current = table.schema
 
   def name(fieldId: Int): String = names.getOrElse(Integer.valueOf(fieldId), s"#$fieldId")
   def typeOf(fieldId: Int): Option[Type] = fields.get(Integer.valueOf(fieldId)).map(_.`type`)
-  def isDropped(fieldId: Int): Boolean = Option(current.findField(fieldId)).isEmpty
+  def isDropped(fieldId: Int): Boolean =
+    !reserved.contains(Integer.valueOf(fieldId)) && Option(current.findField(fieldId)).isEmpty

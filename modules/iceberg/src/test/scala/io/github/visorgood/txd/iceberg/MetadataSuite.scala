@@ -56,6 +56,49 @@ class MetadataSuite extends munit.FunSuite:
     assertEquals((late.addedFiles, late.addedRows), (Some(1), Some(300L)))
   }
 
+  test("a manifest's partition bounds are printed under their transforms, and NaN only for floats") {
+    import org.apache.iceberg.types.Types
+    val schema = org.apache.iceberg.Schema(
+      Types.NestedField.optional(1, "y", Types.TimestampType.withZone()),
+      Types.NestedField.optional(2, "m", Types.TimestampType.withZone()),
+      Types.NestedField.optional(3, "h", Types.TimestampType.withZone()),
+      Types.NestedField.optional(4, "score", Types.DoubleType.get)
+    )
+    // One source column each: Iceberg will not partition one column by both year and month.
+    val spec =
+      org.apache.iceberg.PartitionSpec.builderFor(schema).year("y").month("m").hour("h").identity("score").build()
+    scala.util.Using.resource(org.apache.iceberg.inmemory.InMemoryCatalog()) { memory =>
+      memory.initialize("memory", java.util.Map.of("warehouse", "memory://months"))
+      memory.createNamespace(org.apache.iceberg.catalog.Namespace.of("n"))
+      val table = memory.createTable(org.apache.iceberg.catalog.TableIdentifier.of("n", "t"), schema, spec)
+      // 2026-09-06T10:00Z: year 56, month 680, hour 496858 since 1970.
+      val partition = org.apache.iceberg.PartitionData(spec.partitionType)
+      List[Any](56, 680, 496858, 1.5).zipWithIndex.foreach((value, i) => partition.set(i, value))
+      table
+        .newAppend()
+        .appendFile(
+          org.apache.iceberg.DataFiles
+            .builder(spec)
+            .withPath("memory://months/t/data/a.parquet")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .withPartition(partition)
+            .build()
+        )
+        .commit()
+      val summaries = Read.manifests(table).get.manifests.head.partitions
+      assertEquals(
+        summaries.map(p => (p.field, p.lower, p.containsNaN)),
+        List(
+          ("y_year", Some("2026"), None),
+          ("m_month", Some("2026-09"), None),
+          ("h_hour", Some("2026-09-06-10"), None),
+          ("score", Some("1.5"), Some(false))
+        )
+      )
+    }
+  }
+
   test("a manifest's entries are its files, each with what the snapshot that wrote it did to it") {
     val first =
       Read.manifests(pageviews).get.manifests.find(m => m.content == ManifestRow.Content.Data && m.specId == 0).get

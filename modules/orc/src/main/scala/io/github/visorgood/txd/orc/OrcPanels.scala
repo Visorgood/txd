@@ -143,8 +143,9 @@ object OrcPanels:
     * them; a struct's are its fields'.
     *
     * Counts are compared, since both sides count the same values; nulls as ORC's are worked out
-    * (`OrcStats`), so where the table counts them another way it shows here. Bounds are only set
-    * side by side: each side renders its own, and a table's bounds need only contain every value.
+    * (`OrcStats`), so where the table counts them another way it shows here. Bounds are compared
+    * by value, both sides spelled as [[Bounds]] spells them: a table's need only contain every
+    * value, so wider is no fault – Iceberg raises an ORC timestamp's upper to the microsecond.
     */
   private def check(tail: OrcTail, hints: FileHints): List[Section] =
     if hints.records.isEmpty && hints.columns.isEmpty then
@@ -224,13 +225,14 @@ object OrcPanels:
       )
       val bounds = Grid(
         "BOUNDS",
-        "the table's, then the file's",
+        "the table's, then the file's: the table's may be wider, never narrower",
         List(
           left("COLUMN"),
           Column("TABLE LOWER", shrink = Shrink.KeepStart),
           Column("FILE MIN", shrink = Shrink.KeepStart),
           Column("TABLE UPPER", shrink = Shrink.KeepStart),
-          Column("FILE MAX", shrink = Shrink.KeepStart)
+          Column("FILE MAX", shrink = Shrink.KeepStart),
+          left("")
         ),
         matched.map { (column, _, hint) =>
           List(
@@ -238,7 +240,10 @@ object OrcPanels:
             text(hint.flatMap(_.lower)),
             text(column.stats.min),
             text(hint.flatMap(_.upper)),
-            text(column.stats.max)
+            text(column.stats.max),
+            hint.fold(Cell.Dash)(h =>
+              Bounds.verdict(h.typeName, (h.lower, h.upper), (column.stats.min, column.stats.max))
+            )
           )
         }
       )

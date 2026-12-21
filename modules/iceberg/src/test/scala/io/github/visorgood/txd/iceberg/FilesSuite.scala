@@ -79,13 +79,64 @@ class FilesSuite extends munit.FunSuite:
 
   test("an equality delete does not apply to a file committed with it: same sequence number, not older") {
     def deletesOf(name: String) =
-      lineage.deletesOf.getOrElse(named(lineage, name).path, Nil).map(_.split('/').last).sorted
+      lineage.deletesOf
+        .getOrElse(named(lineage, name).path, Nil)
+        .map(_.replaceFirst("#[0-9]+$", "").split('/').last)
+        .sorted
     assertEquals(deletesOf("first.parquet"), List("dv-10000.puffin", "eq-deletes.parquet"))
     assertEquals(deletesOf("second.parquet"), List("dv-20000.puffin", "eq-deletes.parquet"))
     assertEquals(deletesOf("third.parquet"), Nil)
     assertEquals(
       named(lineage, "third.parquet").dataSequenceNumber,
       named(lineage, "eq-deletes.parquet").dataSequenceNumber
+    )
+  }
+
+  test("the deletion vectors of one Puffin file are each their own: each for the one data file it names") {
+    import org.apache.iceberg.{DataFiles, FileFormat, FileMetadata, PartitionSpec, Schema, TableProperties}
+    import org.apache.iceberg.catalog.{Namespace as IcebergNamespace, TableIdentifier}
+    import org.apache.iceberg.inmemory.InMemoryCatalog
+    import org.apache.iceberg.types.Types
+    val memory = InMemoryCatalog()
+    memory.initialize("memory", Map.empty[String, String].asJava)
+    memory.createNamespace(IcebergNamespace.of("db"))
+    val table = memory.createTable(
+      TableIdentifier.of("db", "dvs"),
+      Schema(Types.NestedField.required(1, "id", Types.LongType.get)),
+      PartitionSpec.unpartitioned,
+      Map(TableProperties.FORMAT_VERSION -> "3").asJava
+    )
+    def data(name: String) = DataFiles
+      .builder(table.spec)
+      .withPath(s"memory://db/dvs/data/$name")
+      .withFileSizeInBytes(10_000)
+      .withRecordCount(1000)
+      .withFormat(FileFormat.PARQUET)
+      .build()
+    val (first, second) = (data("first.parquet"), data("second.parquet"))
+    table.newAppend().appendFile(first).appendFile(second).commit()
+    def vector(target: org.apache.iceberg.DataFile, offset: Long, deleted: Long) = FileMetadata
+      .deleteFileBuilder(table.spec)
+      .ofPositionDeletes()
+      .withPath("memory://db/dvs/data/shared.puffin")
+      .withFormat(FileFormat.PUFFIN)
+      .withFileSizeInBytes(20_000)
+      .withRecordCount(deleted)
+      .withReferencedDataFile(target.location)
+      .withContentOffset(offset)
+      .withContentSizeInBytes(64)
+      .build()
+    table.newRowDelta().addDeletes(vector(first, 4, 10)).addDeletes(vector(second, 68, 500)).commit()
+    val context = TableContext(table)
+    val index = PartitionReads.partitions(context)
+    val shared = "memory://db/dvs/data/shared.puffin"
+    assertEquals(index.deletesOf(first.location), List(s"$shared#4"))
+    assertEquals(index.deletesOf(second.location), List(s"$shared#68"))
+    assertEquals(index.appliesTo(s"$shared#68"), List(second.location))
+    val vectors = PartitionReads.files(context, index.partitions.head.key).files.filter(_.content.isDelete)
+    assertEquals(
+      vectors.toList.map(v => (v.ref, v.recordCount, v.size)),
+      List((s"$shared#4", 10L, 64L), (s"$shared#68", 500L, 64L))
     )
   }
 
@@ -148,11 +199,11 @@ class FilesSuite extends munit.FunSuite:
 
   // -- metrics ---------------------------------------------------------------------
 
-  test("column metrics are read by field id and rendered as Iceberg renders values of their type") {
+  test("column metrics are read by field id and spelled as Bounds spells values of their type") {
     val metrics = named(pageviews, "us-late.parquet").columns.map(m => m.name -> m).toMap
     assertEquals(metrics.keySet, Set("id", "event_ts", "country", "url"))
     assertEquals((metrics("id").lowerBound, metrics("id").upperBound), (Some("2000"), Some("2299")))
-    assertEquals(metrics("event_ts").lowerBound, Some("2026-09-07T00:00:00+00:00"))
+    assertEquals(metrics("event_ts").lowerBound, Some("2026-09-07T00:00:00Z"))
     assertEquals(metrics("event_ts").typeName, "timestamptz")
   }
 
@@ -205,6 +256,41 @@ class FilesSuite extends munit.FunSuite:
         index.partitions.map(p => Read.partitionFiles(table, p.key).files.map(_.name)).toSet,
         Set(Vector("a.parquet"), Vector("b.parquet"))
       )
+    }
+  }
+
+  test("partitions go by their values, not their text: bucket 2 before bucket 10, a null last") {
+    val schema = new org.apache.iceberg.Schema(
+      org.apache.iceberg.types.Types.NestedField.optional(1, "id", org.apache.iceberg.types.Types.LongType.get()),
+      org.apache.iceberg.types.Types.NestedField.optional(2, "c", org.apache.iceberg.types.Types.StringType.get())
+    )
+    val spec = org.apache.iceberg.PartitionSpec.builderFor(schema).bucket("id", 16).identity("c").build()
+    Using.resource(org.apache.iceberg.inmemory.InMemoryCatalog()) { memory =>
+      memory.initialize("memory", Map("warehouse" -> "memory://order").asJava)
+      memory.createNamespace(org.apache.iceberg.catalog.Namespace.of("n"))
+      val table = memory.createTable(org.apache.iceberg.catalog.TableIdentifier.of("n", "t"), schema, spec)
+      val append = table.newAppend()
+      for (bucket, c) <- List(10 -> "b", 2 -> "b", 2 -> null, 2 -> "a", 1 -> "a") do
+        val partition = org.apache.iceberg.PartitionData(spec.partitionType)
+        partition.set(0, bucket)
+        partition.set(1, c)
+        append.appendFile(
+          org.apache.iceberg.DataFiles
+            .builder(spec)
+            .withPath(s"memory://order/t/data/$bucket-$c.parquet")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .withPartition(partition)
+            .build()
+        )
+      append.commit()
+      val index = Read.partitions(table)
+      assertEquals(
+        index.partitions.map(_.key.tuple.values.toList).toList,
+        List[List[Any]](List[Any](1, "a"), List[Any](2, "a"), List[Any](2, "b"), List[Any](2, null), List[Any](10, "b"))
+      )
+      val top = index.levels(PartitionPrefix(spec.specId, Vector.empty)).map(_.value.value).toList
+      assertEquals(top, List("1", "2", "10"))
     }
   }
 

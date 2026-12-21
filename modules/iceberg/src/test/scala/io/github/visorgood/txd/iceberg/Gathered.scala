@@ -28,7 +28,7 @@ final case class Gathered(
       .find(_.name == name)
       .getOrElse(throw java.util.NoSuchElementException(s"no $name in ${files.map(_.name).mkString(", ")}"))
 
-  def partitionOf(path: String): PartitionFiles = partitions.values.find(_.byPath.contains(path)).get
+  def partitionOf(path: String): PartitionFiles = partitions.values.find(_.byRef.contains(path)).get
 
   /** A file's panel, as the tree shows it once its metrics are in. */
   def fileTabs(path: String, formatTabs: List[io.github.visorgood.txd.Tab] = Nil): List[io.github.visorgood.txd.Tab] =
@@ -36,7 +36,7 @@ final case class Gathered(
     IcebergPanels.file(
       index,
       partition,
-      partition.byPath(path),
+      partition.byRef(path),
       Some(Loadable.Loaded(metrics.getOrElse(path, Nil))),
       formatTabs
     )

@@ -186,6 +186,7 @@ class IcebergTreeSuite extends munit.FunSuite:
     val source = IcebergSource.Metadata(table)
     val history = MetadataHistory(
       metadataFile = "v3.metadata.json",
+      newerMetadata = None,
       lastUpdatedMs = 0,
       previousFiles = Nil,
       snapshotLog = Nil,
@@ -338,10 +339,10 @@ class IcebergTreeSuite extends munit.FunSuite:
     // And where Iceberg keeps field ids in a format with none of its own: ORC's type attribute.
     val properties = Map("orc.field-id-attribute" -> "iceberg.id")
     assertEquals(
-      table.openFile(deFiles.byPath(dePath).copy(columns = List(idMetrics))),
+      table.openFile(deFiles.byRef(dePath).copy(columns = List(idMetrics))),
       Some(StandInFile(dePath, FileHints(List(id), Some(1000), properties, records = Some(100))))
     )
-    assertEquals(table.openFile(deFiles.byPath(dvPath)), None)
+    assertEquals(table.openFile(deFiles.files.find(_.path == dvPath).get), None)
   }
 
   test("a file is titled by its table and its name") {

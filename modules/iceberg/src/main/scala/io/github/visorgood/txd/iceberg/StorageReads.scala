@@ -4,7 +4,7 @@
 package io.github.visorgood.txd.iceberg
 
 import io.github.visorgood.txd.Storage
-import org.apache.iceberg.{ManifestContent, ManifestFiles, ReachableFileUtil}
+import org.apache.iceberg.{BaseTable, ManifestContent, ManifestFiles, ReachableFileUtil, StaticTableOperations}
 
 import java.time.{Duration, Instant}
 import scala.jdk.CollectionConverters.*
@@ -23,15 +23,21 @@ object StorageReads:
     */
   def report(context: TableContext, storage: Storage, now: Instant, olderThan: Duration): StorageReport =
     val location = context.table.location
+    // Opened at an older metadata file, the table has moved on: the newest's files are named too,
+    // or they would be taken for orphans that `remove_orphan_files` never removes.
+    val newest = context.newerMetadata.map(path =>
+      TableContext(BaseTable(StaticTableOperations(path, context.io), context.name), context.pool)
+    )
     StorageReport.compare(
       location,
-      named(context),
+      named(context) ++ newest.toVector.flatMap(named),
       Option(ReachableFileUtil.versionHintLocation(context.table)),
       storage
         .list(location.stripSuffix("/") + "/")
         .map(info => StoredFile(info.path, info.size, info.modified.map(_.toEpochMilli))),
       now,
-      olderThan
+      olderThan,
+      context.newerMetadata
     )
 
   /** Every file the metadata names, in the order it is named: the metadata first, the data last.

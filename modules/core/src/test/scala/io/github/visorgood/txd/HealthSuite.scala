@@ -197,7 +197,7 @@ class HealthSuite extends munit.FunSuite:
     )
   }
 
-  test("a tab tells each check as a block of labelled rows, in the index's order") {
+  test("a tab tells each check as a block of labelled rows, in the index's order; a failure in full") {
     assertEquals(
       HealthPanels.details(results).map(text),
       List(
@@ -210,6 +210,7 @@ class HealthSuite extends munit.FunSuite:
           "",
           "✗ manifests",
           "  error    unexpected manifest list",
+          "           gone",
           "",
           "✓ default-spec-id",
           "  against  1 · table-metadata",

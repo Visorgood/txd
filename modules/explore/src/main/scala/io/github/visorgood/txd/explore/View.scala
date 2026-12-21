@@ -48,6 +48,9 @@ object View:
   /** The narrowest a shrinking column gets: room for a few characters and the ellipsis. */
   private val MinWidth = 8
 
+  /** The narrowest the column that names a row gets, unless its values are all narrower. */
+  private val KeyWidth = 24
+
   /** A tab laid out at a width, every line of it at once: for tests and the CLI. */
   def lines(tab: Tab, width: Int): Vector[Line] = layout(tab, width).all
 
@@ -72,10 +75,21 @@ object View:
       })
     case Section.Grid(title, note, columns, rows) =>
       val widths = columnWidths(columns, rows, width - Indent.length)
-      val header = Indent + columns.zip(widths).map((column, w) => pad(column.header, w, column.align)).mkString(Gap)
+      // A column left out has no width: it is not drawn, nor its cells.
+      val shown = columns.indices.filter(widths(_) >= 0).toList
+      val header =
+        Indent + shown.map(i => pad(columns(i).header, widths(i), columns(i).align)).mkString(Gap)
       val top = heading(title, note, width) :+ List(Cell(header.stripTrailing, Tone.Dim))
       val cells = rows.toVector
-      Laid(top.size + cells.size, i => if i < top.size then top(i) else row(columns, widths, cells(i - top.size)))
+      val kept = shown.map(columns)
+      val keptWidths = shown.map(widths)
+      def only(row: List[Cell]) =
+        val padded = row.padTo(columns.size, Cell("")).toVector
+        shown.map(padded)
+      Laid(
+        top.size + cells.size,
+        i => if i < top.size then top(i) else this.row(kept, keptWidths, only(cells(i - top.size)))
+      )
     case Section.Text(lines) =>
       Laid.of(lines.toVector.map(line => fit(line, width)))
     case Section.Prose(lines) =>
@@ -93,10 +107,13 @@ object View:
     val runs = laid.zipWithIndex.flatMap((cell, i) => if i == 0 then List(cell) else List(Cell(Gap), cell))
     Cell(Indent) :: trimEnd(runs)
 
-  /** Natural widths, then shrunk from the widest shrinkable column down until the grid fits.
+  /** Natural widths, then shrunk from the widest shrinkable column down until the grid fits; if
+    * it still does not, its optional columns are left out, from the right – -1 for each – and the
+    * rest shrunk again from their natural widths, so the room a column left is given back.
     *
     * Taking from the widest first evens the shrinkable columns out rather than starving one,
-    * which keeps two long columns – a path and a value, say – both partly readable.
+    * which keeps two long columns – a path and a value, say – both partly readable. The first
+    * column, which names the row, stops at [[KeyWidth]], so the rows stay told apart.
     */
   private[txd] def columnWidths(columns: List[Column], rows: List[List[Cell]], width: Int): List[Int] =
     // One pass over the rows, not one per column: a grid can have a hundred thousand.
@@ -104,10 +121,13 @@ object View:
     rows.foreach(_.iterator.zipWithIndex.foreach { (cell, i) =>
       if i < natural.length then natural(i) = natural(i).max(cell.text.length)
     })
-    val floor = columns
-      .zip(natural)
-      .map((column, w) => if column.shrink == Shrink.Never then w else w.min(MinWidth.max(column.header.length)))
-    val total = (widths: List[Int]) => widths.sum + Gap.length * (widths.size - 1).max(0)
+    val floor = columns.zipWithIndex.map { (column, i) =>
+      val least = (if i == 0 then KeyWidth else MinWidth).max(column.min).max(column.header.length)
+      if column.shrink == Shrink.Never then natural(i) else natural(i).min(least)
+    }
+    val total = (widths: List[Int]) =>
+      val shown = widths.filter(_ >= 0)
+      shown.sum + Gap.length * (shown.size - 1).max(0)
     @annotation.tailrec
     def shrink(widths: List[Int]): List[Int] =
       if total(widths) <= width then widths
@@ -117,7 +137,15 @@ object View:
         else
           val widest = candidates.maxBy(widths)
           shrink(widths.updated(widest, widths(widest) - 1))
-    shrink(natural.toList)
+    @annotation.tailrec
+    def leaveOut(out: Set[Int]): List[Int] =
+      val widths = shrink(natural.toList.zipWithIndex.map((w, i) => if out(i) then -1 else w))
+      if total(widths) <= width then widths
+      else
+        columns.indices.reverse.find(i => columns(i).optional && !out(i)) match
+          case None => widths
+          case Some(i) => leaveOut(out + i)
+    leaveOut(Set.empty)
 
   private def pad(text: String, width: Int, align: Align): String = align match
     case Align.Left => text.padTo(width, ' ')
@@ -130,6 +158,9 @@ object View:
         case Shrink.Never => text
         case Shrink.KeepStart => text.take(width - 1) + "…"
         case Shrink.KeepEnd => "…" + text.takeRight(width - 1)
+        case Shrink.Middle =>
+          val head = (width - 1) / 2
+          text.take(head) + "…" + text.takeRight(width - 1 - head)
 
   /** A line too wide for the pane gives up the end of its last run – or the start, for a path. */
   private def fit(line: Line, width: Int): Line =

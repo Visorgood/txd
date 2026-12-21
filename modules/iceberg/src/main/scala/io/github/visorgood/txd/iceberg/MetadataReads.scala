@@ -46,6 +46,7 @@ object MetadataReads:
       lastColumnId = metadata.lastColumnId,
       lastPartitionId = metadata.lastAssignedPartitionId,
       metadataFile = Option(metadata.metadataFileLocation),
+      newerMetadata = context.newerMetadata,
       encryptionKeys = Option(metadata.encryptionKeys).fold(Nil)(_.asScala.toList).map { key =>
         EncryptionKeyRow(key.keyId, Option(key.encryptedById))
       },
@@ -130,6 +131,7 @@ object MetadataReads:
     val schemas = metadata.schemas.asScala.toList.sortBy(_.schemaId)
     MetadataHistory(
       metadataFile = metadata.metadataFileLocation,
+      newerMetadata = context.newerMetadata,
       lastUpdatedMs = metadata.lastUpdatedMillis,
       previousFiles =
         metadata.previousFiles.asScala.toList.map(entry => MetadataLogRow(entry.timestampMillis, entry.file)),

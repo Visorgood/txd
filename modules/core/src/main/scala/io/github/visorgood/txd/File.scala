@@ -71,7 +71,8 @@ object FileHints:
 
 /** One column as the table knows it, with what a file may know it by – an id, a physical name –
   * and the statistics the table keeps for it in this file, each absent when the table keeps none.
-  * Bounds are rendered by the table format, so they are shown beside the file's, not compared.
+  * Bounds are spelled as [[Bounds]] spells a value of `typeName`, the table's name for the
+  * column's type, as a file format spells its own: so the two compare.
   */
 final case class ColumnHint(
     fieldId: Option[Int],

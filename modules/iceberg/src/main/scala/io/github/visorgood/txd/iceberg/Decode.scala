@@ -3,10 +3,10 @@
 
 package io.github.visorgood.txd.iceberg
 
-import io.github.visorgood.txd.{ColumnHint, Failure, FailureException}
+import io.github.visorgood.txd.{Bounds, ColumnHint, Failure, FailureException}
 import org.apache.iceberg.transforms.{Transform, Transforms}
 import org.apache.iceberg.types.{Conversions, Type, TypeUtil, Types}
-import org.apache.iceberg.util.ContentFileUtil
+import org.apache.iceberg.util.{ByteBuffers, ContentFileUtil, DateTimeUtil}
 import org.apache.iceberg.{
   ContentFile,
   DeleteFile,
@@ -24,6 +24,7 @@ import org.apache.iceberg.{
 }
 
 import java.nio.ByteBuffer
+import java.time.{Instant, LocalDateTime, LocalTime, ZoneOffset}
 import java.util.Locale
 import scala.jdk.CollectionConverters.*
 import scala.util.Try
@@ -68,6 +69,11 @@ private[iceberg] object Decode:
       contentSizeInBytes = delete.flatMap(file => Option(file.contentSizeInBytes)).map(_.longValue),
       manifest = manifest
     )
+
+  /** A file's [[FileRow.ref]]: its path, and a deletion vector's offset in its Puffin file. */
+  def ref(file: ContentFile[?]): String = file match
+    case delete: DeleteFile => FileRow.ref(delete.location, Option(delete.contentOffset).map(_.longValue))
+    case _ => file.location
 
   /** What a file holds. A deletion vector is a position-delete file stored in Puffin. */
   def content(file: ContentFile[?]): Content = file.content match
@@ -209,16 +215,26 @@ private[iceberg] object Decode:
       addedRows = Option(manifest.addedRowsCount).map(_.longValue),
       existingRows = Option(manifest.existingRowsCount).map(_.longValue),
       deletedRows = Option(manifest.deletedRowsCount).map(_.longValue),
-      // A summary's bounds are values of the partition field's own type: a day is a date.
+      // A summary's bounds are values of the partition field's own type, printed under its
+      // transform as a partition's values are: a month is 2026-09, not the 680 it is stored as.
       partitions = fields.zip(types).zip(summaries).map { case ((field, partitionField), summary) =>
+        val fieldType = partitionField.`type`
+        val transform = field.transform.asInstanceOf[Transform[Any, Any]]
+        def bound(buffer: ByteBuffer) =
+          if field.transform.isIdentity then human(fieldType, buffer)
+          else
+            Try(transform.toHumanString(fieldType, Conversions.fromByteBuffer[Any](fieldType, buffer.duplicate)))
+              .getOrElse(human(fieldType, buffer))
+        val floating = fieldType.typeId == Type.TypeID.FLOAT || fieldType.typeId == Type.TypeID.DOUBLE
         FieldSummary(
           field = field.name,
           transform = field.transform.toString,
           source = context.columns.name(field.sourceId),
           containsNull = summary.containsNull,
-          containsNaN = Option(summary.containsNaN).map(_.booleanValue),
-          lower = Option(summary.lowerBound).map(human(partitionField.`type`, _)),
-          upper = Option(summary.upperBound).map(human(partitionField.`type`, _))
+          // Only a float or double can be NaN: a writer's false for any other type says nothing.
+          containsNaN = Option(summary.containsNaN).filter(_ => floating).map(_.booleanValue),
+          lower = Option(summary.lowerBound).map(bound),
+          upper = Option(summary.upperBound).map(bound)
         )
       },
       firstRowId = Option(manifest.firstRowId).map(_.longValue),
@@ -293,12 +309,27 @@ private[iceberg] object Decode:
   def defaultText(fieldType: Type, value: Any): String =
     Try(Transforms.identity[Any]().toHumanString(fieldType, value)).getOrElse(value.toString)
 
-  /** A bound as Iceberg prints a value of its type: timestamps as timestamps, binary as base64.
+  /** A bound spelled as [[Bounds]] spells a value of its type – as a Parquet footer's and an ORC
+    * tail's are, so a file's Check tab reads across: bytes in hex, where Iceberg prints base64; a
+    * time to the second; a timestamp with a zone in UTC, ending `Z`; a decimal plain. Anything
+    * else as Iceberg prints it.
     *
     * Falls back to the size for a type whose bounds are not single values – a `variant`'s are a
     * serialized map of its own – rather than failing the whole file over one cell.
     */
   def human(fieldType: Type, buffer: ByteBuffer): String =
-    Try(
-      Transforms.identity[Any]().toHumanString(fieldType, Conversions.fromByteBuffer[Any](fieldType, buffer.duplicate))
-    ).getOrElse(s"${buffer.remaining} bytes")
+    Try {
+      val value = Conversions.fromByteBuffer[Any](fieldType, buffer.duplicate)
+      (fieldType, value) match
+        case (_, bytes: ByteBuffer) => Bounds.hex(ByteBuffers.toByteArray(bytes))
+        case (_: Types.TimeType, micros: java.lang.Long) => Bounds.time(LocalTime.ofNanoOfDay(micros * 1000))
+        case (t: Types.TimestampType, micros: java.lang.Long) =>
+          moment(t.shouldAdjustToUTC, DateTimeUtil.timestamptzFromMicros(micros).toInstant)
+        case (t: Types.TimestampNanoType, nanos: java.lang.Long) =>
+          moment(t.shouldAdjustToUTC, DateTimeUtil.timestamptzFromNanos(nanos).toInstant)
+        case (_, decimal: java.math.BigDecimal) => Bounds.decimal(decimal)
+        case _ => Transforms.identity[Any]().toHumanString(fieldType, value)
+    }.getOrElse(s"${buffer.remaining} bytes")
+
+  private def moment(withZone: Boolean, instant: Instant): String =
+    if withZone then Bounds.instant(instant) else Bounds.timestamp(LocalDateTime.ofInstant(instant, ZoneOffset.UTC))

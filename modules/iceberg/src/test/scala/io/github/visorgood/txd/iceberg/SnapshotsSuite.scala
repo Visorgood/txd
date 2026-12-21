@@ -94,7 +94,7 @@ class SnapshotsSuite extends munit.FunSuite:
     )
     val rendered = List(row(id = 7, deletes = mixed)).lines
     assert(rendered.last.contains("+1 dv, +1 eq"), rendered.mkString("\n"))
-    assert(rendered.last.contains("+1 pos, +3 eq"), rendered.mkString("\n"))
+    assert(rendered.last.contains("+1 pos, +3 eq keys"), rendered.mkString("\n"))
   }
 
   test("a writer that only counts delete files in total still gets that count shown") {
@@ -156,7 +156,7 @@ class SnapshotsSuite extends munit.FunSuite:
     val rendered = List(update, delete, append).lines
     val rows = rendered.drop(3) // under the heading, what it shows and the column header
     assert(rows(0).contains("+1 dv, +1 eq"), rendered.mkString("\n"))
-    assert(rows(0).contains("+1 pos, +3 eq"), rendered.mkString("\n"))
+    assert(rows(0).contains("+1 pos, +3 eq keys"), rendered.mkString("\n"))
     assert(rows(1).contains("+1 dv"), rendered.mkString("\n"))
     assert(rows(1).contains("+5 pos"), rendered.mkString("\n"))
   }

@@ -32,7 +32,7 @@ table's properties*, not *someone chose it*: writers store some at creation that
 | Mark | Result |
 |---|---|
 | `!` | a finding: the table does not match what it declares |
-| `✗` | could not check: the read failed |
+| `✗` | could not check: the read failed – a missing manifest fails the checks that read the files, naming it, and no others |
 | `✓` | passed: the line says what was seen |
 | `–` | not applicable: nothing to check |
 
@@ -44,12 +44,12 @@ tells more. A tab shows each check in rows: `against` (the threshold and where i
 
 | Tab | Checks | Facts |
 |---|---|---|
-| Summary | all | data, partitions, the week's writes; the write modes declared |
+| Summary | all | data, partitions, the week's writes; delete files that apply to no live data file; files named but missing, once `storage` is listed; the write modes declared |
 | Metadata | `commit.manifest.target-size-bytes` | manifests; `metadata.json` and its log; column bounds and statistics |
 | Data | `write.target-file-size-bytes` | files in the bands of the table's thresholds; sizes as bars |
 | Partitioning | `default-spec-id` | files by spec; files and bytes per partition |
 | Sorting | `default-sort-order-id` | files by sort order |
-| Deletes | `delete-ratio-threshold`, the write modes | delete files by kind |
+| Deletes | `delete-ratio-threshold`, the write modes | delete files by kind; those that apply to no live data file, which `rewrite_data_files` with `remove-dangling-deletes` removes |
 | History | `history.expire.max-snapshot-age-ms` | snapshots, refs; the week's commits by engine |
 
 Bars run from the 1st percentile to the 99th, in five rows; values within a tenth of their
@@ -61,8 +61,9 @@ median are one bar. That is drawing, not a threshold.
 
 Data files outside the range `rewrite_data_files` leaves alone: 75 % to 180 % of the target
 (default 512 MiB), in partitions that hold at least 75 % of it. In a smaller partition no rewrite
-can make a file in the range, so its files are counted and no finding: a table of small
-partitions passes, and says why. The finding says how many are under `read.split.open-file-cost`
+can make a file in the range, so its files are counted apart. They are still a finding when
+`rewrite_data_files` would merge them – fewer files, though none reaches the range; a table of small
+partitions where it would not passes, and says why. The finding says how many are under `read.split.open-file-cost`
 (4 MiB, the least a split counts a file as) and in how many partitions. **Fix**: `rewrite_data_files`,
 with an estimate by its planner's rule – a partition's files are taken when there are
 `min-input-files` (5) of them, or more than one with more bytes than the target, or more bytes

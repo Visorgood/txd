@@ -21,18 +21,28 @@ object HealthTabs:
 
   val Names: List[String] = "Summary" :: Topic.values.toList.map(_.toString)
 
-  def tabs(table: String, facts: Option[Loadable[HealthFacts]], index: Option[Loadable[PartitionIndex]]): List[Tab] =
+  def tabs(
+      table: String,
+      facts: Option[Loadable[HealthFacts]],
+      index: Option[Loadable[PartitionIndex]],
+      storage: Option[Loadable[StorageReport]] = None
+  ): List[Tab] =
     facts match
       case Some(Loadable.Loaded(read)) =>
         val counted = index.collect { case Loadable.Loaded(found) => found }
         val metadata = HealthChecks.metadata(read, table)
-        val layout = counted.map(HealthChecks.layout(read, _, table))
+        // The planning pass failing fails the checks that wait for it, and no others.
+        val layout = index match
+          case Some(Loadable.Loaded(found)) => Some(HealthChecks.layout(read, found, table))
+          case Some(Loadable.Failed(failure)) => Some(HealthChecks.layoutFailed(failure))
+          case _ => None
         def about(topic: Topic) =
           (layout.toList.flatten ::: metadata).filter(result => HealthChecks.topic(result.check) == topic)
-        def waiting(sections: PartitionIndex => List[Section]) = counted.fold(Panels.pending(index))(sections)
+        def waiting(checks: List[Section])(sections: PartitionIndex => List[Section]) =
+          counted.fold(if layout.isDefined then checks else Panels.pending(index))(found => checks ::: sections(found))
         Tab(
           "Summary",
-          overview(read, counted) :: modes(read) :: layout.fold(Panels.pending(index))(found =>
+          overview(read, counted, storage) :: modes(read) :: layout.fold(Panels.pending(index))(found =>
             HealthPanels.index(found ::: metadata, check => HealthChecks.topic(check).toString)
           )
         ) :: Topic.values.toList.map { topic =>
@@ -41,10 +51,10 @@ object HealthTabs:
             topic.toString,
             topic match
               case Topic.Metadata => checks ::: files(read)
-              case Topic.Data => waiting(found => checks ::: sizes(read, found))
-              case Topic.Partitioning => waiting(found => checks ::: specs(read, found) ::: partitions(found))
-              case Topic.Sorting => waiting(found => checks ::: sorting(read, found))
-              case Topic.Deletes => waiting(found => checks ::: deletes(read, found))
+              case Topic.Data => waiting(checks)(sizes(read, _))
+              case Topic.Partitioning => waiting(checks)(found => specs(read, found) ::: partitions(found))
+              case Topic.Sorting => waiting(checks)(sorting(read, _))
+              case Topic.Deletes => waiting(checks)(deletes(read, _))
               case Topic.History => checks ::: history(read)
           )
         }
@@ -68,7 +78,11 @@ object HealthTabs:
   /** What the findings are weighed against, which the table's Overview does not show: how much
     * data there is, in how many partitions, and how it is written.
     */
-  private def overview(facts: HealthFacts, index: Option[PartitionIndex]): Section =
+  private def overview(
+      facts: HealthFacts,
+      index: Option[PartitionIndex],
+      storage: Option[Loadable[StorageReport]]
+  ): Section =
     val current = facts.description.layout.current
     val counted = index.flatMap(_.layout)
     val data = List(
@@ -84,6 +98,24 @@ object HealthTabs:
         s"at snapshot ${snapshot.id.toString}, committed ${Render.span(facts.nowMs - snapshot.timestampMs)} ago"
       ),
       List(Fact("data", Cell(if data.isEmpty then "none" else data.mkString(", ")))) :::
+        index.filter(_.dangling > 0).toList.map { found =>
+          Fact(
+            "deletes",
+            Cell(
+              s"${plural(found.dangling.toLong, "delete file applies", "delete files apply")} to no live data file",
+              Tone.Warn
+            ),
+            Cell.dim("  see Deletes")
+          )
+        } ::: List(storage match
+          case Some(Loadable.Loaded(report)) if report.missing.nonEmpty =>
+            Fact(
+              "storage",
+              Cell(s"${plural(report.missing.size.toLong, "file", "files")} named but not in storage", Tone.Bad),
+              Cell.dim("  see storage")
+            )
+          case Some(Loadable.Loaded(_)) => Fact("storage", Cell("every file named is there"))
+          case _ => Fact("storage", Cell.dim("not listed: storage compares it with the metadata"))) :::
         stacked(
           "writes",
           history.recent.headOption.toList.map(most =>
@@ -282,6 +314,18 @@ object HealthTabs:
             )
           )
           .toList ::: List(
+          Fact(
+            "applying to none",
+            Cell(count(index.dangling.toLong), if index.dangling > 0 then Tone.Warn else Tone.Plain),
+            Cell.dim("  delete files, of no live data file")
+          )
+        ) ::: (if index.dangling == 0 then Nil
+               else
+                 List(
+                   Fact("", Cell.dim("removed by rewrite_data_files with remove-dangling-deletes,")),
+                   Fact("", Cell.dim("and position deletes by rewrite_position_delete_files too"))
+                 )
+        ) ::: List(
           Fact("data files with any", Cell(count(layout.withDeletes))),
           Fact("with their own", Cell(count(layout.withScopedDeletes))),
           Fact("", Cell.dim("a deletion vector, or position deletes that name them alone"))

@@ -30,6 +30,13 @@ object HealthChecks:
   def results(facts: HealthFacts, index: PartitionIndex, table: String): List[CheckResult] =
     layout(facts, index, table) ::: metadata(facts, table)
 
+  /** The checks that wait for the planning pass, each failed with it: a missing manifest stops
+    * those, not the ones `metadata.json` and the manifest list answer.
+    */
+  def layoutFailed(failure: io.github.visorgood.txd.Failure): List[CheckResult] =
+    List("write.target-file-size-bytes", "default-sort-order-id", "default-spec-id", "delete-ratio-threshold")
+      .map(CheckResult.Failed(_, failure))
+
   /** What the planning pass's counts are checked for: they wait for it. */
   def layout(facts: HealthFacts, index: PartitionIndex, table: String): List[CheckResult] =
     List(
@@ -151,26 +158,58 @@ object HealthChecks:
           val (belowCost, _) = layout.sizes.below(t.openFileCost.value)
           val live = index.partitions.filter(_.dataFiles > 0)
           // A partition of fewer bytes than the range starts at cannot hold a file in it: however its
-          // files are rewritten, they stay under. Only the others' files are a finding.
+          // files are rewritten, they stay under. Its files are a finding only if rewrite_data_files
+          // would still merge them – into fewer files, if not into the range.
           val (small, large) = live.filter(_.candidates > 0).partition(_.dataSizeInBytes < t.minFileSize)
           val unreachable = small.map(_.candidates.toLong).sum
           val taken = rewritten(t, facts.description.spec.id, index.partitions.filter(_.candidates > 0))
+          val takenFiles = taken.map(_.candidates.toLong).sum
+          val takenBytes = taken.map(_.candidateBytes).sum
+          val takenSmall = taken.count(_.dataSizeInBytes < t.minFileSize)
           val partitioned = !live.forall(_.key.isUnpartitioned)
+          def partitions(n: Int) = s"${count(n.toLong)} ${if n == 1 then "partition" else "partitions"}"
           val tooSmall =
             if partitioned then
-              s"in ${count(small.size.toLong)} ${if small.size == 1 then "partition" else "partitions"} of less " +
-                s"than ${Render.bytes(t.minFileSize)}, where no file can reach the range"
+              s"in ${partitions(small.size)} of less than ${Render.bytes(t.minFileSize)}, where no file can reach the range"
             else s"in a table of ${Render.bytes(total.dataSizeInBytes)}, too small for any file to reach the range"
-          if large.isEmpty then
+          val underCost =
+            if belowCost > 0 then
+              s"; ${count(belowCost)} under ${t.openFileCost.key}, ${Render.bytes(t.openFileCost.value)}"
+            else ""
+          val rewrite =
+            s"rewrite_data_files would rewrite ≈ ${count(takenFiles)} files, ${Render.bytes(takenBytes)}, " +
+              s"in ${partitions(taken.size)}"
+          val verify = Some(
+            s"SELECT count(*), sum(file_size_in_bytes) FROM $table.data_files " +
+              s"WHERE file_size_in_bytes < ${t.minFileSize.toString} OR file_size_in_bytes > ${t.maxFileSize.toString}"
+          )
+          if large.isEmpty && taken.isEmpty then
             CheckResult.Applicable(
               check,
               threshold,
               Nil,
               s"${count(total.candidates)} of ${count(files)} data files outside $range of the target, " +
-                s"${Render.bytes(t.target.value)}, all $tooSmall" +
-                (if taken.isEmpty then ""
-                 else s"; rewrite_data_files would still take ≈ ${count(taken.map(_.candidates.toLong).sum)} of them")
+                s"${Render.bytes(t.target.value)}, all $tooSmall, and none rewrite_data_files would merge"
             )
+          else if large.isEmpty then
+            val scope =
+              if partitioned then s"in ${partitions(taken.size)} of less than ${Render.bytes(t.minFileSize)}"
+              else s"in a table of ${Render.bytes(total.dataSizeInBytes)}"
+            val finding = Finding(
+              check,
+              threshold,
+              Finding.Table,
+              headline = s"${share(takenFiles, files)} of data files outside $range of the target, " +
+                s"${Render.bytes(t.target.value)}, which rewrite_data_files would merge",
+              what = s"${count(takenFiles)} of ${count(files)} data files, ${Render.bytes(takenBytes)}, $scope: " +
+                "merged into fewer files, which still cannot reach the range" + underCost,
+              where =
+                Option.when(partitioned)(s"in ${count(taken.size.toLong)} of ${count(live.size.toLong)} partitions"),
+              impact = Impact(bytes = Some(takenBytes), files = Some(takenFiles)),
+              remedy = Some(rewrite),
+              verify = verify
+            )
+            CheckResult.Applicable(check, threshold, List(finding), "")
           else
             val outside = large.map(_.candidates.toLong).sum
             val outsideBytes = large.map(_.candidateBytes).sum
@@ -182,10 +221,7 @@ object HealthChecks:
                 Render.bytes(t.target.value),
               what = s"${count(outside)} of ${count(files)} data files, ${Render.bytes(outsideBytes)}, " +
                 s"outside ${Render.bytes(t.minFileSize)} – ${Render.bytes(t.maxFileSize)}" +
-                (if unreachable > 0 then s"; ${count(unreachable)} more $tooSmall" else "") +
-                (if belowCost > 0 then
-                   s"; ${count(belowCost)} under ${t.openFileCost.key}, ${Render.bytes(t.openFileCost.value)}"
-                 else ""),
+                (if unreachable > 0 then s"; ${count(unreachable)} more $tooSmall" else "") + underCost,
               where = Option.when(partitioned)(
                 s"in ${count(large.size.toLong)} of ${count(live.size.toLong)} partitions"
               ),
@@ -193,14 +229,11 @@ object HealthChecks:
               remedy = Some(
                 if taken.isEmpty then "none by rewrite_data_files' defaults: no partition has enough such files to take"
                 else
-                  s"rewrite_data_files would rewrite ≈ ${count(taken.map(_.candidates.toLong).sum)} files, " +
-                    s"${Render.bytes(taken.map(_.candidateBytes).sum)}, in ${count(taken.size.toLong)} " +
-                    (if taken.size == 1 then "partition" else "partitions")
+                  rewrite + (if takenSmall > 0 then
+                               s", ${count(takenSmall.toLong)} of them too small to reach the range"
+                             else "")
               ),
-              verify = Some(
-                s"SELECT count(*), sum(file_size_in_bytes) FROM $table.data_files " +
-                  s"WHERE file_size_in_bytes < ${t.minFileSize.toString} OR file_size_in_bytes > ${t.maxFileSize.toString}"
-              )
+              verify = verify
             )
             CheckResult.Applicable(check, threshold, List(finding), "")
 

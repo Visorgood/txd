@@ -132,9 +132,9 @@ object IcebergSource:
     def fetch(): PartitionFiles = PartitionReads.files(table.context, key)
 
   /** One file's column metrics, from the manifest that lists it: read when it is selected. */
-  final case class FileMetrics(table: IcebergTable, manifest: String, key: PartitionKey, path: String)
+  final case class FileMetrics(table: IcebergTable, manifest: String, key: PartitionKey, ref: String)
       extends IcebergSource[List[ColumnMetrics]]:
-    def fetch(): List[ColumnMetrics] = PartitionReads.metrics(table.context, manifest, key, path)
+    def fetch(): List[ColumnMetrics] = PartitionReads.metrics(table.context, manifest, key, ref)
 
   /** One snapshot in full: its manifest list, and the manifests it wrote. */
   final case class Snapshot(table: IcebergTable, snapshotId: Long) extends IcebergSource[SnapshotDetail]:
@@ -216,8 +216,12 @@ object IcebergNode:
     def label(loads: Loads): String = "health"
     def title(loads: Loads): String = s"${table.name} · health"
     override def tone(loads: Loads): Tone = Tone.Accent
-    def needs(loads: Loads): List[Source[?]] = List(facts, index)
-    def tabs(loads: Loads): List[Tab] = HealthTabs.tabs(table.name, loads(facts), loads(index))
+    private def storage = IcebergSource.StorageScan(table)
+
+    // The storage listing is read only when `storage` is opened: a health that read it would list
+    // every table it is opened on. Once it is there, health says what it found missing.
+    def needs(loads: Loads): List[Source[?]] = List(facts, index) ::: loads(storage).map(_ => storage).toList
+    def tabs(loads: Loads): List[Tab] = HealthTabs.tabs(table.name, loads(facts), loads(index), loads(storage))
 
   /** The current snapshot's partitions, as Iceberg's `partitions` table sums them, a field at a
     * time: a day, then the countries of that day. Under each spec first, once files are under
@@ -292,7 +296,7 @@ object IcebergNode:
     override def isExpandable(loads: Loads): Boolean = true
 
     override def children(loads: Loads): List[Node] =
-      loads.loaded(filesOf(key)).fold(Nil)(_.files.toList.map(file => ContentFile(table, key, file.path)))
+      loads.loaded(filesOf(key)).fold(Nil)(_.files.toList.map(file => ContentFile(table, key, file.ref)))
 
     def tabs(loads: Loads): List[Tab] =
       Panels.from(loads, index)(found => IcebergPanels.partition(found, key, loads(filesOf(key))))
@@ -301,12 +305,15 @@ object IcebergNode:
     * Iceberg's own, come from its file format – opened once its column metrics are in, since
     * the format checks its own footer against them.
     */
-  final case class ContentFile(table: IcebergTable, key: PartitionKey, path: String) extends IcebergNode:
+  /** A live file of a partition, by its [[FileRow.ref]]: the vectors of one Puffin file are as many
+    * nodes.
+    */
+  final case class ContentFile(table: IcebergTable, key: PartitionKey, ref: String) extends IcebergNode:
     private def files = filesOf(key)
-    private def row(loads: Loads): Option[FileRow] = loads.loaded(files).flatMap(_.byPath.get(path))
+    private def row(loads: Loads): Option[FileRow] = loads.loaded(files).flatMap(_.byRef.get(ref))
 
     private def metrics(loads: Loads): Option[IcebergSource.FileMetrics] =
-      row(loads).flatMap(_.manifest).map(manifest => IcebergSource.FileMetrics(table, manifest, key, path))
+      row(loads).flatMap(_.manifest).map(manifest => IcebergSource.FileMetrics(table, manifest, key, ref))
 
     /** The row with its metrics, once they are read. */
     private def full(loads: Loads): Option[FileRow] =
@@ -318,9 +325,18 @@ object IcebergNode:
 
     private def opened(loads: Loads): Option[File] = full(loads).flatMap(table.openFile)
 
-    def label(loads: Loads): String = path.substring(path.lastIndexOf('/') + 1)
+    def label(loads: Loads): String = row(loads).fold {
+      val path = ref.replaceFirst("#[0-9]+$", "")
+      path.substring(path.lastIndexOf('/') + 1)
+    }(_.name)
     def title(loads: Loads): String = s"${table.name} · ${label(loads)}"
-    override def hint(loads: Loads): Option[String] = row(loads).filter(_.content.isDelete).map(_.content.tag)
+
+    /** A delete file's kind; a deletion vector's also names the one data file it is for. */
+    override def hint(loads: Loads): Option[String] = row(loads).filter(_.content.isDelete).map { file =>
+      file.referencedDataFile.filter(_ => file.content == Content.DeletionVector) match
+        case Some(data) => s"${file.content.tag} for ${data.substring(data.lastIndexOf('/') + 1)}"
+        case None => file.content.tag
+    }
     override def tone(loads: Loads): Tone = if row(loads).exists(_.content.isDelete) then Tone.Bad else Tone.Plain
 
     // What the format needs is asked for as soon as the file is selected, not when it is opened:
@@ -336,7 +352,7 @@ object IcebergNode:
       Panels.from(loads, index) { found =>
         loads(files) match
           case Some(Loadable.Loaded(listed)) =>
-            listed.byPath.get(path) match
+            listed.byRef.get(ref) match
               case None => Panels.single(Section.text(Cell("no longer a live file of the current snapshot", Tone.Warn)))
               case Some(listedRow) =>
                 IcebergPanels.file(

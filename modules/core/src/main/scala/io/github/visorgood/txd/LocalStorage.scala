@@ -3,7 +3,6 @@
 
 package io.github.visorgood.txd
 
-import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.{Files, Path}
@@ -50,8 +49,15 @@ object LocalStorage extends StorageProvider, Storage:
     val name = file.getFileName.toString
     name.startsWith(".") && name.endsWith(".crc")
 
+  /** A `file:` location as Hadoop takes it: the scheme dropped, and an empty or `localhost`
+    * authority, and the rest as written. Never decoded as a URI: `category=x%3Dy` is the name of
+    * the directory PyIceberg made for the value `x=y`, and decoding it names one that is not there.
+    */
   private def pathOf(location: String): Path =
-    if location.startsWith("file:") then Path.of(URI.create(location)) else Path.of(location)
+    if !location.startsWith("file:") then Path.of(location)
+    else
+      val rest = location.stripPrefix("file:")
+      Path.of(if rest.startsWith("//") then rest.drop(2).dropWhile(_ != '/') else rest)
 
   private final class ChannelInput(channel: SeekableByteChannel) extends SeekableInputStream:
     def read(): Int =

@@ -28,9 +28,14 @@ object Panels:
 
   val waiting: List[Tab] = List(Tab("", List(Section.text(Cell.dim("loading…")))))
 
-  /** A failure as the CLI prints it, each line marked bad. */
+  /** A failure as the CLI prints it, each line marked bad – but a line that is a path, which, too
+    * long for the pane, keeps its end: the file's name.
+    */
   def failed(failure: Failure): Section =
-    Text(Render.failure.lines(failure).map(line => List(Cell(line, Tone.Bad))))
+    Text(Render.failure.lines(failure).map { line =>
+      val text = line.trim
+      List(Cell(line, if text.contains('/') && !text.contains(' ') then Tone.Path else Tone.Bad))
+    })
 
   def single(sections: Section*): List[Tab] = List(Tab("", sections.toList))
 
@@ -62,7 +67,7 @@ object Panels:
   /** The column of bars beside a size: each row's size against the largest in the same grid, so
     * the full bar is that row and the rest are fractions of it. Never a share of a total.
     */
-  val bars: Column = Column("VS LARGEST")
+  val bars: Column = Column("VS LARGEST", optional = true)
   def left(header: String): Column = Column(header)
 
   /** `1.6x`: how much a codec saved. */

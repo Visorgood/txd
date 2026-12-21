@@ -592,12 +592,27 @@ class ExplorerSuite extends munit.FunSuite:
 
   // -- reloading ----------------------------------------------------------------
 
-  test("r reads again what the selected node reads, but not what the open node above lists it from") {
-    val (reloaded, cmds) = run(onFile, Msg.Pressed(Key.Char('r')))
-    assertEquals(cmds, List(Cmd.Load(blocks.index)))
-    assertEquals(reloaded.loads(blocks.index), Some(Loadable.Loading))
-    assertEquals(reloaded.loads(Toy.Files(clicksTable)).map(_ != Loadable.Loading), Some(true))
-    assertEquals(reloaded.selected, file("a.blk"))
+  test("r below a table opens the table again, then goes back down to where it was as the tree answers") {
+    val (onIndex, _) = run(onFile, Msg.Pressed(Key.Char(']')))
+    val (reloaded, cmds) = run(onIndex, Msg.Pressed(Key.Char('r')))
+    assertEquals(cmds, List(Cmd.Load(opened(clicksName))))
+    assertEquals(reloaded.selected, clicks)
+    val listing = List("a.blk" -> "blocks", "b.blk" -> "blocks")
+    val (reopened, more) = run(reloaded, Msg.Loaded(opened(clicksName), Right(clicksTable)))
+    assertEquals((reopened.selected, more), (files, List(Cmd.Load(Toy.Files(clicksTable)))))
+    val (back, last) = run(reopened, Msg.Loaded(Toy.Files(clicksTable), Right(listing)))
+    assertEquals((back.selected, last), (file("a.blk"), List(Cmd.Load(blocks.index))))
+    assertEquals((back.tab, back.restoring), (onIndex.tab, None))
+  }
+
+  test("going back after r stops where a label is no longer there, and a key gives it up") {
+    val (reloaded, _) = run(onFile, Msg.Pressed(Key.Char('r')), Msg.Loaded(opened(clicksName), Right(clicksTable)))
+    val (gone, _) = run(reloaded, Msg.Loaded(Toy.Files(clicksTable), Right(List("b.blk" -> "blocks"))))
+    assertEquals((gone.selected, gone.restoring), (files, None))
+    val (moved, _) =
+      run(reloaded, Msg.Pressed(Key.Up), Msg.Loaded(Toy.Files(clicksTable), Right(List("a.blk" -> "blocks"))))
+    assertEquals(moved.restoring, None)
+    assertNotEquals(moved.selected, file("a.blk"))
   }
 
   test("r on a table opens it again, and closes what was open below it") {
@@ -613,8 +628,8 @@ class ExplorerSuite extends munit.FunSuite:
     val (onBlocks, _) = select(file("a.blk"), atFiles)
     val (broken, _) = run(onBlocks, Msg.Loaded(blocks.index, Left(failure)), Msg.Pressed(Key.NextTab))
     val (retried, cmds) = run(broken, Msg.Pressed(Key.Char('r')))
-    assertEquals(cmds, List(Cmd.Load(blocks.index)))
-    assertEquals(retried.focus, Focus.Panel)
+    assertEquals(cmds, List(Cmd.Load(opened(clicksName))))
+    assertEquals((retried.focus, retried.loads(blocks.index)), (Focus.Panel, None))
     assertEquals(run(retried, Msg.Pressed(Key.Char('r')))._2, Nil)
   }
 

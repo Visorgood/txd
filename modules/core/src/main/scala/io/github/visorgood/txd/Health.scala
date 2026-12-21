@@ -360,13 +360,15 @@ object HealthPanels:
     val findings = ordered(results.collect { case CheckResult.Applicable(_, _, found, _) => found }.flatten)
       .map(found => Entry(found.check, Cell("!", Tone.Warn), Tone.Warn, found.headline, rows(found)))
     val failed = results.collect { case CheckResult.Failed(check, failure) =>
-      val error = Render.failure.lines(failure).headOption.fold("")(_.stripPrefix("error: "))
+      val lines = Render.failure.lines(failure).map(_.trim)
+      val error = lines.headOption.fold("")(_.stripPrefix("error: "))
       Entry(
         check,
         Cell("✗", Tone.Bad),
         Tone.Bad,
         s"$check could not be checked: $error",
-        labelled(List("error" -> error))
+        // What the failure says after its first line – the file, what to do – is the detail.
+        labelled(("error" -> error) :: lines.drop(1).map("" -> _))
       )
     }
     val passed = results.collect { case CheckResult.Applicable(check, threshold, Nil, measured) =>

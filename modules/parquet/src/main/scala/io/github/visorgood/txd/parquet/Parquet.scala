@@ -3,22 +3,24 @@
 
 package io.github.visorgood.txd.parquet
 
-import io.github.visorgood.txd.{Failure, FailureException, Storage}
+import io.github.visorgood.txd.{Bounds, Failure, FailureException, Storage}
 import org.apache.parquet.column.statistics.Statistics
 import org.apache.parquet.format.Util
 import org.apache.parquet.format.converter.ParquetMetadataConverter
 import org.apache.parquet.hadoop.ParquetFileReader
 import org.apache.parquet.hadoop.metadata.{BlockMetaData, ColumnChunkMetaData, FileMetaData}
+import org.apache.parquet.io.api.Binary
 import org.apache.parquet.io.{DelegatingSeekableInputStream, InputFile, SeekableInputStream}
-import org.apache.parquet.schema.PrimitiveType
+import org.apache.parquet.schema.{LogicalTypeAnnotation, PrimitiveType}
 
 import java.io.{BufferedInputStream, ByteArrayInputStream, InputStream}
 import java.nio.charset.StandardCharsets
 import java.nio.{ByteBuffer, ByteOrder}
+import java.time.{Instant, LocalDateTime, LocalTime, ZoneOffset}
 import java.util.Locale
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
-import scala.util.Using
+import scala.util.{Try, Using}
 
 /** The boundary with parquet-hadoop (R15), as the iceberg module's reads and `Decode` are with Iceberg.
   *
@@ -106,7 +108,46 @@ object Parquet:
         merged
       }
       .filter(_.hasNonNullValue)
-      .map(merged => (merged.minAsString, merged.maxAsString))
+      .map(minMax)
+
+  /** A column's least and greatest value, spelled as [[Bounds]] spells them, so the table's beside
+    * them read across: a time, a timestamp and a decimal from the value and its logical type;
+    * bytes with none in hex. The rest – a string, a UUID, a number, an INT96 – as Parquet's own
+    * stringifier spells them, which follows the logical type.
+    */
+  private[parquet] def minMax(stats: Statistics[?]): (String, String) =
+    val primitive = stats.`type`
+    def spelled(value: Any, parquets: => String): String =
+      Try(spell(primitive, value)).toOption.flatten.getOrElse(parquets)
+    (spelled(stats.genericGetMin, stats.minAsString), spelled(stats.genericGetMax, stats.maxAsString))
+
+  private def spell(primitive: PrimitiveType, value: Any): Option[String] =
+    import LogicalTypeAnnotation.{
+      DecimalLogicalTypeAnnotation,
+      TimeLogicalTypeAnnotation,
+      TimeUnit,
+      TimestampLogicalTypeAnnotation
+    }
+    def nanos(unit: TimeUnit, n: Long): Long = unit match
+      case TimeUnit.MILLIS => n * 1_000_000L
+      case TimeUnit.MICROS => n * 1_000L
+      case TimeUnit.NANOS => n
+    (Option(primitive.getLogicalTypeAnnotation), value) match
+      case (Some(time: TimeLogicalTypeAnnotation), n: java.lang.Number) =>
+        Some(Bounds.time(LocalTime.ofNanoOfDay(nanos(time.getUnit, n.longValue))))
+      case (Some(stamp: TimestampLogicalTypeAnnotation), n: java.lang.Number) =>
+        val total = nanos(stamp.getUnit, n.longValue)
+        val instant = Instant.ofEpochSecond(Math.floorDiv(total, 1_000_000_000L), Math.floorMod(total, 1_000_000_000L))
+        Some(
+          if stamp.isAdjustedToUTC then Bounds.instant(instant)
+          else Bounds.timestamp(LocalDateTime.ofInstant(instant, ZoneOffset.UTC))
+        )
+      case (Some(decimal: DecimalLogicalTypeAnnotation), n: java.lang.Number) =>
+        Some(Bounds.decimal(java.math.BigDecimal.valueOf(n.longValue, decimal.getScale)))
+      case (Some(decimal: DecimalLogicalTypeAnnotation), bytes: Binary) =>
+        Some(Bounds.decimal(java.math.BigDecimal(java.math.BigInteger(bytes.getBytes), decimal.getScale)))
+      case (None, bytes: Binary) => Some(Bounds.hex(bytes.getBytes))
+      case _ => None
 
   /** One column chunk's page index (R15): where each page is and which rows it holds, and – when
     * the writer wrote a column index too – each page's null count and bounds.
@@ -143,10 +184,9 @@ object Parquet:
             for
               min <- mins.flatMap(_.lift(page))
               max <- maxes.flatMap(_.lift(page))
-            yield
-              val stats =
-                Statistics.getBuilderForReading(chunk.primitive).withMin(bytes(min)).withMax(bytes(max)).build()
-              (stats.minAsString, stats.maxAsString)
+            yield minMax(
+              Statistics.getBuilderForReading(chunk.primitive).withMin(bytes(min)).withMax(bytes(max)).build()
+            )
         PageMeta(
           ordinal = page,
           offset = index.getOffset(page),
@@ -238,10 +278,8 @@ object Parquet:
       ),
       valueCount = chunk.getValueCount,
       nullCount = statistics.filter(_.isNumNullsSet).map(_.getNumNulls),
-      // The stringifier is Parquet's own and follows the logical type: a timestamp, a decimal
-      // with its scale, a UTF-8 string – or hex for bytes without one.
-      min = statistics.filter(_.hasNonNullValue).map(_.minAsString),
-      max = statistics.filter(_.hasNonNullValue).map(_.maxAsString),
+      min = statistics.filter(_.hasNonNullValue).map(minMax(_)._1),
+      max = statistics.filter(_.hasNonNullValue).map(minMax(_)._2),
       compressedSize = chunk.getTotalSize,
       uncompressedSize = chunk.getTotalUncompressedSize,
       firstDataPageOffset = chunk.getFirstDataPageOffset,

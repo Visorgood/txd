@@ -63,7 +63,7 @@ object PartitionReads:
           tasks.forEach { task =>
             add(task.file)
             layout.add(task)
-            if !task.deletes.isEmpty then deletesOf += task.file.location -> task.deletes.asScala.toList.map(_.location)
+            if !task.deletes.isEmpty then deletesOf += task.file.location -> task.deletes.asScala.toList.map(Decode.ref)
           }
         }
         snapshot.deleteManifests(context.io).forEach { manifest =>
@@ -78,7 +78,7 @@ object PartitionReads:
           specs = specs,
           partitions = sums.toVector
             .map { case (key, (values, totals)) => PartitionSummary(key, values, totals) }
-            .sortBy(p => (p.key.specId, p.label)),
+            .sortBy(_.key)(using PartitionIndex.ByKey),
           deletesOf = deletesOf.result(),
           layout = Some(layout.result)
         )
@@ -112,13 +112,13 @@ object PartitionReads:
     * the same manifest free, but hold the metrics of every file it lists – tens of thousands, in
     * a partition of a hundred thousand files.
     */
-  def metrics(context: TableContext, manifestPath: String, key: PartitionKey, path: String): List[ColumnMetrics] =
+  def metrics(context: TableContext, manifestPath: String, key: PartitionKey, ref: String): List[ColumnMetrics] =
     val spec = context.spec(key.specId)
     context.current
       .flatMap(_.allManifests(context.io).asScala.find(_.path == manifestPath))
       .flatMap { manifest =>
         Using.resource(reader(context, manifest, spec, key.tuple))(
-          _.iterator.asScala.find(_.location == path).map(Decode.metrics(context, _))
+          _.iterator.asScala.find(entry => Decode.ref(entry) == ref).map(Decode.metrics(context, _))
         )
       }
       .getOrElse(Nil)

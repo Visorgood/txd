@@ -18,7 +18,7 @@ each table opening on its health (decision 14) – and four commands that print 
 `describe`, `snapshots`, `refs` (decision 7). `txd demo` makes a table to try it on. Catalogs:
 Hadoop, REST with its authentication, Hive Metastore, a table by path (decision 12); storage:
 local and S3. A million-file table is explored without holding its files (decision 6). The read
-path grows in `explore`, not in commands (decision 11). 491 tests.
+path grows in `explore`, not in commands (decision 11). 513 tests.
 
 Code comments still name use cases by old ids (`R6`, `R17`); the roadmap no longer defines them.
 Docs do not use them.
@@ -186,8 +186,16 @@ Things that have cost time.
   to start.
 - Quitting starts a fetch's cancel, never awaits it (`Explore.abandonable`): a socket read may
   ignore an interrupt.
+- `r` below a table reloads the table (`Source.reopens`, on `Opened`), then walks back down by
+  labels (`Explorer.restore`): a node whose label changes on reload is not found again.
+- A grid's first column stops shrinking at `View.KeyWidth`; `optional` columns are left out from
+  the right when the rest still do not fit. A new grid names its optional columns.
 
 **Iceberg**
+- A deletion vector is told apart by `FileRow.ref` – its Puffin path and content offset – never
+  by path: one Puffin file holds the vectors of many data files.
+- A table opened at an older `metadata.json` is pinned (`PinnedOperations`); `storage` counts the
+  newest version's files as named too, or the live files would be orphans.
 - A big table is three reads, never one: `PartitionReads.partitions`, `.files`, `.metrics`. The
   reader reuses its partition struct – copy values out; key partitions by spec id and values,
   never `partitionToPath`.
@@ -212,6 +220,10 @@ Things that have cost time.
   every footer read is parquet-hadoop's.
 
 **Files**
+- Bounds are spelled by `core`'s `Bounds` on both sides of a Check tab – `Decode.human`,
+  `Parquet.minMax`, `Orc.statsOf` – and compared by the table's type name.
+- A `file:` location is taken as written (`LocalStorage.pathOf`): PyIceberg writes `%3D` in a
+  path and means it.
 - ORC counts values without nulls, keeps only `hasNull`, and Iceberg records 0 nulls for a null
   struct's field (`IcebergOrcSuite` pins it). Its row index stride is at least 1 000.
 - `FileHints.properties` keys (`orc.field-id-attribute`) are spelled in two modules – the one

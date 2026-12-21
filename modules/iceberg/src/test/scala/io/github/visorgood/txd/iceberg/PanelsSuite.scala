@@ -98,7 +98,7 @@ class PanelsSuite extends munit.FunSuite:
   test("a deletion vector shows the data file it deletes from") {
     val dvs = filesOf(lineage)
     val dv = dvs.files.find(_.content == Content.DeletionVector).get
-    val tabs = dvs.fileTabs(dv.path)
+    val tabs = dvs.fileTabs(dv.ref)
     assertEquals(tabs.map(_.name), List("File", "Columns", "Applies to"))
     assert(text(tabs, "File").exists(_.startsWith("  referenced file")), text(tabs, "File").mkString("\n"))
   }
@@ -132,7 +132,7 @@ class PanelsSuite extends munit.FunSuite:
     assert(waiting.exists(_.matches("  data files +1")), waiting.mkString("\n"))
     assertEquals(waiting.takeRight(2), List("FILES", "loading…"))
     val de = files.partitionOf(path("de.parquet"))
-    val tabs = IcebergPanels.file(files.index, de, de.byPath(path("de.parquet")), Some(Loadable.Loading), Nil)
+    val tabs = IcebergPanels.file(files.index, de, de.byRef(path("de.parquet")), Some(Loadable.Loading), Nil)
     assertEquals(text(tabs, "Columns"), List("loading…"))
   }
 

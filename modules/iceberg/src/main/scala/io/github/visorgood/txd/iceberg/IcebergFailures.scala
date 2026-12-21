@@ -55,7 +55,20 @@ object IcebergFailures extends FailureTranslation:
     case failed: ForbiddenException => Failure.AccessDenied(context.catalog.location, Failure.describe(failed))
     // A file the metadata names but storage does not have: HadoopFileIO's FileNotFoundException
     // and S3FileIO's NoSuchKey, both wrapped in this.
-    case failed: NotFoundException => Failure.FileMissing(Failure.describe(failed))
+    // Its message is the FileIO's sentence around the path: the path is what is said.
+    case failed: NotFoundException => Failure.FileMissing(missingPath(Failure.describe(failed)))
+
+  /** The path in what a FileIO says of a file it did not find. */
+  private[iceberg] def missingPath(message: String): String =
+    List(
+      "Failed to open input stream for file: ",
+      "Failed to open file: ",
+      "Failed to read file: ",
+      "File does not exist: ",
+      "Location does not exist: ",
+      "No in-memory file found for location: "
+    ).find(message.startsWith)
+      .fold(message)(lead => message.stripPrefix(lead).trim)
 
   /** What an identity provider says when it will not give the client a token: the client is not
     * known, its secret is wrong, or it may not use this grant.
