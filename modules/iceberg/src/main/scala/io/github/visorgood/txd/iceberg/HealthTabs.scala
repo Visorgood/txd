@@ -115,7 +115,7 @@ object HealthTabs:
               Cell.dim("  see storage")
             )
           case Some(Loadable.Loaded(_)) => Fact("storage", Cell("every file named is there"))
-          case _ => Fact("storage", Cell.dim("not listed: storage compares it with the metadata"))) :::
+          case _ => Fact("storage", Cell.dim("not listed yet: open storage to compare it with the metadata"))) :::
         stacked(
           "writes",
           history.recent.headOption.toList.map(most =>
@@ -323,7 +323,7 @@ object HealthTabs:
                else
                  List(
                    Fact("", Cell.dim("removed by rewrite_data_files with remove-dangling-deletes,")),
-                   Fact("", Cell.dim("and position deletes by rewrite_position_delete_files too"))
+                   Fact("", Cell.dim("and position deletes by rewrite_position_delete_files with rewrite-all"))
                  )
         ) ::: List(
           Fact("data files with any", Cell(count(layout.withDeletes))),

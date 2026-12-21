@@ -109,7 +109,9 @@ object View:
 
   /** Natural widths, then shrunk from the widest shrinkable column down until the grid fits; if
     * it still does not, its optional columns are left out, from the right – -1 for each – and the
-    * rest shrunk again from their natural widths, so the room a column left is given back.
+    * rest shrunk again from their natural widths, so the room a column left is given back. Then,
+    * if need be, any column but the first, from the right: a column that does not shrink is shown
+    * whole or not at all, since a number cut short reads as another number.
     *
     * Taking from the widest first evens the shrinkable columns out rather than starving one,
     * which keeps two long columns – a path and a value, say – both partly readable. The first
@@ -142,7 +144,10 @@ object View:
       val widths = shrink(natural.toList.zipWithIndex.map((w, i) => if out(i) then -1 else w))
       if total(widths) <= width then widths
       else
-        columns.indices.reverse.find(i => columns(i).optional && !out(i)) match
+        val next = columns.indices.reverse
+          .find(i => columns(i).optional && !out(i))
+          .orElse(columns.indices.reverse.find(i => i > 0 && !out(i)))
+        next match
           case None => widths
           case Some(i) => leaveOut(out + i)
     leaveOut(Set.empty)

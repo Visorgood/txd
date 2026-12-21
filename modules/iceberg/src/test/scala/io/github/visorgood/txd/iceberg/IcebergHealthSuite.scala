@@ -197,7 +197,7 @@ class IcebergHealthSuite extends munit.FunSuite:
     val finding = found(Some(sizeCheck(sized(List.fill(10)(None -> 10 * KiB))))).head
     assertEquals(
       finding.headline,
-      "100.0 % of data files outside 75–180 % of the target, 1.0 MiB, which rewrite_data_files would merge"
+      "rewrite_data_files would merge 10 of 10 data files, outside 75–180 % of the target, 1.0 MiB"
     )
     assertEquals(
       finding.what,
@@ -209,6 +209,17 @@ class IcebergHealthSuite extends munit.FunSuite:
       finding.remedy,
       Some(s"rewrite_data_files would rewrite ≈ 10 files, ${Render.bytes(100 * KiB)}, in 1 partition")
     )
+  }
+
+  test("where rewrite_data_files would merge only some small files, the finding counts those, not all outside") {
+    // Both partitions are too small to reach the range; only the one with five files is merged.
+    val files = List.fill(5)(Some("a") -> 10 * KiB) ::: List.fill(2)(Some("b") -> 10 * KiB)
+    val finding = found(Some(sizeCheck(sized(files)))).head
+    assertEquals(
+      finding.headline,
+      "rewrite_data_files would merge 5 of 7 data files, outside 75–180 % of the target, 1.0 MiB"
+    )
+    assertEquals(finding.where, Some("in 1 of 2 partitions"))
   }
 
   test("files that cannot reach the range, and that rewrite_data_files would not merge, are no finding") {
@@ -367,7 +378,10 @@ class IcebergHealthSuite extends munit.FunSuite:
     val summary = View.lines(tabs.head, 160).toList.map(View.plain)
     assert(summary.contains("  data     36.0 MiB, 5 data files, 2 partitions"), summary.mkString("\n"))
     // What storage holds is said once `storage` has listed it, and not before.
-    assert(summary.contains("  storage  not listed: storage compares it with the metadata"), summary.mkString("\n"))
+    assert(
+      summary.contains("  storage  not listed yet: open storage to compare it with the metadata"),
+      summary.mkString("\n")
+    )
     assert(summary.exists(_.startsWith("  writes   2 commits in the week to the last")), summary.mkString("\n"))
     assert(summary.contains("  delete mode  copy-on-write  iceberg-default"), summary.mkString("\n"))
     val checks = summary.dropWhile(_ != "CHECKS")

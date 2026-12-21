@@ -113,11 +113,11 @@ object ManifestReads:
           path = row.path,
           content = row.content,
           records = Some(row.recordCount),
-          size = Some(row.fileSizeInBytes),
+          size = Some(row.size),
           file = Some(row)
         )
       }
-    else AvroEntries.read(context, manifest, live.map(row => row.path -> row).toMap)
+    else AvroEntries.read(context, manifest, live.map(row => row.ref -> row).toMap)
 
   /** A manifest read as the Avro file it is, by the field names the spec gives: `status`,
     * `snapshot_id`, `sequence_number`, `data_file`. A null snapshot or sequence number is
@@ -130,6 +130,7 @@ object ManifestReads:
     private val MetricFields =
       Set("column_sizes", "value_counts", "null_value_counts", "nan_value_counts", "lower_bounds", "upper_bounds")
 
+    /** `live` is by [[FileRow.ref]]: the deletion vectors of one Puffin file are entries of their own. */
     def read(context: TableContext, manifest: ManifestFile, live: Map[String, FileRow]): Vector[ManifestEntryRow] =
       val reader = GenericDatumReader[GenericRecord]()
       Using.resource(DataFileStream(context.io.newInputFile(manifest.path, manifest.length).newStream(), reader)) {
@@ -147,22 +148,28 @@ object ManifestReads:
         case other => ManifestEntryRow.Status.Unknown(other)
       val added = status == ManifestEntryRow.Status.Added
       val path = file.get("file_path").toString
+      val content = long(file, "content") match
+        case Some(1) =>
+          if file.get("file_format").toString.equalsIgnoreCase("puffin") then Content.DeletionVector
+          else Content.PositionDeletes
+        case Some(2) => Content.EqualityDeletes
+        case _ => Content.Data
       ManifestEntryRow(
         status = status,
         snapshotId = long(entry, "snapshot_id").orElse(Option(manifest.snapshotId).map(_.longValue)),
         dataSequenceNumber = long(entry, "sequence_number").orElse(Option.when(added)(manifest.sequenceNumber)),
         fileSequenceNumber = long(entry, "file_sequence_number").orElse(Option.when(added)(manifest.sequenceNumber)),
         path = path,
-        content = long(file, "content") match
-          case Some(1) =>
-            if file.get("file_format").toString.equalsIgnoreCase("puffin") then Content.DeletionVector
-            else Content.PositionDeletes
-          case Some(2) => Content.EqualityDeletes
-          case _ => Content.Data
-        ,
+        content = content,
         records = long(file, "record_count"),
-        size = long(file, "file_size_in_bytes"),
-        file = if status == ManifestEntryRow.Status.Deleted then None else live.get(path)
+        // A deletion vector is its blob, not the Puffin file that holds it and others.
+        size = Option
+          .when(content == Content.DeletionVector)(long(file, "content_size_in_bytes"))
+          .flatten
+          .orElse(long(file, "file_size_in_bytes")),
+        file =
+          if status == ManifestEntryRow.Status.Deleted then None
+          else live.get(FileRow.ref(path, long(file, "content_offset")))
       )
 
     /** A manifest's Avro schema without the column metrics: the schema to read it with, so Avro

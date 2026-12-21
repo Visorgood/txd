@@ -189,8 +189,9 @@ object OrcPanels:
         "values with nulls, and nulls: the table's, then the file's",
         List(
           left("COLUMN"),
-          right("FIELD ID"),
-          left("IN TABLE"),
+          // Left out before the verdict, in a narrow pane: what the table calls the column, then its id.
+          Column("FIELD ID", Align.Right, optional = true),
+          Column("IN TABLE", optional = true),
           right("TABLE VALUES"),
           right("FILE VALUES"),
           right("TABLE NULLS"),

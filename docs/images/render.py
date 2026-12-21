@@ -12,9 +12,11 @@ The screenshots in this directory were made this way, over the warehouse the tes
     python3 render.py shot.ans shot.png "txd explore /tmp/wh"
 
 then reduced to 96 colours with Pillow (`Image.quantize`), which keeps them sharp at a fifth of
-the size. Needs Playwright with a Chrome or Chromium, and the DejaVu Sans Mono font.
+the size. Needs Playwright with a Chrome or Chromium ($CHROME, if Playwright has none of its own),
+and the DejaVu Sans Mono font.
 """
 import html
+import os
 import re
 import sys
 
@@ -154,7 +156,8 @@ def main(capture, out, title):
     text = open(capture, encoding="utf-8").read()
     page = PAGE.format(bg=BG, fg=FG, title=html.escape(title), body=to_html(text))
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        chrome = os.environ.get("CHROME")
+        browser = p.chromium.launch(executable_path=chrome) if chrome else p.chromium.launch()
         tab = browser.new_page(device_scale_factor=2, viewport={"width": 1600, "height": 1200})
         tab.set_content(page)
         tab.locator("#w").screenshot(path=out, omit_background=True)

@@ -202,15 +202,36 @@ object Tui:
       case Some(Loadable.Loading) => " …"
       case Some(Loadable.Failed(_)) => " ✗"
       case _ => ""
-    val hint = state.hint(node).fold("")(text => s"  $text")
     val indent = "  " * row.depth + fold
-    val room = width - indent.length - hint.length - status.length
+    val (label, hint) = fitted(state.label(node), state.hint(node), width - indent.length - status.length)
     Line.from(
       Span.raw(indent),
-      Span.styled(middle(state.label(node), room), treeStyle(state.tone(node))),
+      Span.styled(label, treeStyle(state.tone(node))),
       Span.styled(hint, Style.EMPTY.dim()),
       Span.styled(status, Style.EMPTY.dim())
     )
+
+  /** A row's label and hint in `room` columns: the label keeps its first [[LabelKept]] or all of
+    * it, and a hint too long for the rest is cut after its first two thirds – the hint is what
+    * tells apart the deletion vectors of one Puffin file, whose labels are alike, and a data
+    * file's name differs in its task number, near the start. With less room the hint keeps its
+    * first word, its kind – `dv` – or, with none, goes.
+    */
+  private[txd] def fitted(label: String, hint: Option[String], room: Int): (String, String) =
+    val rest = room - label.length.min(LabelKept) - Gap.length
+    val shown = hint.fold("") { text =>
+      val kind = text.takeWhile(_ != ' ')
+      if text.length <= rest then s"$Gap$text"
+      else if rest >= 16 then
+        val tail = (rest - 1) / 3
+        s"$Gap${text.take(rest - 1 - tail)}…${text.takeRight(tail)}"
+      else if kind.length <= rest then s"$Gap$kind"
+      else ""
+    }
+    (middle(label, room - shown.length), shown)
+
+  private val LabelKept = 16
+  private val Gap = "  "
 
   /** Cut from the middle: Iceberg's file names differ in the middle, and both ends say something. */
   private[txd] def middle(text: String, width: Int): String =

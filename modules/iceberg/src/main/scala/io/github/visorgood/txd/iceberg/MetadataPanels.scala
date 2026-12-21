@@ -48,7 +48,7 @@ object MetadataPanels:
           IcebergPanels.content(file.content),
           partition(file),
           num(file.recordCount),
-          Cell.bytes(file.fileSizeInBytes),
+          Cell.bytes(file.size),
           opt(file.dataSequenceNumber),
           opt(file.fileSequenceNumber)
         )

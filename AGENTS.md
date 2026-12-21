@@ -18,7 +18,7 @@ each table opening on its health (decision 14) – and four commands that print 
 `describe`, `snapshots`, `refs` (decision 7). `txd demo` makes a table to try it on. Catalogs:
 Hadoop, REST with its authentication, Hive Metastore, a table by path (decision 12); storage:
 local and S3. A million-file table is explored without holding its files (decision 6). The read
-path grows in `explore`, not in commands (decision 11). 513 tests.
+path grows in `explore`, not in commands (decision 11). 516 tests.
 
 Code comments still name use cases by old ids (`R6`, `R17`); the roadmap no longer defines them.
 Docs do not use them.
@@ -189,7 +189,8 @@ Things that have cost time.
 - `r` below a table reloads the table (`Source.reopens`, on `Opened`), then walks back down by
   labels (`Explorer.restore`): a node whose label changes on reload is not found again.
 - A grid's first column stops shrinking at `View.KeyWidth`; `optional` columns are left out from
-  the right when the rest still do not fit. A new grid names its optional columns.
+  the right when the rest still do not fit, then any column but the first, whole. A new grid names
+  its optional columns, so that what matters most – a verdict – is not the first to go.
 
 **Iceberg**
 - A deletion vector is told apart by `FileRow.ref` – its Puffin path and content offset – never

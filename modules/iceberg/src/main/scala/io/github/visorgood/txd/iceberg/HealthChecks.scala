@@ -199,8 +199,9 @@ object HealthChecks:
               check,
               threshold,
               Finding.Table,
-              headline = s"${share(takenFiles, files)} of data files outside $range of the target, " +
-                s"${Render.bytes(t.target.value)}, which rewrite_data_files would merge",
+              // What it would do first: the Summary cuts the line at its width.
+              headline = s"rewrite_data_files would merge ${count(takenFiles)} of ${count(files)} data files, " +
+                s"outside $range of the target, ${Render.bytes(t.target.value)}",
               what = s"${count(takenFiles)} of ${count(files)} data files, ${Render.bytes(takenBytes)}, $scope: " +
                 "merged into fewer files, which still cannot reach the range" + underCost,
               where =

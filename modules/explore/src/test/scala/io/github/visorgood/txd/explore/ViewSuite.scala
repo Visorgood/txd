@@ -56,11 +56,11 @@ class ViewSuite extends munit.FunSuite:
   }
 
   test("columns never shrink below their floor, and numbers never shrink at all") {
-    val widths = View.columnWidths(sizes.columns, sizes.rows, width = 10)
-    assertEquals(widths(1), "RECORDS".length)
-    // The first column names the row: it keeps 24 of its 33.
-    assertEquals(widths(0), 24)
-    assertEquals(widths(2), 8)
+    // The first column names the row: it keeps 24 of its 33; RECORDS keeps its 7, NOTE its 8.
+    assertEquals(View.columnWidths(sizes.columns, sizes.rows, width = 43), List(24, 7, 8))
+    // Narrower still, the columns after it are left out whole, from the right.
+    assertEquals(View.columnWidths(sizes.columns, sizes.rows, width = 33), List(24, 7, -1))
+    assertEquals(View.columnWidths(sizes.columns, sizes.rows, width = 10), List(24, -1, -1))
   }
 
   test("the widest shrinkable column is taken from until it is no longer the widest") {
@@ -83,6 +83,16 @@ class ViewSuite extends munit.FunSuite:
     assertEquals(View.columnWidths(columns, rows, width = 40), List(9, 19, -1, 8))
     val lines = laid(Tab("", List(Grid("G", "", columns, rows))), width = 32)
     assertEquals(lines.drop(1), List("  REGION     NOTE           SIZE", "  region-00  xxxxxxxx…  26.0 KiB"))
+  }
+
+  test("a number that still does not fit is left out whole, from the right, never cut short") {
+    val columns =
+      List(Column("DAY", shrink = Shrink.KeepStart), Column("FILES", Align.Right), Column("DELETED", Align.Right))
+    val rows = List(List(Cell("2026-11-01"), Cell("64"), Cell("1 390 pos")))
+    assertEquals(View.columnWidths(columns, rows, width = 30), List(10, 5, 9))
+    assertEquals(View.columnWidths(columns, rows, width = 24), List(10, 5, -1))
+    val lines = laid(Tab("", List(Grid("G", "", columns, rows))), width = 24)
+    assertEquals(lines.drop(1), List("  DAY         FILES", "  2026-11-01     64"))
   }
 
   test("a cut value says it was cut, at the end it gave up") {

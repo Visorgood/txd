@@ -138,6 +138,13 @@ class FilesSuite extends munit.FunSuite:
       vectors.toList.map(v => (v.ref, v.recordCount, v.size)),
       List((s"$shared#4", 10L, 64L), (s"$shared#68", 500L, 64L))
     )
+    // A manifest's entries, and a snapshot's changes, keep them apart too, each the size of its blob.
+    val deletes = ManifestReads.current(context).get.manifests.find(_.isDelete).get
+    val entries = ManifestReads.entries(context, deletes.path)
+    assertEquals(
+      entries.toList.map(e => (e.records, e.size, e.file.map(_.ref))),
+      List((Some(10L), Some(64L), Some(s"$shared#4")), (Some(500L), Some(64L), Some(s"$shared#68")))
+    )
   }
 
   test("turned around, a delete file lists the data files it deletes from") {

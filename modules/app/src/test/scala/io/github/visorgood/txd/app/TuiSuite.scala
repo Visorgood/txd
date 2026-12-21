@@ -139,6 +139,21 @@ class TuiSuite extends munit.FunSuite:
     assertEquals(Tui.middle("short.parquet", 21), "short.parquet")
   }
 
+  test("a hint too long for the row keeps its start, and the label shares the row with it") {
+    val puffin = "00000-353-6629eef4-0497-451c-9067-412c87106dc9-00001-deletes.puffin"
+    val hint = Some("dv for 00000-326-6629eef4-0497-451c-9067-412c87106dc9-00001.parquet")
+    val (label, shown) = Tui.fitted(puffin, hint, room = 60)
+    assertEquals((label.length, shown.length), (16, 44))
+    assert(label.startsWith("00000-35") && label.endsWith(".puffin"), label)
+    assert(shown.startsWith("  dv for 00000-326-6629") && shown.endsWith("00001.parquet"), shown)
+    // In a deep tree at 160 columns, the task number that tells the data files apart still shows.
+    assert(Tui.fitted(puffin, hint, room = 42)._2.startsWith("  dv for 00000-326"), Tui.fitted(puffin, hint, 42))
+    assertEquals(Tui.fitted("health", Some("pos"), room = 60), ("health", "  pos"))
+    // Little room: the hint keeps its kind; none, and the label has the row.
+    assertEquals(Tui.fitted(puffin, hint, room = 28), (Tui.middle(puffin, 24), "  dv"))
+    assertEquals(Tui.fitted(puffin, hint, room = 16), (Tui.middle(puffin, 16), ""))
+  }
+
   test("rows wider than the panel are clipped, not wrapped") {
     val wide = listed(opened, None, ("x" * 200) -> Kind.Table, "second" -> Kind.Table)
     val frame = Tui.snapshot(wide, width = 60, height = 8)
